@@ -3939,6 +3939,10 @@ int moonui_canvas_draw_text_runs(moonui_ptr canvas, const char *runs_blob,
                                  int blob_len, int x, int y, int font_permille) { return 0; }
 int moonui_canvas_draw_image(moonui_ptr canvas, const char *bytes, int len,
                              int x, int y, int w, int h) { return 0; }
+int moonui_canvas_draw_image_upright(moonui_ptr canvas, const char *bytes,
+                                     int len, int x, int y, int w, int h) { return 0; }
+moonbit_bytes_t moonui_canvas_export_png(moonui_ptr canvas, int x, int y,
+                                         int w, int h) { return 0; }
 int64_t moonui_canvas_read_pixel(moonui_ptr canvas, int x, int y) { return 0; }
 int moonui_canvas_attach_window(moonui_ptr canvas, moonui_ptr window) { return 0; }
 int moonui_canvas_present(moonui_ptr canvas) { return 0; }

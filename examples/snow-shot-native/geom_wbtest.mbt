@@ -279,16 +279,3 @@ test "snow-shot 几何：放大镜方块贴着光标走，越界就翻边" {
   assert_true(near(x5, 0.0))
   assert_true(near(y5, 0.0))
 }
-
-///|
-/// 画布行号是"上下翻转"的：PNG 第 0 行在画布最后一行。
-/// 咬的是漏翻或多翻一次——两种都会让取色读到屏幕上对称的位置，肉眼很难发现
-/// （尤其取的是纯色背景时，"看起来也对"）。
-test "snow-shot 几何：PNG 行与画布行互为翻转" {
-  let h = 2654
-  assert_eq(canvas_row_for_png(0, h), h - 1)
-  assert_eq(canvas_row_for_png(h - 1, h), 0)
-  assert_eq(canvas_row_for_png(1234, h), h - 1 - 1234)
-  // 翻两次回到原点。
-  assert_eq(canvas_row_for_png(canvas_row_for_png(777, h), h), 777)
-}

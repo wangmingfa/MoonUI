@@ -252,6 +252,29 @@ extern "c" fn c_canvas_draw_image(
 ) -> Int32 = "moonui_canvas_draw_image"
 
 ///|
+#borrow(bytes)
+extern "c" fn c_canvas_draw_image_upright(
+  c : Int64,
+  bytes : Bytes,
+  len : Int32,
+  x : Int32,
+  y : Int32,
+  w : Int32,
+  h : Int32,
+) -> Int32 = "moonui_canvas_draw_image_upright"
+
+///|
+/// 导出子矩形为 PNG（`T430`）：空 `Bytes` = 失败。C 侧返回的是
+/// `moonbit_make_bytes` 出来的托管块，MoonBit 这边不用自己释放。
+extern "c" fn c_canvas_export_png(
+  c : Int64,
+  x : Int32,
+  y : Int32,
+  w : Int32,
+  h : Int32,
+) -> Bytes = "moonui_canvas_export_png"
+
+///|
 extern "c" fn c_canvas_read_pixel(c : Int64, x : Int32, y : Int32) -> Int64 = "moonui_canvas_read_pixel"
 
 ///|
@@ -771,6 +794,43 @@ pub fn canvas_draw_image(
     c_canvas_draw_image(c.ptr, bytes, bytes.length(), x, y, w, h),
     "贴图",
   )
+}
+
+///|
+/// 位图绘制（**正立**，`T430`）：画布 y=0 = 图的第一行，画布第 r 行 = 图第 r 行。
+///
+/// 与 `canvas_draw_image` 的唯一差别是方向。分两条而不是把老的改掉：
+/// `canvas_draw_image` 的历史方向**平台相关**（mac 上下颠倒，Windows / Linux
+/// 正立），既有的贴图路径与 `T410` / `T129` / `T190` 全按那条写死；把图当
+/// 像素底（裁剪、烧标注、马赛克）的新代码一律走这条。
+pub fn canvas_draw_image_upright(
+  c : Canvas,
+  bytes : Bytes,
+  x : Int32,
+  y : Int32,
+  w : Int32,
+  h : Int32,
+) -> Unit raise @moonui.UiError {
+  canvas_check(
+    c_canvas_draw_image_upright(c.ptr, bytes, bytes.length(), x, y, w, h),
+    "贴图（正立）",
+  )
+}
+
+///|
+/// 把画布位图的子矩形编成 PNG（`T430`）：输出 PNG 第 r 行 = 画布第 r 行。
+///
+/// **不 raise**：失败（没开帧 / 编码器不可用 / 交集为空）返回空 `Bytes`，
+/// 与 `native_screen_capture` 同一口径——调用方按"空 = 没结果"处理，
+/// 免得为了一个可选能力到处包 catch。
+pub fn canvas_export_png(
+  c : Canvas,
+  x : Int32,
+  y : Int32,
+  w : Int32,
+  h : Int32,
+) -> Bytes {
+  c_canvas_export_png(c.ptr, x, y, w, h)
 }
 
 ///|

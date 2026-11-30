@@ -51,6 +51,9 @@ struct Shot {
   ih : Int32
   scale : Double
   image : Bytes
+  /// 这一次落盘是不是**烧入**路径（`T430`）：状态栏与底栏文案要据它说话，
+  /// 不能再像以前那样一律写"标注未烧入"。
+  mut baked : Bool
   mut status : String
 }
 
@@ -82,7 +85,7 @@ fn decode_png(png : Bytes) -> @native-common.Canvas? {
   @native-common.canvas_begin_frame(c, w, h) catch {
     _ => return None
   }
-  @native-common.canvas_draw_image(c, png, 0, 0, w, h) catch {
+  @native-common.canvas_draw_image_upright(c, png, 0, 0, w, h) catch {
     _ => return None
   }
   @native-common.canvas_end_frame(c) catch {
@@ -94,8 +97,10 @@ fn decode_png(png : Bytes) -> @native-common.Canvas? {
 ///|
 /// 取逻辑坐标处那一个像素的颜色（`0xRRGGBB`，失败 -1）。
 ///
-/// 两步换算都不能省：逻辑 → 物理（乘 scale），PNG 行 → 画布行（上下翻转，
-/// 见 `canvas_row_for_png` 的注释）。少第二步就会取到屏幕上对称位置的颜色。
+/// 只需要一步换算：逻辑 → 物理（乘 scale）。**不再翻行**——画布是用
+/// `draw_image_upright` 解的（`T430`），画布第 y 行就是图第 y 行。老那条
+/// `draw_image` 的方向是平台相关的（mac 上下颠倒、Windows/Linux 正立），
+/// 按它写会让"取色"在三端里有两端读到镜像位置的像素。
 fn sample_color(
   img : @native-common.Canvas,
   iw : Int32,
@@ -109,7 +114,7 @@ fn sample_color(
   if px < 0 || py < 0 || px >= iw || py >= ih {
     return -1
   }
-  @native-common.canvas_read_pixel(img, px, canvas_row_for_png(py, ih)) catch {
+  @native-common.canvas_read_pixel(img, px, py) catch {
     _ => -1
   }
 }
@@ -476,8 +481,14 @@ fn paint(dl : @moonui.DrawList, env : @moonui.PaintEnv, st : Shot) -> Unit {
   }
   if st.saved {
     dl.fill_rect(0.0, h - 44.0, w, 44.0, rgb=0x14301F, alpha=240)
-    let done = if st.hist.count() > 0 {
-      "已保存（原图，标注未烧入），窗口即将关闭"
+    // 说清楚这次落盘的是哪一张：烧入成功 = 标注在图里；回落 = 只有原图。
+    // 以前一律写"标注未烧入"，烧入落地之后那句话就成了谎报。
+    let done = if st.baked && st.hist.count() > 0 {
+      "已保存（含 \{st.hist.count()} 条标注），窗口即将关闭"
+    } else if st.baked {
+      "已保存，窗口即将关闭"
+    } else if st.hist.count() > 0 {
+      "已保存（原图：烧入失败，标注没进去），窗口即将关闭"
     } else {
       "已保存，窗口即将关闭"
     }
@@ -560,6 +571,7 @@ fn main raise {
     },
     scale,
     image: png,
+    baked: false,
     status: if png.length() == 0 {
       "抓屏失败：检查屏幕录制授权"
     } else {
@@ -700,10 +712,68 @@ fn main raise {
     shot.hist.push(Annot::stroke(Tool::Highlighter, hl, 0xFFE14D, 16.0))
     shot.status = "演示标注：6 条（矩形/椭圆/箭头/直线/画笔/高亮）"
   }
+  // 取证开关：`SNOW_SHOT_NO_BAKE=1` 强制走"藏窗重抓"那条老路。留着是为了
+  // A/B 对照——两条路落盘的是两张不同的图（一张含标注、一张只有原图），
+  // 肉眼一看就知道这次跑的是哪条，也方便证明"回落分支真的会执行"。
+  let no_bake = match @env.get_env_var("SNOW_SHOT_NO_BAKE") {
+    Some(_) => true
+    None => false
+  }
+  // 保存收尾：把覆盖窗放回去、重画一次，再等 900ms 让提示条被看见后退出。
+  // 烧入与回落两条路共用这一段（两条各写一份的话，退出与画布销毁迟早只在
+  // 一条上改）。
+  let finish = fn() -> Unit raise @moonui.UiError {
+    win.show()
+    face.repaint()
+    let _ = app.post_animation(ticker, 900, fn(_f) {
+      match shot.img {
+        Some(c) => @native-common.canvas_destroy(c) catch { _ => () }
+        None => ()
+      }
+      app.quit()
+      false
+    })
+  }
   let save_now = fn() raise @moonui.UiError {
     // 没选区就等于"存整屏"：决策在 `save_target`（纯函数，带判据），这里
     // 只拿结果。上游 snow-shot 也是这个口径（Enter 一步到位）。
     let target = save_target(shot.has_region, shot.rect, lw, lh)
+    let path = shot_path()
+    // ① 烧入（首选）：在启动那张画布上重放标注、按选区导出。不需要藏窗、
+    // 不需要重抓屏幕，所以锁屏 / 别人抢焦点 / 慢合成器都不影响结果，而且
+    // 落盘的就是用户看到的那张。
+    let baked = if no_bake {
+      b""
+    } else {
+      bake_png(shot.image, shot.iw, shot.ih, target, scale, shot.hist.items())
+    }
+    if baked.length() > 0 {
+      // 写盘成败单独记：别拿 `shot.status` 兼作错误通道——它进这个函数时
+      // 可能已经有内容（演示开关、取色提示都会写它），`status.length() == 0`
+      // 就会被误判成"写失败了"，于是既不设 `saved` 也不打印。
+      let mut write_failed = false
+      @moonui.Fs::write_bytes_atomic(path, baked) catch {
+        _ => write_failed = true
+      }
+      if write_failed {
+        shot.status = "保存失败（路径不可写）"
+      } else {
+        shot.status = if shot.hist.count() > 0 {
+          "已保存（含 \{shot.hist.count()} 条标注）：\{path}"
+        } else {
+          "已保存：\{path}"
+        }
+        shot.baked = true
+        shot.saved = true
+        println(
+          "saved(baked) \{baked.length()}B annots=\{shot.hist.count()} -> \{path}",
+        )
+      }
+      finish()
+      return
+    }
+    // ② 回落：藏窗重抓（老路径）。只有"画布解不出 / 导出失败"才会走到这里，
+    // 而这条路上的**标注不在图里**——状态栏必须如实写，不许当成保存成功。
     let x0 = target.x0 * scale
     let y0 = target.y0 * scale
     let rw = maxf(1.0, target.width()) * scale
@@ -722,36 +792,27 @@ fn main raise {
       let phd = clampf(rh, 1.0, ph.to_double() - py.to_double()).to_int()
       let out = @native-common.native_screen_capture(px, py, pwd, phd)
       if out.length() == 0 {
-        shot.status = "抓屏失败（授权 / 区域无效）"
+        shot.status = "抓屏失败（授权 / 区域无效；烧入也没成）"
       } else {
-        let path = shot_path()
+        let mut write_failed = false
         @moonui.Fs::write_bytes_atomic(path, out) catch {
-          _ => shot.status = "保存失败（路径不可写）"
+          _ => write_failed = true
         }
-        if shot.status.length() == 0 {
-          // 标注**还没烧进图里**：保存走的是"藏窗后重抓屏幕"，画在覆盖窗上的
-          // 标注不在那张图里。这里必须说清楚——否则用户看到"已保存"却发现
-          // 图上的圈没了一半，会以为是保存坏了。烧入要先把画布像素导回 PNG
-          // （见 `TODO.md` 阶段 2 最后一条）。
+        if write_failed {
+          shot.status = "保存失败（路径不可写）"
+        } else {
           shot.status = if shot.hist.count() > 0 {
-            "已保存（标注未烧入，见 TODO）：\{path}"
+            "已保存（原图：烧入失败，标注没进去）：\{path}"
           } else {
             "已保存：\{path}"
           }
           shot.saved = true
-          println("saved \{pwd}×\{phd} annots=\{shot.hist.count()} -> \{path}")
+          println(
+            "saved(raw) \{pwd}×\{phd} annots=\{shot.hist.count()} -> \{path}",
+          )
         }
       }
-      win.show()
-      face.repaint()
-      let _ = app.post_animation(ticker, 900, fn(_f) {
-        match shot.img {
-          Some(c) => @native-common.canvas_destroy(c) catch { _ => () }
-          None => ()
-        }
-        app.quit()
-        false
-      })
+      finish()
       false
     })
   }

@@ -46,7 +46,7 @@ moon run examples/tetris-native     # 俄罗斯方块帧率基准（右上角 FP
 moon run examples/battlecity-native # 坦克大战（Tank 1990 完整复刻）：方向键移动、空格开火、守住老鹰基地；双方坦克 70% 速度 + 完整音效；BC_BENCH_MS=5000 自动跑统计）
 moon run examples/particles-canvas-native  # 高帧率粒子沙盒（8000 粒子；PARTICLES_BENCH_MS=5000 自动跑分）
 moon run examples/kinds-canvas-native      # 自绘后端的原生 kind 配方画册（勾选/进度/口令/数字框/单选/下拉/多行/日期/滚动视口；文本框可键入、退格、左右移光标）
-moon run examples/snow-shot-native        # 截图工具（复刻 snow-shot）：启动即抓整屏铺底，拖拽框选 → 拖八个手柄调整/拖内部平移 → R/E/A/L/P/H 画标注（矩形/椭圆/箭头/直线/画笔/高亮，⌘Z 撤销，工具条也可点）→ Enter 存 PNG 到桌面（不选 = 整屏；标注尚未烧入，见该目录 TODO）；移动鼠标看放大镜取色、C 复制 HEX；Esc 退出（mac 要屏幕录制授权；Windows/Linux 见该目录 TODO）
+moon run examples/snow-shot-native        # 截图工具（复刻 snow-shot）：启动即抓整屏铺底，拖拽框选 → 拖八个手柄调整/拖内部平移 → R/E/A/L/P/H 画标注（矩形/椭圆/箭头/直线/画笔/高亮，⌘Z 撤销，工具条也可点）→ Enter 存 PNG 到桌面（不选 = 整屏；标注会烧进图里，落盘的就是看到的）；移动鼠标看放大镜取色、C 复制 HEX；Esc 退出（mac 要屏幕录制授权；Windows/Linux 见该目录 TODO）
 ```
 
 所有 `moon` 命令须在仓库根目录执行——链接参数中的相对路径按当前工作目录展开；`scripts/test-local.sh` 会自行切换到仓库根。

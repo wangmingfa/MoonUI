@@ -174,6 +174,11 @@ GpStatus WINAPI GdiplusStartup(ULONG_PTR *token,
 GpStatus WINAPI GdipCreateBitmapFromScan0(INT width, INT height, INT stride,
                                           INT format, BYTE *scan0,
                                           GpBitmap **bitmap);
+/* 画布导出 PNG（T430）：从位图里按矩形克隆一块（坐标原点左上，与位图行序
+ * 一致），不复制整幅再裁。GDI+ 二十年没动过的 ABI 之一。 */
+GpStatus WINAPI GdipCloneBitmapAreaI(INT x, INT y, INT width, INT height,
+                                     INT format, GpBitmap *srcBitmap,
+                                     GpBitmap **dstBitmap);
 GpStatus WINAPI GdipDisposeImage(GpImage *image);
 /* 抓屏 PNG 编码：从屏幕 DIB 直接包一张 GDI+ 位图存进内存流。
  * GdiplusFlat.h 里这两个是 WINGDIPAPI（__stdcall），与上面那批同口径。 */
@@ -16201,6 +16206,93 @@ int moonui_canvas_draw_image(moonui_ptr canvas, const char *bytes, int len,
   GdipDisposeImage((GpImage *)img);
   DeleteObject(hbm);
   return 0;
+}
+
+/* 正立贴图（T430）：Windows 侧本来就是正立——DIB 用负 biHeight 让顶行在前、
+ * GDI+ 的默认世界变换不翻 y，`GdipDrawImageRectI` 直接把图第 0 行画到矩形顶。
+ * 所以这里逐字转发给 `draw_image`：ABI 语义上多出来的是"三端统一"这件事，
+ * 不是 Windows 上还有一条不同的路。
+ * 别把它改成"复制一份身体"——那样两边会慢慢长歪，而 mac 侧的偏差（上下
+ * 颠倒）恰恰是历史契约，不能被这里学过去。 */
+int moonui_canvas_draw_image_upright(moonui_ptr canvas, const char *bytes,
+                                     int len, int x, int y, int w, int h) {
+  return moonui_canvas_draw_image(canvas, bytes, len, x, y, w, h);
+}
+
+/* 画布位图 → PNG（子矩形，T430）。与抓屏那条同一套编码（GdipSaveImageToStream
+ * + CreateStreamOnHGlobal），只是源换成画布的 DIB：先包一张 GDI+ 位图，再
+ * 按矩形克隆一块（不整幅复制），最后编码进内存流。
+ *
+ * 行序：c->data 是**顶行在前**的 PARGB DIB（begin_frame 用负 biHeight 建的），
+ * `GdipCreateBitmapFromScan0` 拿到正 stride 就按顶行在前解，克隆矩形的 y 也
+ * 从顶量起 —— 输出 PNG 第 r 行 = 画布第 r 行，与 mac 侧同一契约。 */
+moonbit_bytes_t moonui_canvas_export_png(moonui_ptr canvas, int x, int y, int w,
+                                         int h) {
+  MoonuiCanvas *c = moonui_canvas_of(canvas);
+  GpBitmap *src = 0;
+  GpBitmap *crop = 0;
+  IStream *stream = 0;
+  STATSTG stg;
+  HGLOBAL hg;
+  SIZE_T len;
+  void *raw;
+  int x0, y0, x1, y1;
+  CLSID png_clsid = {
+      0x557CF406, 0x1A04, 0x11D3, {0x9A, 0x73, 0x00, 0x00, 0xF8, 0x1E, 0xF3, 0x2E}};
+  moonbit_bytes_t out = moonbit_make_bytes(0, 0);
+
+  TRACE("canvas_export_png");
+  if (c == 0 || c->data == 0 || c->w <= 0 || c->h <= 0) {
+    return out;
+  }
+  moonui_native_ensure_gdiplus();
+  if (!moonui_native_gdiplus_ready) {
+    return out;
+  }
+  /* 子矩形与位图求交（选区贴边时调用方可能多给一格）。 */
+  x0 = x < 0 ? 0 : x;
+  y0 = y < 0 ? 0 : y;
+  x1 = (x + w) > c->w ? c->w : (x + w);
+  y1 = (y + h) > c->h ? c->h : (y + h);
+  if (x1 <= x0 || y1 <= y0) {
+    return out;
+  }
+  if (GdipCreateBitmapFromScan0(c->w, c->h, (INT)c->row_bytes,
+                                MOONUI_GDIP_PIXFMT_PARGB, c->data, &src) !=
+      MOONUI_GDIP_OK) {
+    return out;
+  }
+  if (GdipCloneBitmapAreaI(x0, y0, x1 - x0, y1 - y0, MOONUI_GDIP_PIXFMT_PARGB,
+                           src, &crop) != MOONUI_GDIP_OK) {
+    GdipDisposeImage((GpImage *)src);
+    return out;
+  }
+  GdipDisposeImage((GpImage *)src);
+  if (FAILED(CreateStreamOnHGlobal(NULL, TRUE, &stream))) {
+    GdipDisposeImage((GpImage *)crop);
+    return out;
+  }
+  if (GdipSaveImageToStream((GpImage *)crop, stream, &png_clsid, NULL) ==
+      MOONUI_GDIP_OK) {
+    memset(&stg, 0, sizeof(stg));
+    len = 0;
+    if (stream->lpVtbl->Stat(stream, &stg, STATFLAG_NONAME) == S_OK) {
+      len = (SIZE_T)stg.cbSize.QuadPart;
+    }
+    hg = NULL;
+    GetHGlobalFromStream(stream, &hg);
+    if (hg != NULL && len > 0) {
+      raw = GlobalLock(hg);
+      if (raw != 0) {
+        out = moonbit_make_bytes((int)len, 0);
+        memcpy(out, raw, (size_t)len);
+      }
+      GlobalUnlock(hg);
+    }
+  }
+  GdipDisposeImage((GpImage *)crop);
+  stream->lpVtbl->Release(stream);
+  return out;
 }
 
 int64_t moonui_canvas_read_pixel(moonui_ptr canvas, int x, int y) {

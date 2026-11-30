@@ -11546,6 +11546,8 @@ static int moonui_canvas_fill_rect_metal(MoonuiCanvas *c, int x, int y, int w, i
                                          int radius_permille, int64_t rgb, int alpha);
 static int moonui_canvas_clip_rect_metal(MoonuiCanvas *c, int x, int y, int w, int h);
 static int moonui_canvas_present_metal(MoonuiCanvas *c);
+/* T430：Metal 位图的 GPU→CPU 回读（present 与 export_png 共用）。 */
+static int moonui_canvas_readback_metal(MoonuiCanvas *c);
 /* T190 P2：几何补齐（line / stroke_arc / fill_polygon）与 gstate。 */
 static int moonui_canvas_line_metal(MoonuiCanvas *c, int x0, int y0, int x1, int y1,
                                     int64_t rgb, int width_permille);
@@ -11565,7 +11567,8 @@ static int moonui_canvas_fill_linear_metal(MoonuiCanvas *c, int x, int y, int w,
                                            moonui_ptr stops, int n);
 /* T190 P4 尾巴：贴图（解码 → 预乘 RGBA 纹理 → quad 贴出）。 */
 static int moonui_canvas_draw_image_metal(MoonuiCanvas *c, const char *bytes, int len,
-                                          int x, int y, int w, int h);
+                                          int x, int y, int w, int h,
+                                          int upright);
 /* 下面两个在 fill_rect 的圆角分支里用，定义在 clip 之后（P2 那一段）。 */
 static int moonui_mtl_fill_convex(MoonuiCanvas *c, const double *px,
                                   const double *py, int n, int64_t rgb, int alpha);
@@ -13142,25 +13145,20 @@ int moonui_canvas_draw_text_runs(moonui_ptr canvas, const char *runs_blob,
   return 0;
 }
 
-int moonui_canvas_draw_image(moonui_ptr canvas, const char *bytes, int len,
-                             int x, int y, int w, int h) {
-  MoonuiCanvas *c = moonui_canvas_of(canvas);
+/* 贴图的两条方向共用的身体（T430）：upright=0 走历史契约
+ * （`respectFlipped:NO`，画布位图相对图上下颠倒——T410 的 y 反读、T190 的
+ * Metal/CG 同像素冒烟都按这一条写）；upright=1 走 `respectFlipped:YES`，
+ * 画布第 0 行就是图的第一行。
+ *
+ * 为什么只留一份身体：两条只差一个 BOOL，各抄一份迟早会在某次改动里只改
+ * 一边（而这个文件的贴图路径被三条判据盯着，改偏一条就是三条红）。 */
+static int moonui_canvas_draw_image_cg(MoonuiCanvas *c, const char *bytes,
+                                       int len, int x, int y, int w, int h,
+                                       int upright) {
   NSData *data;
   NSImage *img;
   NSGraphicsContext *ns_ctx;
   NSGraphicsContext *prev;
-  TRACE("canvas_draw_image");
-  if (c == 0) {
-    return -1;
-  }
-  /* T190 P4 尾巴：Metal 贴图（解码进纹理 + quad），分发在 c->ctx == nil
-   * 守卫之前（与 draw_text / fill_linear 同一落法）。 */
-  if (c->backend == MOONUI_RENDER_METAL) {
-    if (bytes == 0 || len <= 0 || w <= 0 || h <= 0) {
-      return -1;
-    }
-    return moonui_canvas_draw_image_metal(c, bytes, len, x, y, w, h);
-  }
   if (c->ctx == nil || bytes == 0 || len <= 0 || w <= 0 || h <= 0) {
     return -1;
   }
@@ -13180,14 +13178,130 @@ int moonui_canvas_draw_image(moonui_ptr canvas, const char *bytes, int len,
            fromRect:NSZeroRect
           operation:NSCompositingOperationSourceOver
            fraction:1.0
-     /* 契约是 `respectFlipped:NO`（T410 的 y 反读、T190 的 Metal/CG 同像素
-      * 冒烟都按这一条写）。画布用户要正立的地图得自己换路径（原生 Image
-      * 控件），不要改这里——2026-11-30 试过 YES，三条既有判据同时红。 */
-     respectFlipped:NO
+     /* 默认**不**尊重翻转（历史契约，别改，见函数头注）。 */
+     respectFlipped:(upright ? YES : NO)
               hints:nil];
     [NSGraphicsContext setCurrentContext:prev];
   }
   return 0;
+}
+
+int moonui_canvas_draw_image(moonui_ptr canvas, const char *bytes, int len,
+                             int x, int y, int w, int h) {
+  MoonuiCanvas *c = moonui_canvas_of(canvas);
+  TRACE("canvas_draw_image");
+  if (c == 0) {
+    return -1;
+  }
+  /* T190 P4 尾巴：Metal 贴图（解码进纹理 + quad），分发在 c->ctx == nil
+   * 守卫之前（与 draw_text / fill_linear 同一落法）。 */
+  if (c->backend == MOONUI_RENDER_METAL) {
+    if (bytes == 0 || len <= 0 || w <= 0 || h <= 0) {
+      return -1;
+    }
+    return moonui_canvas_draw_image_metal(c, bytes, len, x, y, w, h, 0);
+  }
+  return moonui_canvas_draw_image_cg(c, bytes, len, x, y, w, h, 0);
+}
+
+int moonui_canvas_draw_image_upright(moonui_ptr canvas, const char *bytes,
+                                     int len, int x, int y, int w, int h) {
+  MoonuiCanvas *c = moonui_canvas_of(canvas);
+  TRACE("canvas_draw_image_upright");
+  if (c == 0) {
+    return -1;
+  }
+  if (c->backend == MOONUI_RENDER_METAL) {
+    if (bytes == 0 || len <= 0 || w <= 0 || h <= 0) {
+      return -1;
+    }
+    return moonui_canvas_draw_image_metal(c, bytes, len, x, y, w, h, 1);
+  }
+  return moonui_canvas_draw_image_cg(c, bytes, len, x, y, w, h, 1);
+}
+
+/* 画布位图 → PNG（子矩形，T430）。走 ImageIO 的 PNG 编码器（与快照那条
+ * `CWPSnapshot` 同一族，链接在 prebuild-link.js 的 `-framework ImageIO`）。
+ *
+ * 行序：`c->data` 第 0 行是画布顶行（begin_frame 翻过 CTM），CGImage 直接
+ * 包这块缓冲后行序不变，所以裁切矩形用**左上原点**、输出 PNG 第 r 行 = 画布
+ * 第 r 行。这条契约在 example 的像素判据里用自造 PNG 真跑过（`bake_wbtest.mbt`
+ * 的"导出的子矩形按左上原点量"等四条），改这里先看它们。 */
+moonbit_bytes_t moonui_canvas_export_png(moonui_ptr canvas, int x, int y,
+                                         int w, int h) {
+  MoonuiCanvas *c = moonui_canvas_of(canvas);
+  CGDataProviderRef prov = NULL;
+  CGColorSpaceRef space = NULL;
+  CGImageRef full = NULL;
+  CGImageRef crop = NULL;
+  CFMutableDataRef out = NULL;
+  CGImageDestinationRef dest = NULL;
+  moonbit_bytes_t bytes = moonbit_make_bytes(0, 0);
+  int x0, y0, x1, y1;
+  TRACE("canvas_export_png");
+  if (c == 0 || c->data == 0 || c->w <= 0 || c->h <= 0) {
+    return bytes;
+  }
+  /* Metal：像素还在 GPU 上（c->data 只是上一帧的 CPU 影子），先回读一份，
+   * 否则导出的是一张旧图——这种"看起来有内容但不对"的错最难查。 */
+  if (c->backend == MOONUI_RENDER_METAL) {
+    if (moonui_canvas_readback_metal(c) != 0) {
+      return bytes;
+    }
+  }
+  /* 子矩形与位图求交：选区贴边时调用方可能多给一格。 */
+  x0 = x < 0 ? 0 : x;
+  y0 = y < 0 ? 0 : y;
+  x1 = (x + w) > c->w ? c->w : (x + w);
+  y1 = (y + h) > c->h ? c->h : (y + h);
+  if (x1 <= x0 || y1 <= y0) {
+    return bytes;
+  }
+  space = CGColorSpaceCreateDeviceRGB();
+  if (space == NULL) {
+    return bytes;
+  }
+  prov = CGDataProviderCreateWithData(NULL, c->data,
+                                      c->row_bytes * (size_t)c->h, NULL);
+  if (prov == NULL) {
+    CGColorSpaceRelease(space);
+    return bytes;
+  }
+  full = CGImageCreate((size_t)c->w, (size_t)c->h, 8, 32, c->row_bytes, space,
+                       kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedLast,
+                       prov, NULL, false, kCGRenderingIntentDefault);
+  CGDataProviderRelease(prov);
+  CGColorSpaceRelease(space);
+  if (full == NULL) {
+    return bytes;
+  }
+  crop = CGImageCreateWithImageInRect(
+      full, CGRectMake((CGFloat)x0, (CGFloat)y0, (CGFloat)(x1 - x0),
+                       (CGFloat)(y1 - y0)));
+  CGImageRelease(full);
+  if (crop == NULL) {
+    return bytes;
+  }
+  out = CFDataCreateMutable(NULL, 0);
+  if (out != NULL) {
+    dest = CGImageDestinationCreateWithData(out, CFSTR("public.png"), 1, NULL);
+  }
+  if (dest != NULL) {
+    CGImageDestinationAddImage(dest, crop, NULL);
+    if (CGImageDestinationFinalize(dest)) {
+      CFIndex n = CFDataGetLength(out);
+      if (n > 0) {
+        bytes = moonbit_make_bytes((int)n, 0);
+        memcpy(bytes, CFDataGetBytePtr(out), (size_t)n);
+      }
+    }
+    CFRelease(dest);
+  }
+  if (out != NULL) {
+    CFRelease(out);
+  }
+  CGImageRelease(crop);
+  return bytes;
 }
 
 int64_t moonui_canvas_read_pixel(moonui_ptr canvas, int x, int y) {
@@ -14789,7 +14903,8 @@ static int moonui_canvas_fill_linear_metal(MoonuiCanvas *c, int x, int y, int w,
  * row 0 = 图顶，P3 的 CGBitmapContext 方向结论在这里同样成立）。
  * ===================================================================== */
 static int moonui_canvas_draw_image_metal(MoonuiCanvas *c, const char *bytes, int len,
-                                          int x, int y, int w, int h) {
+                                          int x, int y, int w, int h,
+                                          int upright) {
   @autoreleasepool {
     NSData *data;
     CGImageSourceRef src;
@@ -14888,10 +15003,15 @@ static int moonui_canvas_draw_image_metal(MoonuiCanvas *c, const char *bytes, in
        * NSGraphicsContext 里画出来，位图行序相对屏幕上下颠倒（实测 CG 屏幕
        * 顶行 = PNG 末行），所以 quad 顶边采纹理**末行**（v=1）、底边采首行
        * （v=0）。两端一致即契约；改成正立是 CG 产品行为变更，不在 T190。 */
+      /* v 的摆法（T430）：upright=0 是历史契约——quad 顶边采纹理末行
+       * （v=1），与 CG 侧"上下颠倒"那条对齐；upright=1 把两项对调，quad
+       * 顶边采纹理首行（v=0），画布第 r 行就是图第 r 行。 */
+      float vt = upright ? 0.0f : 1.0f;
+      float vb = upright ? 1.0f : 0.0f;
       float qv[6][4] = {
-          {qx, qy, 0.0f, 1.0f},         {qx + w, qy, 1.0f, 1.0f},
-          {qx, qy + h, 0.0f, 0.0f},     {qx + w, qy, 1.0f, 1.0f},
-          {qx, qy + h, 0.0f, 0.0f},     {qx + w, qy + h, 1.0f, 0.0f},
+          {qx, qy, 0.0f, vt},           {qx + w, qy, 1.0f, vt},
+          {qx, qy + h, 0.0f, vb},       {qx + w, qy, 1.0f, vt},
+          {qx, qy + h, 0.0f, vb},       {qx + w, qy + h, 1.0f, vb},
       };
       for (i = 0; i < 6; i++) {
         verts[i][0] = qv[i][0];
@@ -14924,12 +15044,14 @@ static int moonui_canvas_draw_image_metal(MoonuiCanvas *c, const char *bytes, in
   return 0;
 }
 
-/* Metal present：先 commit+wait 渲染命令缓冲（backing 真正落 GPU）→ 再 blit
- * backing 到 shared 回读 buffer → 同步 → 拷进 c->data（与 CG 路径同款预乘
- * RGBA）→ 复用 CG 的 present_into 贴 layer。
+/* Metal 位图回读（T430 从 present 里抽出来复用）：先 commit+wait 渲染命令
+ * 缓冲（backing 真正落 GPU）→ 再 blit backing 到 shared 回读 buffer → 同步
+ * → 拷进 c->data（与 CG 路径同款预乘 RGBA）。
  * 关键坑：渲染命令缓冲若只 endEncoding 不 commit/wait，回读读到的是未渲染的
- * 纹理（私有纹理初始内容未定义），会得到垃圾像素——必须先等渲染完成。 */
-static int moonui_canvas_present_metal(MoonuiCanvas *c) {
+ * 纹理（私有纹理初始内容未定义），会得到垃圾像素——必须先等渲染完成。
+ * 抽出来的原因：`export_png` 也要"GPU 上那份像素"，两条各抄一遍会在某次
+ * 改动里只改一边（回读步长/256 对齐这些细节抄错就是整幅错位）。 */
+static int moonui_canvas_readback_metal(MoonuiCanvas *c) {
   id<MTLCommandBuffer> blit;
   if (c->mtl_encoder == nil || c->mtl_cmdbuf == nil) {
     return -1;
@@ -14978,6 +15100,17 @@ destinationBytesPerImage:(NSUInteger)(c->mtl_row_padded * (size_t)c->h)];
   blit = nil;
   [c->mtl_cmdbuf release];
   c->mtl_cmdbuf = nil;
+  return 0;
+}
+
+/* Metal present：回读完再复用 CG 的 present_into 贴 layer。 */
+static int moonui_canvas_present_metal(MoonuiCanvas *c) {
+  if (moonui_canvas_readback_metal(c) != 0) {
+    return -1;
+  }
+  if (c->window == nil) {
+    return -1;
+  }
   return moonui_canvas_present_into(c, [c->window contentView]);
 }
 

@@ -25,6 +25,8 @@ pub fn canvas_destroy(Canvas) -> Unit raise @moonui.UiError
 
 pub fn canvas_draw_image(Canvas, Bytes, Int32, Int32, Int32, Int32) -> Unit raise @moonui.UiError
 
+pub fn canvas_draw_image_upright(Canvas, Bytes, Int32, Int32, Int32, Int32) -> Unit raise @moonui.UiError
+
 pub fn canvas_draw_text(Canvas, String, Int32, Int32, Double, bold? : Bool, rgb~ : Int32) -> Unit raise @moonui.UiError
 
 pub fn canvas_draw_text_kern(Canvas, String, Int32, Int32, Double, Double, bold? : Bool, rgb~ : Int32) -> Unit raise @moonui.UiError
@@ -32,6 +34,8 @@ pub fn canvas_draw_text_kern(Canvas, String, Int32, Int32, Double, Double, bold?
 pub fn canvas_draw_text_runs(Canvas, Array[(String, Int32, Bool, Double)], Int32, Int32, Double) -> Unit raise @moonui.UiError
 
 pub fn canvas_end_frame(Canvas) -> Unit raise @moonui.UiError
+
+pub fn canvas_export_png(Canvas, Int32, Int32, Int32, Int32) -> Bytes
 
 pub fn canvas_fill_linear(Canvas, Int32, Int32, Int32, Int32, Array[(Double, Int32)]) -> Unit raise @moonui.UiError
 

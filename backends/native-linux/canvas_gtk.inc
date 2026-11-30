@@ -1324,6 +1324,107 @@ int moonui_canvas_draw_image(moonui_ptr canvas, const char *bytes, int len, int 
   return 0;
 }
 
+/* 正立贴图（T430）：cairo 的坐标本来就是左上原点、y 向下（本文件头注那条
+ * "这里不像 mac 那样翻 CTM"），`draw_image` 也把 pixbuf 的第 0 行画到表面第
+ * 0 行，所以两条逐字同体。三端里只有 mac 需要为这条契约多走一分支。 */
+int moonui_canvas_draw_image_upright(moonui_ptr canvas, const char *bytes,
+                                     int len, int x, int y, int w, int h) {
+  return moonui_canvas_draw_image(canvas, bytes, len, x, y, w, h);
+}
+
+/* PNG 流式写的落点：自己攒一段 buffer（不走 GByteArray——这片的真实实现已经
+ * 是 cairo/pixbuf 那一层，少牵一个 glib 容器就少一条 mock/真头两条构建的
+ * 差异）。一倍一倍扩容，失败就把 oom 立起来，回调返回 WRITE_ERROR 让 cairo
+ * 自己收尾。 */
+typedef struct {
+  unsigned char *p;
+  size_t len;
+  size_t cap;
+  int oom;
+} MoonuiGtkPngBuf;
+
+static cairo_status_t moonui_gtk_png_write(void *closure,
+                                           const unsigned char *data,
+                                           unsigned int length) {
+  MoonuiGtkPngBuf *b = (MoonuiGtkPngBuf *)closure;
+  unsigned char *np;
+  size_t cap;
+  if (b->oom != 0) {
+    return CAIRO_STATUS_WRITE_ERROR;
+  }
+  if (b->len + (size_t)length > b->cap) {
+    cap = b->cap != 0 ? b->cap : 65536u;
+    while (cap < b->len + (size_t)length) {
+      cap *= 2u;
+    }
+    np = (unsigned char *)realloc(b->p, cap);
+    if (np == NULL) {
+      b->oom = 1;
+      return CAIRO_STATUS_WRITE_ERROR;
+    }
+    b->p = np;
+    b->cap = cap;
+  }
+  memcpy(b->p + b->len, data, (size_t)length);
+  b->len += (size_t)length;
+  return CAIRO_STATUS_SUCCESS;
+}
+
+/* 画布位图 → PNG（子矩形，T430）：先在同等大小的临时表面上把源表面按
+ * (-x0,-y0) 贴一遍（cairo_paint 自带裁剪，越界部分自然被丢掉），再
+ * `cairo_surface_write_to_png_stream` 编码。
+ *
+ * 行序：cairo 图像表面第 0 行就是顶行，源与目标的偏移都是整像素，所以
+ * 输出 PNG 第 r 行 = 画布第 r 行，与 mac / Windows 同一契约。 */
+moonbit_bytes_t moonui_canvas_export_png(moonui_ptr canvas, int x, int y, int w,
+                                         int h) {
+  MoonuiCanvasGtk *c = moonui_canvas_gtk_of(canvas);
+  cairo_surface_t *crop;
+  cairo_t *cr;
+  cairo_status_t st;
+  MoonuiGtkPngBuf buf;
+  moonbit_bytes_t out = moonbit_make_bytes(0, 0);
+  int x0, y0, x1, y1;
+  if (c == NULL || c->surface == NULL || c->data == NULL) {
+    return out;
+  }
+  x0 = x < 0 ? 0 : x;
+  y0 = y < 0 ? 0 : y;
+  x1 = (x + w) > c->w ? c->w : (x + w);
+  y1 = (y + h) > c->h ? c->h : (y + h);
+  if (x1 <= x0 || y1 <= y0) {
+    return out;
+  }
+  /* 直接读表面上那块像素前必须 flush：cairo 可能还有没落到缓冲里的绘制。 */
+  cairo_surface_flush(c->surface);
+  crop = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, x1 - x0, y1 - y0);
+  if (cairo_surface_status(crop) != CAIRO_STATUS_SUCCESS) {
+    cairo_surface_destroy(crop);
+    return out;
+  }
+  cr = cairo_create(crop);
+  if (cairo_status(cr) != CAIRO_STATUS_SUCCESS) {
+    cairo_destroy(cr);
+    cairo_surface_destroy(crop);
+    return out;
+  }
+  cairo_set_source_surface(cr, c->surface, (double)(-x0), (double)(-y0));
+  cairo_paint(cr);
+  cairo_destroy(cr);
+  cairo_surface_mark_dirty(crop);
+  memset(&buf, 0, sizeof(buf));
+  st = cairo_surface_write_to_png_stream(crop, moonui_gtk_png_write, &buf);
+  cairo_surface_destroy(crop);
+  if (st == CAIRO_STATUS_SUCCESS && buf.oom == 0 && buf.len > 0) {
+    out = moonbit_make_bytes((int)buf.len, 0);
+    memcpy(out, buf.p, buf.len);
+  }
+  if (buf.p != NULL) {
+    free(buf.p);
+  }
+  return out;
+}
+
 int64_t moonui_canvas_read_pixel(moonui_ptr canvas, int x, int y) {
   MoonuiCanvasGtk *c = moonui_canvas_gtk_of(canvas);
   uint32_t p;

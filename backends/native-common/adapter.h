@@ -497,9 +497,37 @@ int moonui_canvas_draw_text_kern(moonui_ptr canvas, const char *utf8, int len,
  * 建成一段 attributed string 整行画——行内 CJK 顿号全宽、run 间自然推进。 */
 int moonui_canvas_draw_text_runs(moonui_ptr canvas, const char *runs_blob,
                                  int blob_len, int x, int y, int font_permille);
-/* 位图绘制：bytes 是平台认得的图像编码（沿 T86⑤ 的解码约定）。 */
+/* 位图绘制：bytes 是平台认得的图像编码（沿 T86⑤ 的解码约定）。
+ *
+ * **方向是平台相关的（历史行为，别拿它当口径）**：mac 半走
+ * `NSImage drawInRect` 的 `respectFlipped:NO`，图在画布位图里上下颠倒
+ * （画布第 r 行 = 图第 h-1-r 行，`T410` 记的就是这条）；Windows 的 GDI+
+ * 与 Linux 的 cairo 侧本来就是正立的。要"图的行序 = 画布行序"一律用下面的
+ * `moonui_canvas_draw_image_upright`，改这里会让 `T410`/`T129`/`T190`
+ * 三条既有判据同时红（2026-11-30 试过）。 */
 int moonui_canvas_draw_image(moonui_ptr canvas, const char *bytes, int len,
                              int x, int y, int w, int h);
+/* 位图绘制（**正立**，T430）：参数与解码约定同 `draw_image`，唯一差别是
+ * 方向——画布 y=0 对应该图的**第一行**（视觉顶部），画布第 r 行就是图第 r 行。
+ * 这是三端统一的契约（mac 走 `respectFlipped:YES`；Windows / Linux 与各自
+ * 的 `draw_image` 同体，因为它们本来就是正立的）。
+ *
+ * 为什么要单开一条而不是把 `draw_image` 改成正立：既有调用方（DrawList 的
+ * 贴图、快照、`T410` 判据）全部按"mac 侧上下颠倒"写死，改语义等于一次跨
+ * 后端的静默行为变更。凡是把图当**像素底**用的活（裁剪、烧标注、马赛克）
+ * 都用这一条。返回码同 `draw_image`。 */
+int moonui_canvas_draw_image_upright(moonui_ptr canvas, const char *bytes,
+                                     int len, int x, int y, int w, int h);
+/* 把画布位图的子矩形编成 PNG（T430）：(x,y,w,h) 是画布**物理像素**、左上
+ * 原点、y 向下，越界部分按与位图的交集截取（交集为空返回空 bytes）。
+ *
+ * 行序契约：输出 PNG 的第 r 行 = 画布位图的第 r 行。配合
+ * `draw_image_upright` 能无损往返（判据里用自造的 PNG 真跑过）。
+ *
+ * 空 bytes = 失败（没开帧 / 平台编码器不可用）。返回的 bytes 归 MoonBit
+ * GC 管；C 侧临时缓冲自行释放。 */
+moonbit_bytes_t moonui_canvas_export_png(moonui_ptr canvas, int x, int y,
+                                         int w, int h);
 /* 读一个像素（测试断言用）：rgba 位图里的 (x,y)，返回 0xRRGGBB；
  * 越界/半透明像素按预乘展开，alpha=0 返回 -1。 */
 int64_t moonui_canvas_read_pixel(moonui_ptr canvas, int x, int y);

@@ -10,8 +10,9 @@ X11 明确不做，诚实缺席）。
 - 框架能力（抓屏 ABI、图片剪贴板等）在 `backends/` 落地，example 本身保持纯 MoonBit
   （`scripts/check-examples-pure.sh` 禁止 `.c` / `.m` 与 `native-stub`）。
 
-任务号：`T425`（框架侧：抓屏 ABI + 窗口层级 ABI）、`T426`（example 第一期）。
-后续条目取新号，别复用。
+任务号：`T425`（框架侧：抓屏 ABI + 窗口层级 ABI）、`T426`（example 第一期）、
+`T427`/`T428`/`T429`（手柄 / 放大镜 / 标注层）、`T430`（框架侧：正立贴图 +
+导出 PNG，example：标注烧入）。后续条目取新号，别复用。
 
 ---
 
@@ -165,30 +166,51 @@ X11 明确不做，诚实缺席）。
   圆 + 居中数字；圆的顶点表可复用 `ellipse_ring` 的思路（实心圆 = 外圈多边形）。
 - [ ] **马赛克 / 模糊**
   **不能画在覆盖窗上**：`DrawList::blur_region` 模糊的是同一张清单里已画的内容，
-  而桌面底图在**下层原生 Image 控件**里，模糊不到。马赛克要落在像素层面
-  （与下面"烧入"同一条路：画布像素回读 → 块平均 → 编码）。
+  而桌面底图在**下层原生 Image 控件**里，模糊不到。`T430` 之后路已经通了：
+  画布里有整张正立的图（`draw_image_upright`），落像素时按块取平均再
+  `fill_rect` 回去，导出仍走 `canvas_export_png`；缺的是"块平均"这一步和
+  一个 `Tool::Mosaic`。注意 `canvas_blur_region` 是**原地**模糊同一张位图，
+  对"图在画布上"这件事是合适的，但预览（覆盖窗上的 DrawList）与落盘（画布）
+  是两条绘制路径，得两边都画——这是它与其它工具最大的不同。
 - [ ] **裁剪（对已有标注图再裁）**
 - [ ] **样式面板**
   颜色、粗细、字号；紧凑布局（用户偏好）。现在颜色/线宽写死在 `annot_color` /
   `annot_width`（红 3pt、高亮 16pt）。
-- [ ] **标注烧入保存的 PNG（当前最大的缺口）**
-  现在保存走"藏窗后重抓屏幕"，落盘的是**干净原图**，画在覆盖窗上的标注**不在
-  里面**；状态栏已如实写成"已保存（标注未烧入，见 TODO）"，不许当成保存成功。
-  要补的三块：①画布**像素回读**（`c->data` 是紧凑 RGBA，mac 侧 memcpy 即可；
-  Windows/Linux 待核）；②把标注按 `scale` 重放到启动时那张画布上；③画布 →
-  PNG（三端各用自家编码器最稳：mac ImageIO / Windows GDI+ / Linux cairo
-  `write_to_png`；纯 MoonBit 写 PNG 需要 deflate，不划算）。
-  **还要先解决画布的 y 方向约定**：`canvas_draw_image` 在 mac 上会把图上下翻转
-  （`T410`），其它后端是否一致没验过；重放前要么加一条"A柱状/角标探针"自校准，
-  要么把方向约定写进 ABI 注释。**这条不做，标注就只是"看着有、存不下来"。**
+- [x] **标注烧入保存的 PNG**（`T430`，2026-11-30）
+  保存链路改成：在启动那张画布上**重放标注** → 按选区裁出来 → 导出 PNG。不再
+  藏窗、不再重抓屏幕，所以锁屏 / 别的全屏应用 / 慢合成器都不影响结果，落盘的
+  就是用户看到的那张。老路径保留成**回落**（画布解不出 / 导出失败时才走），
+  状态栏按 `shot.baked` 分别写"含 N 条标注"与"原图：烧入失败，标注没进去"。
+  **方向约定（这条是本次真正的地基）**：新增两条 ABI ——
+  `moonui_canvas_draw_image_upright`（画布 y=0 = 图的第一行）与
+  `moonui_canvas_export_png`（PNG 第 r 行 = 画布第 r 行）。老
+  `canvas_draw_image` 的**方向是平台相关的**（mac 上下颠倒、Windows/Linux 正立），
+  所以取色/烧入以前那条 flip 写法在 Windows/Linux 上本来读的是镜像位置的颜色
+  ——`sample_color` 顺手改成"不翻行"，`canvas_row_for_png` 与其判据一起删掉。
+  **证据**：`moon test --target native examples/snow-shot-native` **28/28**
+  （含 8 条像素级：正立贴图逐格、整幅/下半/右下角三种裁剪、矩形标注烧在非原点
+  选区、六种工具各画得出东西、高亮 alpha 半透明、导出子矩形的左上原点）；
+  `scripts/canvas-pixel-selftest.c` 加两组（真 cairo 上跑，`canvas-pixel-check.sh`
+  82 项全绿）；本机真跑 A/B：`saved(baked) 334617B annots=6` 的落盘图里六条标注
+  都在、桌面方向正立，`SNOW_SHOT_NO_BAKE=1` 走回落则是干净原图；取色一致性用
+  "放大镜标签 `#282C30` == 烧入整屏图同点 (1200,60) 颜色"对上，而镜像行
+  (1200,2593) 是 `#1D1E20`（不同 → 没有读镜像行）。
+  **负控制（改语义，实测）**：①`map_xy` 的 ox/oy 互换 → 非原点那条红（第一版
+  判据用 (0,0) 选区，换 0 与 0 等价、照样绿，是补了非原点用例才咬住）；
+  ②mac 侧 `respectFlipped` 强行 NO → 3 条红；③mac 导出裁切 y 按左下量 → 红；
+  ④cairo 导出 y 按左下量 → selftest 两条红（`期望 0000ff 实际 ff0000`）。
+  **边界（没冒充的部分）**：Windows / Linux 的**真机**没跑过——那两份实现只有
+  mingw `-fsyntax-only`、mock-gtk 语法与（Linux）真 cairo 编译；像素判据本身是
+  跨平台的（`moon test` 三个 job 都会跑），Windows 真值要等 CI/真机。
 
 ## 阶段 3：输出与贴图
 
-- [x] **保存 PNG（第一期口径）**
-  保存时先 `hide()` 覆盖窗、累计 180ms 让 compositor 撤掉，再按选区物理像素重抓一次，
-  落盘 `~/Desktop/moonui-shot.png`，900ms 后退出。
-  **证据边界**：本机真跑过完整链路（抓屏 → 落盘 → 提示），但**文件名固定、不覆盖确认**，
-  也**没有被自动判据覆盖**（判据只到 ABI 那一层）。
+- [x] **保存 PNG（第一期口径；`T430` 起走烧入）**
+  现在默认是"画布重放标注 → 裁剪 → 导出 PNG"（见阶段 2 最后一条）；老口径
+  "藏窗 180ms 后重抓"退成回落路径（`SNOW_SHOT_NO_BAKE=1` 可强制走它做 A/B）。
+  两者都落 `~/Desktop/moonui-shot.png`，900ms 后退出。
+  **证据边界**：本机真跑过两条路（`saved(baked)` / `saved(raw)` 两行读数），但
+  **文件名固定、不覆盖确认**。
 - [ ] **文件名带时间戳 + 保存目录可选**
 - [ ] **复制图片到剪贴板**
   需要新 ABI `moonui_native_clipboard_set_image(png, len)`：mac `NSPasteboardTypePNG`、
@@ -251,6 +273,10 @@ X11 明确不做，诚实缺席）。
   已用 `git stash` 到干净 HEAD 复跑证伪——干净 HEAD 同样红，是**既有**环境 flake
   （系统剪贴板/前台应用被别人抢），与本 example 无关。
 - Windows 多屏原点可能为负；`BitBlt` 源坐标照传，UI 侧换算要用虚拟桌面原点。
+- **画布有两条贴图 ABI，方向不同**：`canvas_draw_image`（历史契约，mac 上下颠倒、
+  Windows/Linux 正立）与 `canvas_draw_image_upright`（`T430`，三端统一正立）。
+  把图当像素底用的活一律走后者；`canvas_export_png` 的契约是"PNG 第 r 行 = 画布
+  第 r 行"，两边配套才能往返。`T410` / `T129` / `T190` 三条判据盯着老那条，别改。
 - 本机没有辅助功能授权，**注入不了键盘/鼠标事件**：交互链路（按下→拖动→松手、
   Enter 保存）没法用模拟输入验。所以把"保存目标"抽成纯函数下判据，再用
   `SNOW_SHOT_AUTOSAVE_MS` 走同一条保存函数补真机证据。真人拖拽的手感仍只能手验。

@@ -591,6 +591,146 @@ static void t_draw_image(void) {
   finish(nm, before);
 }
 
+/* ---- T430：正立贴图 + 导出 PNG ----
+ *
+ * 这两条是 example（`examples/snow-shot-native`）烧标注要用的地基，也是
+ * "方向约定"在三端里唯一能在本机真跑的一份证据：cairo 的坐标本来就是左上
+ * 原点（canvas_gtk.inc 头注那条），本组用一张已知 2×2 PNG 把
+ * "画布第 r 行 = 图第 r 行"这条契约逐行钉住。
+ *
+ * 证不了的：Windows 的 GDI+ 一半与 mac 的 NSImage 一半（各自平台真机/CI）。
+ */
+static void t_draw_image_upright(void) {
+  const char *nm = "T430 draw_image_upright：图顶行落画布第 0 行（不缩放，逐格核）";
+  int before = g_fail;
+  moonui_ptr c = canvas_new(2, 2);
+  if (c == 0) {
+    bad(nm, "画布造不出来");
+    return;
+  }
+  /* 1:1 贴（2×2 → 2×2）：不经过任何缩放/插值，四格就是源图四格。 */
+  if (moonui_canvas_draw_image_upright(c, kPng, (int)sizeof(kPng) - 1, 0, 0, 2,
+                                       2) != 0) {
+    skip(nm, "本机 gdk-pixbuf 解不出 PNG");
+    moonui_canvas_destroy(c);
+    return;
+  }
+  expect_rgb(nm, "第 0 行左（源图顶）", c, 0, 0, RGB(255, 0, 0));
+  expect_rgb(nm, "第 0 行右（源图顶）", c, 1, 0, RGB(0, 255, 0));
+  expect_rgb(nm, "第 1 行左（源图底）", c, 0, 1, RGB(0, 0, 255));
+  expect_rgb(nm, "第 1 行右（源图底）", c, 1, 1, RGB(255, 255, 255));
+  if (moonui_canvas_draw_image_upright(c, kPng, (int)sizeof(kPng) - 1, 0, 0, 0,
+                                       2) != -1) {
+    bad(nm, "0 宽没被拒");
+  }
+  moonui_canvas_destroy(c);
+  finish(nm, before);
+}
+
+static void t_export_png(void) {
+  const char *nm = "T430 export_png：PNG 签名 + IHDR 尺寸 + 行序往返 + 子矩形裁剪";
+  int before = g_fail;
+  moonui_ptr src = canvas_new(2, 2);
+  moonbit_bytes_t png;
+  moonui_ptr back;
+  moonui_ptr cropc;
+  moonbit_bytes_t cut;
+  if (src == 0) {
+    bad(nm, "画布造不出来");
+    return;
+  }
+  if (moonui_canvas_draw_image_upright(src, kPng, (int)sizeof(kPng) - 1, 0, 0, 2,
+                                       2) != 0) {
+    skip(nm, "本机 gdk-pixbuf 解不出 PNG");
+    moonui_canvas_destroy(src);
+    return;
+  }
+  png = moonui_canvas_export_png(src, 0, 0, 2, 2);
+  if (png == 0 || Moonbit_array_length(png) < 33) {
+    bad(nm, "整幅导出没拿到 PNG（空 or 太短）");
+    moonui_canvas_destroy(src);
+    return;
+  }
+  if (!(png[0] == 0x89 && png[1] == 'P' && png[2] == 'N' && png[3] == 'G')) {
+    bad(nm, "导出物不是 PNG（签名不对）");
+  } else if (!(png[16] == 0 && png[17] == 0 && png[18] == 0 && png[19] == 2 &&
+               png[20] == 0 && png[21] == 0 && png[22] == 0 && png[23] == 2)) {
+    bad(nm, "IHDR 宽高不是 2×2");
+  }
+  /* 往返：把导出的 PNG 再贴回来（正立），四格必须原样。这条同时钉住
+   * "编码行序"与"贴图行序"是同一把尺——两处一起翻就会在这里对上而在
+   * 真实截图里上下颠倒，所以下面还有一条裁剪用例从另一头夹住它。 */
+  back = canvas_new(2, 2);
+  if (back == 0) {
+    bad(nm, "回读画布造不出来");
+  } else {
+    if (moonui_canvas_draw_image_upright(back, png, Moonbit_array_length(png),
+                                         0, 0, 2, 2) != 0) {
+      bad(nm, "导出的 PNG 贴不回去");
+    }
+    expect_rgb(nm, "往返后 (0,0)", back, 0, 0, RGB(255, 0, 0));
+    expect_rgb(nm, "往返后 (1,0)", back, 1, 0, RGB(0, 255, 0));
+    expect_rgb(nm, "往返后 (0,1)", back, 0, 1, RGB(0, 0, 255));
+    expect_rgb(nm, "往返后 (1,1)", back, 1, 1, RGB(255, 255, 255));
+    moonui_canvas_destroy(back);
+  }
+  /* 裁剪：只取右列（x=1，宽 1、高 2）→ 1×2，上绿下白。裁剪原点按**左上**
+   * 量（行序契约），这里取错就会拿到左列的"红/蓝"。 */
+  cut = moonui_canvas_export_png(src, 1, 0, 1, 2);
+  if (cut == 0 || Moonbit_array_length(cut) < 33) {
+    bad(nm, "裁剪导出没拿到 PNG");
+  } else if (!(cut[16] == 0 && cut[17] == 0 && cut[18] == 0 && cut[19] == 1 &&
+               cut[20] == 0 && cut[21] == 0 && cut[22] == 0 && cut[23] == 2)) {
+    bad(nm, "裁剪后 IHDR 不是 1×2");
+  } else {
+    cropc = canvas_new(1, 2);
+    if (cropc == 0) {
+      bad(nm, "裁剪回读画布造不出来");
+    } else {
+      if (moonui_canvas_draw_image_upright(cropc, cut, Moonbit_array_length(cut),
+                                           0, 0, 1, 2) != 0) {
+        bad(nm, "裁剪 PNG 贴不回去");
+      }
+      expect_rgb(nm, "裁剪 (0,0) 应是右列上格", cropc, 0, 0, RGB(0, 255, 0));
+      expect_rgb(nm, "裁剪 (0,1) 应是右列下格", cropc, 0, 1, RGB(255, 255, 255));
+      moonui_canvas_destroy(cropc);
+    }
+  }
+  /* 只取下半（y=1 起）：y 原点必须按**左上**量。应用侧整幅导出（0,0,w,h）
+   * 看不出这个错，所以这里专门给一个非零 y 的用例。 */
+  {
+    moonbit_bytes_t low = moonui_canvas_export_png(src, 0, 1, 2, 1);
+    moonui_ptr lc;
+    if (low == 0 || Moonbit_array_length(low) < 33) {
+      bad(nm, "下半条带导出没拿到 PNG");
+    } else {
+      lc = canvas_new(2, 1);
+      if (lc == 0) {
+        bad(nm, "下半条带回读画布造不出来");
+      } else {
+        if (moonui_canvas_draw_image_upright(lc, low, Moonbit_array_length(low),
+                                             0, 0, 2, 1) != 0) {
+          bad(nm, "下半条带 PNG 贴不回去");
+        }
+        expect_rgb(nm, "下半条带 (0,0) 应是源图底行左", lc, 0, 0,
+                   RGB(0, 0, 255));
+        expect_rgb(nm, "下半条带 (1,0) 应是源图底行右", lc, 1, 0,
+                   RGB(255, 255, 255));
+        moonui_canvas_destroy(lc);
+      }
+    }
+  }
+  /* 越界/空交集：如实返回空 bytes，不许给一张全透明的"成功图"。 */
+  if (Moonbit_array_length(moonui_canvas_export_png(src, 9, 9, 4, 4)) != 0) {
+    bad(nm, "区域整个在画布外却导出了东西");
+  }
+  if (Moonbit_array_length(moonui_canvas_export_png(src, 0, 0, 0, 0)) != 0) {
+    bad(nm, "0×0 区域却导出了东西");
+  }
+  moonui_canvas_destroy(src);
+  finish(nm, before);
+}
+
 /* ---- 7. 失败路径（上屏类只能验这些，真窗在 Linux 真机）---- */
 static void t_error_paths(void) {
   const char *nm = "参数错 / 没开帧 / 没挂窗 都返回 -1";
@@ -5592,6 +5732,9 @@ int main(void) {
   t_measure_text();
   t_draw_text();
   t_draw_image();
+  /* T430：正立贴图 + 导出 PNG（烧标注的地基） */
+  t_draw_image_upright();
+  t_export_png();
   t_error_paths();
 
   /* P6-1：控件挂载层（真 GTK4 结构，不需要显示器） */
