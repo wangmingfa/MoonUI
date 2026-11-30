@@ -383,9 +383,92 @@ fn draw_toolbar(
 }
 
 ///|
+/// 抓屏失败时的整屏说明（`T431`）。
+///
+/// 加它的原因很具体：底图控件拿不到 bytes 时，界面照常画暗化层 + 顶部提示条，
+/// 于是看起来就是"一大片灰、没人告诉我为什么"——用户报过一次。原因其实只有
+/// 两类（没有屏幕录制授权 / 区域无效），但线索只藏在右上角 12pt 的状态字里。
+/// 这张卡把原因与动作搬到屏幕正中。
+///
+/// 不画选区/手柄/工具条：没有底图时那些控件能点、能拖，却没有可操作的对象，
+/// 比不显示更误导。
+fn draw_capture_error(dl : @moonui.DrawList, env : @moonui.PaintEnv) -> Unit {
+  let w = env.size.width
+  let h = env.size.height
+  let lines : Array[String] = [
+    "macOS 截屏需要「屏幕录制」授权，而授权记在启动它的那个 App 上。",
+    "从终端跑就勾上那个终端（Terminal / iTerm），从别的 App 跑就勾那个 App。",
+    "系统设置 → 隐私与安全性 → 屏幕录制 → 勾上 → 完全退出该 App 再重开。",
+    "不重开不生效：授权结论在进程启动那一刻就缓存了。",
+  ]
+  let title = "抓屏失败：没有拿到屏幕画面"
+  let foot = "按 Esc 退出；授权并重开后再跑一次。"
+  let note = "若确认已授权，则是区域无效（多显示器 / 负坐标），同样拿不到图。"
+  let (tw, _) = env.measure_text(title, 18.0, true)
+  let mut inner = 0.0
+  let mut i = 0
+  while i < lines.length() {
+    let (lw, _) = env.measure_text(lines[i], 13.0, false)
+    if lw > inner {
+      inner = lw
+    }
+    i = i + 1
+  }
+  let (nw, _) = env.measure_text(note, 11.5, false)
+  if nw > inner {
+    inner = nw
+  }
+  let text_w = if tw > inner { tw } else { inner }
+  let pw = clampf(text_w + 64.0, 380.0, maxf(380.0, w - 64.0))
+  let ph = 240.0
+  let px = (w - pw) / 2.0
+  let py = (h - ph) / 2.0
+  // 底色：先铺一整块深色（盖掉窗口默认灰——那正是用户看到"整片灰"的来源），
+  // 再把顶部提示条压上去。别留半透明：这里底下没有底图可透。
+  dl.fill_rect(0.0, 0.0, w, h, rgb=0x14181F, alpha=255)
+  dl.fill_rect(0.0, 0.0, w, 40.0, rgb=0x11161F, alpha=255)
+  dl.text(
+    "Snow Shot · MoonUI    抓屏失败（原因见画面中间）    Esc 退出",
+    16.0,
+    12.0,
+    size=13.0,
+    bold=true,
+    rgb=0xE8F0FC,
+  )
+  dl.fill_rect(px, py, pw, ph, radius=12.0, rgb=0x1B2029, alpha=252)
+  dl.stroke_rect(px, py, pw, ph, radius=12.0, width=1.5, rgb=0xE8B44C)
+  dl.fill_rect(px + 20.0, py + 22.0, 3.0, ph - 44.0, radius=1.5, rgb=0xE8B44C)
+  dl.text(title, px + 34.0, py + 22.0, size=18.0, bold=true, rgb=0xF2C879)
+  dl.line(
+    px + 34.0,
+    py + 56.0,
+    px + pw - 24.0,
+    py + 56.0,
+    width=1.0,
+    rgb=0x2A3341,
+  )
+  let mut y = py + 70.0
+  let mut k = 0
+  while k < lines.length() {
+    dl.text(lines[k], px + 34.0, y, size=13.0, rgb=0xD7DEE9)
+    y = y + 24.0
+    k = k + 1
+  }
+  y = y + 6.0
+  dl.text(foot, px + 34.0, y, size=13.0, bold=true, rgb=0x9FE6B8)
+  dl.text(note, px + 34.0, py + ph - 26.0, size=11.5, rgb=0x8FA0B6)
+}
+
+///|
 fn paint(dl : @moonui.DrawList, env : @moonui.PaintEnv, st : Shot) -> Unit {
   let w = env.size.width
   let h = env.size.height
+  // 没有底图（抓屏失败）：只画说明卡。别继续画暗化层/选区/工具条——那些控件
+  // 看着能点、其实底下什么也没有，用户只会看到"一片灰"（`T431`）。
+  if st.image.length() == 0 {
+    draw_capture_error(dl, env)
+    return
+  }
   // 底图由下层原生 Image 控件铺（方向交给平台，不用 `DrawList::image`——
   // 那条在 mac 上按 T410 契约是 y 反的，拿来铺正立桌面会倒置）。
   let x0 = st.rect.x0
@@ -541,7 +624,19 @@ fn main raise {
   let scale = if dpi < 96.0 { 1.0 } else { dpi / 96.0 }
   let lw = pw.to_double() / scale
   let lh = ph.to_double() / scale
-  let png = @native-common.native_screen_capture(0, 0, pw, ph)
+  let mut png = @native-common.native_screen_capture(0, 0, pw, ph)
+  // 取证开关：`SNOW_SHOT_FORCE_NO_CAPTURE=1` 把抓到的图丢掉，走"没有底图"那条
+  // 分支。本机有屏幕录制授权，真跑不出失败态；不做成可复现的，改完这段提示就
+  // 只能靠别人在别的机器上截一张图来验。
+  if @env.get_env_var("SNOW_SHOT_FORCE_NO_CAPTURE") is Some(_) {
+    png = b""
+  }
+  if png.length() == 0 {
+    // 终端里也说一句：窗口那一大片灰对不上号时，先看这里。
+    println(
+      "抓屏失败（授权 / 区域无效）。macOS 的屏幕录制授权记在「启动它的那个 App」上：从终端跑就勾终端，改完要完全退出该 App 再重开。",
+    )
+  }
   // 演示 / 取证：`SNOW_SHOT_DEMO_CURSOR=x,y` 把光标位置钉住，方便截图看
   // 放大镜与取色读数（本机注入不了鼠标事件）。
   let demo_cursor = match @env.get_env_var("SNOW_SHOT_DEMO_CURSOR") {
@@ -1051,10 +1146,14 @@ fn main raise {
         // 为这个记两套。
         let mod = kp.meta || kp.ctrl
         if k == "Enter" || k == "Return" {
-          save_now() catch {
-            _ => {
-              shot.status = "保存失败"
-              face.repaint()
+          // 没有底图时无可存之物：`bake_png` 只会返回空，回落那条又藏窗重抓
+          // （拿不到就再失败一次），白闪一下窗口。只留 Esc。
+          if shot.image.length() > 0 {
+            save_now() catch {
+              _ => {
+                shot.status = "保存失败"
+                face.repaint()
+              }
             }
           }
         } else if mod && (k == "z" || k == "Z") {
@@ -1218,8 +1317,10 @@ fn main raise {
     }
     None => ()
   }
-  println(
-    "Snow Shot 已开窗：拖拽框选（松手后可拖手柄调整/拖内部平移），Enter 保存，Esc 退出（\{pw}×\{ph} 物理像素）",
-  )
+  if png.length() > 0 {
+    println(
+      "Snow Shot 已开窗：拖拽框选（松手后可拖手柄调整/拖内部平移），Enter 保存，Esc 退出（\{pw}×\{ph} 物理像素）",
+    )
+  }
   app.run()
 }
