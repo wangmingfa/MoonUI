@@ -491,6 +491,7 @@ test "moon-shot 烧入：序号画出实心圆且不越界" {
     y1: 9.0,
     pts: [(10.0, 5.0)],
     label: 1,
+    text: "",
   }
   let out = bake_png(shot, 40, 20, region, 2.0, [small])
   assert_true(out.length() > 0)
@@ -499,5 +500,39 @@ test "moon-shot 烧入：序号画出实心圆且不越界" {
   assert_true(px_near(px(c, 15, 10), 0xFF3B30, 6))
   // 圆外（物理 (2,2)）仍是背景色。
   assert_true(px_near(px(c, 2, 2), 0x405060, 2))
+  @native-common.canvas_destroy(c)
+}
+
+///|
+/// 文字烧入：墨落在**落点右下方**，不是基线上。
+///
+/// 咬的是 `canvas_draw_text` 的 y 语义搞反：它用
+/// `NSStringDrawingUsesLineFragmentOrigin`，y 是首行**顶边**。若当成基线传，
+/// 整块字会跑到落点上方（在这个用例里直接被画布裁掉），框内只剩几个像素甚至
+/// 一个都没有——而在预览里完全看不出来（`DrawList::text` 的 y 一直是顶边）。
+///
+/// 断言只数"非背景像素"，不咬字形：三端字体不同，字形长什么样不归这里管。
+test "moon-shot 烧入：文字画在落点右下而不是基线上" {
+  let shot = stripe_free_shot()
+  let region = Rect::new(0.0, 0.0, 20.0, 10.0)
+  // 落点 (2,1) 逻辑 → 物理 (4,2)；字号 8 逻辑 → 16 物理。
+  let a = Annot::text("H", 2.0, 1.0, 8.0, 0xFFFFFF)
+  let out = bake_png(shot, 40, 20, region, 2.0, [a])
+  assert_true(out.length() > 0)
+  let c = decode_into(out, 40, 20)
+  let mut ink = 0
+  let mut y = 2
+  while y < 18 {
+    let mut x = 4
+    while x < 22 {
+      if !px_near(px(c, x, y), 0x405060, 6) {
+        ink = ink + 1
+      }
+      x = x + 1
+    }
+    y = y + 1
+  }
+  // 16px 的 "H" 至少几十个像素有墨；按基线传会掉到个位数（或 0）。
+  assert_true(ink > 20)
   @native-common.canvas_destroy(c)
 }

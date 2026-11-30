@@ -603,3 +603,140 @@ test "moon-shot 标注：窄视口下工具条仍完整可见" {
     }
   }
 }
+
+///|
+/// 文字标注：落点 = 首行左上、字号存 `width`、空串不成立。
+///
+/// 咬的是：①落点被当成"包围盒中心"（文字会整体偏右下半个字高）；②空串
+/// 也算一条（撤销要按两次才退得掉，用户会以为撤销坏了）。
+test "moon-shot 标注：文字标注的落点与成立条件" {
+  let a = Annot::text("你好", 120.0, 80.0, TEXT_FONT, 0xFF3B30)
+  assert_eq(a.kind, Tool::Text)
+  assert_eq(a.text, "你好")
+  assert_true(near(a.x0, 120.0))
+  assert_true(near(a.y0, 80.0))
+  assert_true(near(a.width, TEXT_FONT))
+  // 包围盒高度是行高估计值（不是 0）：将来按包围盒裁剪时，文字不该被当空。
+  assert_true(a.y1 > a.y0)
+  assert_true(a.is_meaningful())
+  assert_true(!Annot::text("", 0.0, 0.0, TEXT_FONT, 0).is_meaningful())
+}
+
+///|
+/// 文字会话：插入 / 退格都在**插入点**处做，不是总在末尾。
+///
+/// 咬的是"实现成 `text + s`"这种写法——末尾追加在光标移到中间之后就错了，
+/// 而错了没有任何报错，只是字插到了句子最后。
+test "moon-shot 标注：文字会话按插入点插入与退格" {
+  let e = TextEdit::new(10.0, 20.0, false)
+  assert_eq(e.prefix(), "")
+  e.insert("abc")
+  assert_eq(e.text, "abc")
+  assert_eq(e.caret, 3)
+  e.caret = 1
+  e.insert("X")
+  assert_eq(e.text, "aXbc")
+  assert_eq(e.caret, 2)
+  assert_eq(e.prefix(), "aX")
+  assert_eq(e.suffix(), "bc")
+  e.backspace()
+  assert_eq(e.text, "abc")
+  assert_eq(e.caret, 1)
+  // 头上一退格不动：不能删成负下标（会 panic 或吞掉尾字符）。
+  e.caret = 0
+  e.backspace()
+  assert_eq(e.text, "abc")
+  assert_eq(e.caret, 0)
+  // 中文按 UTF-16 下标算：BMP 里一个字一个下标，与 `canvas_ime_caret` 同口径。
+  e.caret = 3
+  e.insert("中")
+  assert_eq(e.text, "abc中")
+  assert_eq(e.caret, 4)
+  e.backspace()
+  assert_eq(e.text, "abc")
+  // 越界下标被夹住而不是 panic（组合串刚上屏那一圈可能多一位）。
+  e.caret = 99
+  assert_eq(e.prefix(), "abc")
+  assert_eq(e.suffix(), "")
+}
+
+///|
+/// 镜像：三样一起换，相同就返回 `false`（泵按这个值决定要不要重绘整屏）。
+test "moon-shot 标注：文字会话镜像按差值判断" {
+  let e = TextEdit::new(0.0, 0.0, true)
+  assert_true(e.mirror("ni", "ni", 2))
+  // 同一圈再读一次：不该再重绘（每拍都重绘整屏就是白烧 CPU）。
+  assert_true(!e.mirror("ni", "ni", 2))
+  // 组合上屏：组合串清空、正文变长。
+  assert_true(e.mirror("你好", "", 2))
+  assert_eq(e.marked, "")
+  assert_eq(e.caret, 2)
+}
+
+///|
+/// 落章：空串给 `None`，有字给一条落在原点的标注。
+test "moon-shot 标注：文字会话落章" {
+  let e = TextEdit::new(5.0, 6.0, true)
+  assert_true(e.to_annot(0xFF3B30) is None)
+  e.insert("注")
+  match e.to_annot(0xFF3B30) {
+    Some(a) => {
+      assert_eq(a.kind, Tool::Text)
+      assert_eq(a.text, "注")
+      assert_true(near(a.x0, 5.0))
+      assert_true(near(a.y0, 6.0))
+    }
+    None => fail("有字却没落章")
+  }
+}
+
+///|
+/// 裸键回落只收可打印键：功能键不能变成字符，否则退格会插一个 "Backspace"。
+test "moon-shot 标注：裸键回落只收可打印键" {
+  assert_eq(key_char("a"), Some("a"))
+  assert_eq(key_char("中"), Some("中"))
+  assert_eq(key_char(" "), Some(" "))
+  assert_eq(key_char("Space"), Some(" "))
+  assert_true(key_char("Enter") is None)
+  assert_true(key_char("Backspace") is None)
+  assert_true(key_char("F5") is None)
+}
+
+///|
+/// 文字发出去的命令：一条 `Text`，坐标就是落点、字号就是 `width`。
+test "moon-shot 标注：文字发一条定位在落点的文本命令" {
+  let dl = @moonui.DrawList::DrawList()
+  draw_annot(
+    dl,
+    stub_measure,
+    Annot::text("abc", 40.0, 60.0, TEXT_FONT, 0xFF3B30),
+    None,
+    0,
+    0,
+    1.0,
+  )
+  assert_eq(dl.commands().length(), 1)
+  match dl.commands()[0] {
+    @moonui.Text(t, x, y, size, _, rgb) => {
+      assert_eq(t, "abc")
+      assert_true(near(x, 40.0))
+      assert_true(near(y, 60.0))
+      assert_true(near(size, TEXT_FONT))
+      assert_eq(rgb, 0xFF3B30)
+    }
+    _ => fail("文字没发 Text 命令")
+  }
+  // 空串一条命令都不发：否则撤销栈与绘制命令对不上（按一次退掉的是"看不见的
+  // 那一条"）。
+  let dl2 = @moonui.DrawList::DrawList()
+  draw_annot(
+    dl2,
+    stub_measure,
+    Annot::text("", 0.0, 0.0, TEXT_FONT, 0),
+    None,
+    0,
+    0,
+    1.0,
+  )
+  assert_eq(dl2.commands().length(), 0)
+}

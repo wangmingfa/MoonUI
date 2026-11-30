@@ -11,6 +11,10 @@ pub const BADGE_FONT : Double = 15.0
 
 pub const MAX_MOSAIC_CELLS : Int32 = 4096
 
+pub const TEXT_FONT : Double = 18.0
+
+pub const TEXT_LINE : Double = 1.35
+
 pub fn all_handles() -> Array[Handle]
 
 pub fn arrow_head(Double, Double, Double, Double, Double) -> Array[(Double, Double)]
@@ -26,6 +30,8 @@ pub fn dedupe(Array[(Double, Double)], Double) -> Array[(Double, Double)]
 pub fn ellipse_ring(Double, Double, Double, Double, Double, Int32) -> Array[(Double, Double)]
 
 pub fn has_mosaic(Array[Annot]) -> Bool
+
+pub fn key_char(String) -> String?
 
 pub fn magnifier_origin(Double, Double, Double, Double, Double) -> (Double, Double)
 
@@ -66,11 +72,13 @@ pub struct Annot {
   y1 : Double
   pts : Array[(Double, Double)]
   label : Int32
+  text : String
 }
 pub fn Annot::badge(Int32, Double, Double, Int32) -> Self
 pub fn Annot::is_meaningful(Self) -> Bool
 pub fn Annot::shape(Tool, Double, Double, Double, Double, Int32, Double) -> Self
 pub fn Annot::stroke(Tool, Array[(Double, Double)], Int32, Double) -> Self
+pub fn Annot::text(String, Double, Double, Double, Int32) -> Self
 
 type Drag
 
@@ -124,6 +132,22 @@ pub fn Rect::width(Self) -> Double
 
 type Shot
 
+pub struct TextEdit {
+  x : Double
+  y : Double
+  mut text : String
+  mut marked : String
+  mut caret : Int32
+  proxy : Bool
+}
+pub fn TextEdit::backspace(Self) -> Unit
+pub fn TextEdit::insert(Self, String) -> Unit
+pub fn TextEdit::mirror(Self, String, String, Int32) -> Bool
+pub fn TextEdit::new(Double, Double, Bool) -> Self
+pub fn TextEdit::prefix(Self) -> String
+pub fn TextEdit::suffix(Self) -> String
+pub fn TextEdit::to_annot(Self, Int32) -> Annot?
+
 #derive(Eq, @debug.Debug)
 pub enum Tool {
   Select
@@ -135,6 +159,7 @@ pub enum Tool {
   Highlighter
   Mosaic
   Number
+  Text
 }
 pub fn Tool::hotkey(Self) -> String
 pub fn Tool::is_annot(Self) -> Bool

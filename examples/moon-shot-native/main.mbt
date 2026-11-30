@@ -62,6 +62,9 @@ struct Shot {
   /// 这一次落盘是不是**烧入**路径（`T430`）：状态栏与底栏文案要据它说话，
   /// 不能再像以前那样一律写"标注未烧入"。
   mut baked : Bool
+  /// 正在编辑的文字（`T434`）：一个落点 + 一段正文 + 插入点。`None` = 没在
+  /// 编辑。代理接管时正文以原生隐形 `NSTextView` 为准，每帧镜像到这里。
+  mut edit : TextEdit?
   mut status : String
 }
 
@@ -403,8 +406,90 @@ fn draw_annot(
           rgb=0xFFFFFF,
         )
       }
+    // 文字：落点是首行顶边，字号存在 `width` 里（与序号复用同一个"连续参数"）。
+    Tool::Text =>
+      if a.text.length() > 0 {
+        dl.text(a.text, a.x0, a.y0, size=a.width, rgb=a.rgb)
+      }
     Tool::Select => ()
   }
+}
+
+///|
+fn clamp_i32(v : Int32, lo : Int32, hi : Int32) -> Int32 {
+  if v < lo {
+    lo
+  } else if v > hi {
+    hi
+  } else {
+    v
+  }
+}
+
+///|
+/// 正在编辑的那段文字（`T434`）：落点框 + 正文 + 组合串下划线 + 光标。
+///
+/// 三样都画在 `DrawList` 上而不是交给原生代理：代理是 `alpha=0`、字色与插入
+/// 点色都设成透明的（它只负责"接住输入法"，不负责显示），所以"用户看到自己
+/// 在打什么"这件事只能由自绘面做。
+///
+/// 进度条式的细节：组合串加下划线、光标画成 1.5pt 竖条。少了下划线，中文
+/// 输入时用户分不清"拼音还在组合"还是"已经上屏了"——这两种状态下退格的
+/// 行为不一样。
+fn draw_text_edit(
+  dl : @moonui.DrawList,
+  env : @moonui.PaintEnv,
+  e : TextEdit,
+) -> Unit {
+  let size = TEXT_FONT
+  let color = annot_color(Tool::Text)
+  // 落点框：编辑态必须有视觉反馈，否则用户不知道自己在打字还是在改快捷键。
+  let (tw, _) = env.measure_text(e.text, size, false)
+  let box_w = maxf(48.0, tw + 12.0)
+  let box_h = size * TEXT_LINE + 6.0
+  dl.fill_rect(
+    e.x - 6.0,
+    e.y - 4.0,
+    box_w,
+    box_h,
+    radius=3.0,
+    rgb=0x0B0D12,
+    alpha=90,
+  )
+  dl.stroke_rect(
+    e.x - 6.0,
+    e.y - 4.0,
+    box_w,
+    box_h,
+    radius=3.0,
+    width=1.0,
+    rgb=0x4C9AFF,
+  )
+  if e.text.length() > 0 {
+    dl.text(e.text, e.x, e.y, size~, rgb=color)
+  }
+  // 组合串下划线：代理的 `string` 是"已定稿 + 组合串"，组合串紧贴插入点左边，
+  // 所以从 `caret` 往回数 `marked` 的长度，而不用另存一个组合区起点——那会多
+  // 一份要与代理对齐的账。
+  if e.marked.length() > 0 {
+    let n = e.text.length()
+    let c = clamp_i32(e.caret, 0, n)
+    let m = e.marked.length()
+    let s0 = if c - m < 0 { 0 } else { c - m }
+    let (w0, _) = env.measure_text(e.text[0:s0].to_owned(), size, false)
+    let (w1, _) = env.measure_text(e.text[0:c].to_owned(), size, false)
+    dl.fill_rect(
+      e.x + w0,
+      e.y + size * 1.06,
+      maxf(1.0, w1 - w0),
+      1.5,
+      rgb=color,
+    )
+  }
+  // 光标：插入点前那一段的宽度。常亮不闪——闪要另起一条节拍，而这个工具的
+  // 编辑会话通常只有几秒，闪不闪不影响"看到插入点在哪"。
+  let (cw, _) = env.measure_text(e.prefix(), size, false)
+  dl.fill_rect(e.x + cw, e.y + 1.0, 1.5, size * TEXT_LINE - 2.0, rgb=color)
 }
 
 ///|
@@ -614,6 +699,12 @@ fn paint(dl : @moonui.DrawList, env : @moonui.PaintEnv, st : Shot) -> Unit {
     Some(a) => draw_annot(dl, measure, a, st.img, st.iw, st.ih, st.scale)
     None => ()
   }
+  // 编辑中的文字（`T434`）：画在标注层之上、放大镜之下——它是最新的一层，
+  // 但放大镜是"取色用的浮窗"，压住它更好（用户取色时要看清色值）。
+  match st.edit {
+    Some(e) => draw_text_edit(dl, env, e)
+    None => ()
+  }
   // 放大镜：拖拽中不画（正忙着框选，盖住光标反而碍事）；像素来自启动时
   // 那张图，不需要重抓屏幕。
   if !dragging(st.drag) {
@@ -628,12 +719,18 @@ fn paint(dl : @moonui.DrawList, env : @moonui.PaintEnv, st : Shot) -> Unit {
   }
   let bar_h = 40.0
   dl.fill_rect(0.0, 0.0, w, bar_h, rgb=0x11161F, alpha=235)
-  let hint = if st.tool == Tool::Number {
+  let hint = if st.edit is Some(_) {
+    // 编辑态的提示要写"输入法可用"：用户按了 T 点了画布却没反应时，第一反应
+    // 就是"是不是不准打字"，这条文案是唯一的自解释。
+    "Moon Shot · MoonUI    文字：直接打字（支持输入法·中文可组合）    Enter 确认    Esc 取消    点别处也确认"
+  } else if st.tool == Tool::Text {
+    "Moon Shot · MoonUI    文字：在选区内点击落点，然后打字    V/Esc 回到选择"
+  } else if st.tool == Tool::Number {
     "Moon Shot · MoonUI    序号：在选区内点击盖号，连点连号    ⌘Z 撤销    V/Esc 回到选择"
   } else if st.tool.is_annot() {
     "Moon Shot · MoonUI    \{st.tool.label()}：在选区内拖拽绘制    ⌘Z 撤销    V/Esc 回到选择"
   } else if st.has_region {
-    "Moon Shot · MoonUI    拖角/边调整 · 拖内部平移    R/E/A/L/P/H/M/N 画标注    ⌘Z 撤销    Enter 保存"
+    "Moon Shot · MoonUI    拖角/边调整 · 拖内部平移    R/E/A/L/P/H/M/N/T 画标注    ⌘Z 撤销    Enter 保存"
   } else {
     "Moon Shot · MoonUI    拖拽框选    Enter 保存整屏（或双击选整屏）    Esc 退出"
   }
@@ -782,6 +879,7 @@ fn main raise {
     off_x,
     off_y,
     baked: false,
+    edit: None,
     status: if png.length() == 0 {
       "抓屏失败：检查屏幕录制授权"
     } else {
@@ -1062,9 +1160,93 @@ fn main raise {
       false
     })
   }
+  // ---- 文字编辑会话（`T434`）----
+  //
+  // 架构决策：**不覆盖原生 `TextInput`，也不自己实现 IME**，直接用框架已有的
+  // 「画布输入法代理」（`T375` 的 `canvas_ime_*`）。AppKit 与 GTK 已经把组合、
+  // 候选窗定位、字符插入做完了，代理是它的薄壳；自己写 `NSTextInputClient`
+  // 等于三端各写一遍，覆盖一只原生 `TextInput` 则会引入第二份文本账（控件一份、
+  // 烧入再读一份）与看不见的系统边框。
+  //
+  // 降级：代理建不出来（Windows 的中性桩 / 抢焦点失败）时退回裸键编辑，只吃
+  // 长度 1 的键名（ASCII），状态栏如实写"无输入法"。
+  let text_commit = fn() -> Unit raise @moonui.UiError {
+    match shot.edit {
+      None => ()
+      Some(e) => {
+        if e.proxy {
+          // 收尾前再读一次代理：泵是 33ms 一拍，Enter 之前那颗键可能还在代理
+          // 里没被镜像过来。不补这一下，最后一个字会丢——而这种丢字只有用户
+          // 自己会发现。
+          let _ = e.mirror(
+            @native-common.window_ime_text(win.handle()),
+            @native-common.window_ime_marked(win.handle()),
+            @native-common.window_ime_caret(win.handle()),
+          )
+          @native-common.window_ime_end(win.handle())
+        }
+        match e.to_annot(annot_color(Tool::Text)) {
+          Some(a) => {
+            shot.hist.push(a)
+            shot.status = "已加文字（\{a.text.length()} 字）"
+          }
+          None => shot.status = "空文字，没落下"
+        }
+        shot.edit = None
+        shot.saved = false
+        face.repaint()
+      }
+    }
+  }
+  let text_cancel = fn() -> Unit raise @moonui.UiError {
+    match shot.edit {
+      None => ()
+      Some(e) => {
+        if e.proxy {
+          @native-common.window_ime_end(win.handle())
+        }
+        shot.edit = None
+        shot.status = "已取消这段文字"
+        face.repaint()
+      }
+    }
+  }
+  let text_start = fn(x : Double, y : Double) -> Unit raise @moonui.UiError {
+    let handle = win.handle()
+    // 代理框是**客户区物理像素、左上原点**（与 `canvas_*` 同尺），逻辑坐标
+    // 必须乘 scale；宽度只决定候选窗的水平位置，给一个字宽就够。
+    let font_px = maxi(8, (TEXT_FONT * scale + 0.5).to_int())
+    let line_px = maxi(8, (TEXT_FONT * TEXT_LINE * scale + 0.5).to_int())
+    let rc = @native-common.window_ime_begin(
+      handle,
+      (x * scale).to_int(),
+      (y * scale).to_int(),
+      font_px,
+      line_px,
+      font_px,
+    )
+    // 0 = 代理接管；-3 = 这台机器没有代理（Windows 的中性桩）；-1/-4 = 窗口
+    // 无效 / 抢焦点失败。后三种都退回裸键编辑——能打 ASCII 也比"点了没反应"好。
+    let proxy = rc == 0
+    if proxy {
+      // 代理每窗一只、`end` 只 resign **不清文本**（见 adapter.h 段注）：不主动
+      // 清空的话，新会话一开就会读到上一段文字。
+      @native-common.window_ime_set_state(handle, "", 0)
+    }
+    shot.edit = Some(TextEdit::new(x, y, proxy))
+    shot.status = if proxy {
+      "输入文字…"
+    } else {
+      "输入文字（无输入法：仅 ASCII）"
+    }
+    face.repaint()
+  }
   let _ = face.on_any(fn(ev) -> Unit raise @moonui.UiError {
     match ev {
-      @moonui.MouseDown(_, @moonui.Left, p, _) =>
+      @moonui.MouseDown(_, @moonui.Left, p, _) => {
+        // 点任何地方都先给正在编辑的文字收尾：点空白 = 确认、点工具条 = 确认
+        // 之后切工具。不先收尾的话那段字会跟着会话一起消失（用户已经看见它了）。
+        text_commit()
         // 工具条优先：命中就切工具，不落进画布逻辑（否则点工具条会顺便
         // 把选区清掉、开始一个新框选，看起来像"点一下就丢选区"）。
         match toolbar_hit(lw, lh, p.x, p.y) {
@@ -1082,6 +1264,10 @@ fn main raise {
               // 用户会以为画上了却没存进去。提示比默默吃掉点击好。
               if !shot.has_region {
                 shot.status = "先框选区域再标注"
+              } else if shot.tool == Tool::Text {
+                // 文字是"点一下落点"：不用拖（与序号同形）。落点夹进窗口，
+                // 否则代理框会被摆到内容区外，候选窗跑到屏幕边上。
+                text_start(clampf(p.x, 0.0, lw), clampf(p.y, 0.0, lh))
               } else if shot.tool == Tool::Number {
                 // 序号是"点一下盖一个"，不用拖：按下就落章。编号当场定死
                 // （撤销中间一条不会让后面重编号），落完工具不切回选择——
@@ -1144,6 +1330,7 @@ fn main raise {
               face.repaint()
             }
         }
+      }
       @moonui.MouseMove(_, p) =>
         match shot.drag {
           Drag::Drawing(x0, y0) => {
@@ -1305,7 +1492,30 @@ fn main raise {
         // ⌘ / Ctrl 都认：mac 用 ⌘Z，Windows/Linux 用 Ctrl+Z；截图上没人愿意
         // 为这个记两套。
         let mod = kp.meta || kp.ctrl
-        if k == "Enter" || k == "Return" {
+        // 编辑态优先：整段键位都归这段文字。代理接管时字符由 AppKit 送进代理
+        // （我们只是镜像），这里只收尾（Enter 确认 / Esc 取消）；裸键回落时
+        // 才自己插字符。**不能让下面的工具快捷键生效**——打字打到 "t" 就把
+        // 工具切成文字工具、打到 "r" 就变矩形，是最典型的"输入框抢了快捷键"。
+        if shot.edit is Some(e) {
+          if k == "Escape" {
+            text_cancel()
+          } else if k == "Enter" || k == "Return" {
+            text_commit()
+          } else if !e.proxy {
+            if k == "Backspace" || k == "Delete" {
+              e.backspace()
+              face.repaint()
+            } else {
+              match key_char(k) {
+                Some(c) => {
+                  e.insert(c)
+                  face.repaint()
+                }
+                None => ()
+              }
+            }
+          }
+        } else if k == "Enter" || k == "Return" {
           // 没有底图时无可存之物：`bake_png` 只会返回空，回落那条又藏窗重抓
           // （拿不到就再失败一次），白闪一下窗口。只留 Esc。
           if shot.image.length() > 0 {
@@ -1395,6 +1605,81 @@ fn main raise {
     }
   })
   win.show()
+  // 取证开关：`MOON_SHOT_DEMO_TEXT=1` 用**真 NSTextView 路径**把一段文字走完
+  // 「组合 → 上屏 → 落章」，不依赖辅助功能授权（不是模拟键盘，是直接调代理
+  // 的 `setMarkedText:` / `insertText:`）。
+  //
+  // 这条链路本来是本机验不了的：注入按键要授权，而授权按 responsible process
+  // 记。替投把"代理真的收得住字、会话真的读得到"变成可复现的证据。
+  // **它验不了**"用户按键 → 系统输入法 → 代理"那一段（那是系统的事）。
+  // 值给 `edit` 时**停在组合中**不落章：这样离屏快照能拍到编辑态（落点框 +
+  // 组合串下划线 + 光标）——落章之后那三样就没了。
+  match @env.get_env_var("MOON_SHOT_DEMO_TEXT") {
+    Some(mode) =>
+      if shot.has_region {
+        text_start(
+          shot.rect.x0 + shot.rect.width() * 0.10,
+          shot.rect.y0 + shot.rect.height() * 0.30,
+        )
+        match shot.edit {
+          Some(e) =>
+            if e.proxy {
+              let h = win.handle()
+              let _ = @native-common.window_ime_compose(h, "ni hao")
+              if mode != "edit" {
+                let _ = @native-common.window_ime_commit(h, "你好 MoonUI")
+              }
+            }
+          None => ()
+        }
+        if mode == "edit" {
+          // 组合串要靠镜像才画得出来，泵的下一拍在 33ms 之后；这里先手动镜像
+          // 一次，免得快照那一刻会话里还是空的。
+          match shot.edit {
+            Some(e) => {
+              let _ = e.mirror(
+                @native-common.window_ime_text(win.handle()),
+                @native-common.window_ime_marked(win.handle()),
+                @native-common.window_ime_caret(win.handle()),
+              )
+              face.repaint()
+            }
+            None => ()
+          }
+          shot.status = "演示：组合中（快照拍编辑态）"
+        } else {
+          text_commit()
+          shot.status = "演示文字（真 NSTextView 路径：组合 → 上屏 → 落章）"
+        }
+      }
+    None => ()
+  }
+  // 文字编辑泵（`T434`）：代理的文本 / 光标是**拉**的（`canvas_ime_text` 这类
+  // 同步读回），没有事件通知，所以用一条常驻节拍把变化镜像进会话。33ms 约
+  // 30fps：组合串跟着打字节奏刷新，这个延迟肉眼看不出；再快只是白烧 CPU。
+  //
+  // 用**另一只** `Ticker`：`post_animation` 在同一只 ticker 上只认一条链
+  // （`t.id is Some` 直接返回 false），与自动保存共用会把那条链挤掉。
+  let pump_ticker = @moonui.Ticker()
+  let _ = app.post_animation(pump_ticker, 33, fn(
+    _first,
+  ) -> Bool raise @moonui.UiError {
+    match shot.edit {
+      Some(e) =>
+        if e.proxy {
+          let changed = @native-common.window_ime_text(win.handle())
+          let marked = @native-common.window_ime_marked(win.handle())
+          let caret = @native-common.window_ime_caret(win.handle())
+          if e.mirror(changed, marked, caret) {
+            face.repaint()
+          }
+        }
+      None => ()
+    }
+    // 永远续下一拍：会话开/关很频繁，停链再起链容易漏一拍（关掉会话的同一圈
+    // 又按了 T 就会少一次点火），而空转一拍只是一次 match。
+    true
+  })
   // 无人值守自动保存：设 `MOON_SHOT_AUTOSAVE_MS=<毫秒>` 到点就走完整条
   // "藏窗 → 等 180ms → 按选区重抓 → 落盘"的链路。
   //

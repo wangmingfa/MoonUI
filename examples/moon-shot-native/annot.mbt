@@ -26,6 +26,7 @@ pub enum Tool {
   Highlighter
   Mosaic
   Number
+  Text
 }
 
 ///|
@@ -43,6 +44,7 @@ pub fn tool_all() -> Array[Tool] {
     Tool::Highlighter,
     Tool::Mosaic,
     Tool::Number,
+    Tool::Text,
   ]
 }
 
@@ -59,6 +61,7 @@ pub fn Tool::label(self : Tool) -> String {
     Tool::Highlighter => "高亮"
     Tool::Mosaic => "马赛克"
     Tool::Number => "序号"
+    Tool::Text => "文字"
   }
 }
 
@@ -75,6 +78,8 @@ pub fn Tool::hotkey(self : Tool) -> String {
     Tool::Highlighter => "h"
     Tool::Mosaic => "m"
     Tool::Number => "n"
+    // `t` 没被任何工具占用（`s` 是"选择"的直觉键但 `v` 已经是它了，别抢）。
+    Tool::Text => "t"
   }
 }
 
@@ -113,7 +118,9 @@ pub fn Tool::is_annot(self : Tool) -> Bool {
 ///   四个字段会让每条标注带着三个空字段；
 /// - `label` 只有序号用（0 = 没有编号）：编号在**盖下去那一刻**定死，不按
 ///   "第几条"现算——现算的话撤销中间一条会让后面的全部重编号，而截图上的
-///   序号是要跟正文对得上的（用户说的是"第 3 点"）。
+///   序号是要跟正文对得上的（用户说的是"第 3 点"）；
+/// - `text` 只有文字标注用（空串 = 没有正文）：正文存在标注上，跟 `label` 同
+///   一条理由（存的是"当时写下的那句话"，不是指向某个文本框的引用）。
 pub struct Annot {
   kind : Tool
   rgb : Int32
@@ -124,6 +131,7 @@ pub struct Annot {
   y1 : Double
   pts : Array[(Double, Double)]
   label : Int32
+  text : String
 }
 
 ///|
@@ -148,6 +156,7 @@ pub fn Annot::shape(
     y1: maxf(ay, by),
     pts: [(ax, ay), (bx, by)],
     label: 0,
+    text: "",
   }
 }
 
@@ -167,6 +176,7 @@ pub fn Annot::badge(n : Int32, cx : Double, cy : Double, rgb : Int32) -> Annot {
     y1: cy + r,
     pts: [(cx, cy)],
     label: n,
+    text: "",
   }
 }
 
@@ -189,6 +199,192 @@ pub fn badge_radius(n : Int32) -> Double {
 }
 
 ///|
+/// 文字标注的字号（逻辑点）。18pt 是"贴在截图上当批注"的一档：12pt 在
+/// Retina 整屏图上小到要凑近看，24pt 又会盖住它想说明的那块内容。
+pub const TEXT_FONT : Double = 18.0
+
+///|
+/// 行高倍数。只用来估包围盒的高度（真正的排版在后端，逐行位置不归这里管）：
+/// 1.35 是这几套系统字体（PingFang / 微软雅黑 / Cantarell）常见的行高比。
+pub const TEXT_LINE : Double = 1.35
+
+///|
+/// 文字标注：落点 + 正文。文本从落点往右排，`y` 是**首行顶边**（与
+/// `DrawList::text` / `canvas_draw_text` 同口径，不是基线）。
+///
+/// 宽度要量字体才知道，这里留 0——绘制、烧入、命中都不读它；高度按行高估
+/// 一个，让包围盒不是零面积（将来按包围盒裁剪/缩放时，文字不该被当成空）。
+/// 正文为空时 `is_meaningful` 为假，落不下去（空标注撤销要按两次）。
+pub fn Annot::text(
+  s : String,
+  x : Double,
+  y : Double,
+  size : Double,
+  rgb : Int32,
+) -> Annot {
+  Annot::{
+    kind: Tool::Text,
+    rgb,
+    width: size,
+    x0: x,
+    y0: y,
+    x1: x,
+    y1: y + size * TEXT_LINE,
+    pts: [(x, y)],
+    label: 0,
+    text: s,
+  }
+}
+
+///|
+/// 文字编辑会话（`T434`）：一个落点、一段正文、一个插入点。
+///
+/// 为什么单独一只结构体而不是直接塞进 `Shot`：正文编辑有三种来源（mac 的
+/// 输入法代理、裸键回落、将来的 Windows/Linux 代理），它们的差别只在
+/// "谁在改 text"，改完之后要落章的那段逻辑是同一段——把状态收在一处，
+/// 三种来源各自只负责 `mirror` 或 `insert`/`backspace`。
+pub struct TextEdit {
+  /// 落点（逻辑坐标，左上角、首行顶边）。
+  x : Double
+  y : Double
+  /// 当前正文。代理接管时它是"已定稿 + 组合串"的整段镜像（`NSTextView` 的
+  /// `string` 本来就含标记区，别自己拼）。
+  mut text : String
+  /// 组合串（没在组合 = 空串）。绘制时给这一段加下划线，长度从 `caret`
+  /// 往回数 `marked.length()` 个下标。
+  mut marked : String
+  /// 插入点（UTF-16 下标，与 MoonBit String、`canvas_ime_caret` 同口径）。
+  mut caret : Int32
+  /// 代理是否接管。`false` = 裸键回落（代理过不来：Windows 的桩、Linux 的
+  /// 真输入法未接、或窗口抢焦点失败）——这时字符由 `insert` 自己吃 `KeyDown`。
+  proxy : Bool
+}
+
+///|
+pub fn TextEdit::new(x : Double, y : Double, proxy : Bool) -> TextEdit {
+  TextEdit::{ x, y, text: "", marked: "", caret: 0, proxy, }
+}
+
+///|
+/// 插入点之前的那一段（画光标要量它的宽度）。下标先夹到合法区间：代理给的
+/// `caret` 是 UTF-16 下标，理论上恒在范围内，但组合串刚上屏那一圈可能比
+/// 本地镜像长一位（上一轮的 `text`），不夹会 panic。
+pub fn TextEdit::prefix(self : TextEdit) -> String {
+  let n = self.text.length()
+  let c = if self.caret < 0 {
+    0
+  } else if self.caret > n {
+    n
+  } else {
+    self.caret
+  }
+  self.text[0:c].to_owned()
+}
+
+///|
+/// 插入点之后的那一段（在中间插入字符时用）。
+pub fn TextEdit::suffix(self : TextEdit) -> String {
+  let n = self.text.length()
+  let c = if self.caret < 0 {
+    0
+  } else if self.caret > n {
+    n
+  } else {
+    self.caret
+  }
+  self.text[c:n].to_owned()
+}
+
+///|
+/// 在插入点插入一段（裸键回落路径）。`caret` 跟着后移同样的长度。
+pub fn TextEdit::insert(self : TextEdit, s : String) -> Unit {
+  if s.length() == 0 {
+    return
+  }
+  let n = self.text.length()
+  let c = if self.caret < 0 {
+    0
+  } else if self.caret > n {
+    n
+  } else {
+    self.caret
+  }
+  self.text = self.prefix() + s + self.suffix()
+  self.caret = c + s.length()
+}
+
+///|
+/// 退格：删插入点**之前**一个 UTF-16 单位。
+///
+/// 只删一个 code unit 而不是一个字形簇：这条路径只在裸键回落时走（ASCII
+/// 输入），代理接管时的退格由 `NSTextView` 自己处理，轮不到这里。
+pub fn TextEdit::backspace(self : TextEdit) -> Unit {
+  let n = self.text.length()
+  let c = if self.caret < 0 {
+    0
+  } else if self.caret > n {
+    n
+  } else {
+    self.caret
+  }
+  if c == 0 {
+    return
+  }
+  self.text = self.text[0:c - 1].to_owned() + self.text[c:n].to_owned()
+  self.caret = c - 1
+}
+
+///|
+/// 整段覆盖（代理镜像路径）：正文、组合串、插入点一起换。
+///
+/// 三样一起给而不是分三次 set：它们来自同一圈读回，分三次会让中间那一帧
+/// 出现"新正文 + 旧插入点"的组合，光标当场跳一下。
+pub fn TextEdit::mirror(
+  self : TextEdit,
+  text : String,
+  marked : String,
+  caret : Int32,
+) -> Bool {
+  if self.text == text && self.marked == marked && self.caret == caret {
+    return false
+  }
+  self.text = text
+  self.marked = marked
+  self.caret = caret
+  true
+}
+
+///|
+/// 落章：正文非空才给一条标注，空串给 `None`（调用方据此说"空文字没落下"，
+/// 而不是塞一条看不见的标注进历史）。
+pub fn TextEdit::to_annot(self : TextEdit, rgb : Int32) -> Annot? {
+  if self.text.length() == 0 {
+    None
+  } else {
+    Some(Annot::text(self.text, self.x, self.y, TEXT_FONT, rgb))
+  }
+}
+
+///|
+/// 裸键回落：把一个键名翻译成可插入的字符。`None` = 这个键不产生字符
+/// （功能键、方向键、组合键）。
+///
+/// 判断只看"键名长度为 1"：后端对不可打印键给的是 `"Enter"` / `"Tab"` /
+/// `"Left"` / `"F1"` 这类多字符名，长度恰好为 1 的基本都是可打印字符。这条
+/// 简化是有意的——它只服务"没有输入法代理"的兜底，真要完整覆盖得等三端
+/// 代理都接上，那时候这条路径就不走了。
+pub fn key_char(k : String) -> String? {
+  if k == " " || k == "Space" {
+    return Some(" ")
+  }
+  if k.length() == 1 {
+    Some(k)
+  } else {
+    None
+  }
+}
+
+///|
 /// 折线式标注（画笔 / 高亮）。首末点另存一份，算包围盒/判空不用每次扫数组。
 pub fn Annot::stroke(
   kind : Tool,
@@ -207,6 +403,7 @@ pub fn Annot::stroke(
       y1: 0.0,
       pts,
       label: 0,
+      text: "",
     }
   }
   let (fx, fy) = pts[0]
@@ -221,6 +418,7 @@ pub fn Annot::stroke(
     y1: maxf(fy, ly),
     pts,
     label: 0,
+    text: "",
   }
 }
 
@@ -236,6 +434,9 @@ pub fn Annot::is_meaningful(self : Annot) -> Bool {
   match self.kind {
     Tool::Pen | Tool::Highlighter => self.pts.length() >= 2
     Tool::Number => true
+    // 文字看**有没有正文**，跟拖动距离无关：空串落下去是一条看不见的标注
+    // （撤销要按两次），有字的哪怕只一个字也是完整一条（用户敲下回车就是它）。
+    Tool::Text => self.text.length() > 0
     Tool::Rect | Tool::Ellipse | Tool::Arrow | Tool::Line | Tool::Mosaic =>
       self.x1 - self.x0 >= 3.0 || self.y1 - self.y0 >= 3.0
     Tool::Select => false

@@ -1048,3 +1048,106 @@ pub fn canvas_ime_commit_in_window(window : Int64, text : String) -> Int32 {
   let b = @utf8.encode(text)
   c_canvas_ime_commit_in_window(window, b, b.length())
 }
+
+///|
+/// 窗口句柄 → 裸指针（内部用）。句柄失效（窗口已销毁 / 不是窗口）抛
+/// `InvalidHandle`，由下面这组窗口句柄版封装统一译成 -1。
+fn window_ptr_of(w : @moonui.NativeHandle) -> Int64 raise @moonui.UiError {
+  handles.resolve(w).0
+}
+
+///|
+/// 画布输入法代理的**窗口句柄版**（`T434`）。
+///
+/// 上面那组 `canvas_ime_*` 收的是裸指针，是给 `CanvasBackend`（它本来就按
+/// 句柄表记账）用的。自绘面（example 的 `Widget::custom`）手里只有窗口句柄，
+/// 让它为了开一次 IME 会话去摸指针表既没必要、也不安全（解析出来的是内部
+/// 表示，不是契约）。这一组只做一件事：先把句柄解析成指针，再原样转发；
+/// 语义与裸指针版逐条一致（框是**客户区物理像素、左上原点**）。
+///
+/// 解析失败返回 -1（"窗口无效"），与 `canvas_ime_begin` 的错误码同义——
+/// 调用方的处理本来就是"代理不可用 → 退回裸键编辑"，不必区分这两种成因。
+pub fn window_ime_begin(
+  w : @moonui.NativeHandle,
+  x : Int32,
+  y : Int32,
+  ww : Int32,
+  hh : Int32,
+  font_px : Int32,
+) -> Int32 {
+  let p = window_ptr_of(w) catch { _ => return -1 }
+  c_canvas_ime_begin(p, x, y, ww, hh, font_px)
+}
+
+///|
+/// 只挪代理框（滚动 / 布局变化时跟光标），返回码同 `window_ime_begin`。
+pub fn window_ime_move(
+  w : @moonui.NativeHandle,
+  x : Int32,
+  y : Int32,
+  ww : Int32,
+  hh : Int32,
+) -> Int32 {
+  let p = window_ptr_of(w) catch { _ => return -1 }
+  c_canvas_ime_move(p, x, y, ww, hh)
+}
+
+///|
+/// 让代理 resign 并取消组合；代理本身留到窗口销毁（`end` 不清文本，下一次
+/// `window_ime_begin` 前要自己 `window_ime_set_state(w, "", 0)`）。
+pub fn window_ime_end(w : @moonui.NativeHandle) -> Unit {
+  let p = window_ptr_of(w) catch { _ => return }
+  c_canvas_ime_end(p)
+}
+
+///|
+/// 把文本与光标写进代理（程序化同步，不产生用户输入）。
+pub fn window_ime_set_state(
+  w : @moonui.NativeHandle,
+  text : String,
+  caret : Int32,
+) -> Unit {
+  let p = window_ptr_of(w) catch { _ => return }
+  let b = @utf8.encode(text)
+  let _ = c_canvas_ime_set_state(p, b, b.length(), caret)
+}
+
+///|
+/// 读回代理当前文本（UTF-8）；没有代理给空串。
+pub fn window_ime_text(w : @moonui.NativeHandle) -> String {
+  let p = window_ptr_of(w) catch { _ => return "" }
+  @utf8.decode_lossy(c_canvas_ime_text(p))
+}
+
+///|
+/// 读回代理光标（UTF-16 下标，与 MoonBit String 同口径）。
+pub fn window_ime_caret(w : @moonui.NativeHandle) -> Int32 {
+  let p = window_ptr_of(w) catch { _ => return 0 }
+  c_canvas_ime_caret(p)
+}
+
+///|
+/// 读回组合中的标记串；不在组合给空串。
+pub fn window_ime_marked(w : @moonui.NativeHandle) -> String {
+  let p = window_ptr_of(w) catch { _ => return "" }
+  @utf8.decode_lossy(c_canvas_ime_marked(p))
+}
+
+///|
+/// 判据 / 取证替投：走**真实的** `NSTextView` 路径调 `setMarkedText:`，让
+/// 自动判据与无人值守取证不必驱动真输入法（注入按键要辅助功能授权）。
+///
+/// 只给取证与判据用，不参与产品路径——产品路径的字符永远来自用户按键。
+pub fn window_ime_compose(w : @moonui.NativeHandle, text : String) -> Int32 {
+  let p = window_ptr_of(w) catch { _ => return -1 }
+  let b = @utf8.encode(text)
+  c_canvas_ime_compose_in_window(p, b, b.length())
+}
+
+///|
+/// 判据 / 取证替投：走真实的 `insertText:` 上屏（替换组合区），返回码同上。
+pub fn window_ime_commit(w : @moonui.NativeHandle, text : String) -> Int32 {
+  let p = window_ptr_of(w) catch { _ => return -1 }
+  let b = @utf8.encode(text)
+  c_canvas_ime_commit_in_window(p, b, b.length())
+}

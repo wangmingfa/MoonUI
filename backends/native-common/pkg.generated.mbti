@@ -533,6 +533,24 @@ pub fn native_window_traffic_light_position(@moonui.NativeHandle) -> (Int32, Int
 
 pub fn render_backend_of_code(Int32) -> RenderBackend
 
+pub fn window_ime_begin(@moonui.NativeHandle, Int32, Int32, Int32, Int32, Int32) -> Int32
+
+pub fn window_ime_caret(@moonui.NativeHandle) -> Int32
+
+pub fn window_ime_commit(@moonui.NativeHandle, String) -> Int32
+
+pub fn window_ime_compose(@moonui.NativeHandle, String) -> Int32
+
+pub fn window_ime_end(@moonui.NativeHandle) -> Unit
+
+pub fn window_ime_marked(@moonui.NativeHandle) -> String
+
+pub fn window_ime_move(@moonui.NativeHandle, Int32, Int32, Int32, Int32) -> Int32
+
+pub fn window_ime_set_state(@moonui.NativeHandle, String, Int32) -> Unit
+
+pub fn window_ime_text(@moonui.NativeHandle) -> String
+
 pub fn[B] worker_run(@moonui.App[B], () -> Unit, () -> Unit raise @moonui.UiError) -> Unit raise @moonui.UiError
 
 // Errors

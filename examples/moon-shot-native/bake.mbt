@@ -310,6 +310,22 @@ fn draw_baked(
           rgb=0xFFFFFF,
         )
       }
+    // 文字：字号也要乘 scale（`width` 存的是逻辑字号），落点直接换物理像素。
+    // `y` 是首行顶边（`canvas_draw_text` 用 `UsesLineFragmentOrigin`，与
+    // `DrawList::text` 同口径），所以不做基线校正——多做一次校正，预览与
+    // 落盘就差半个字高，而这种差分只能靠人眼看出来。
+    Tool::Text =>
+      if a.text.length() > 0 {
+        let (tx, ty) = map_xy(a.x0, a.y0, ox, oy, scale)
+        @native-common.canvas_draw_text(
+          c,
+          a.text,
+          tx,
+          ty,
+          a.width * scale,
+          rgb=a.rgb,
+        )
+      }
     Tool::Select => ()
   }
 }
