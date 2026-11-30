@@ -115,6 +115,11 @@ fi
 # 规则与基线都在脚本和 scripts/detlint.baseline 里，由来写在每条规则的注释上。
 run bash scripts/detlint.sh
 
+# `T403`：examples / packages/widgets 的纯净门。只读文本、三平台同值，紧挨
+# detlint——秒级出结果，挡住"为了赶进度往例子里塞 stub.c / native-stub"这条路。
+# 守的是 README 第一句：examples 只作入口驱动，只准用公开 API。
+run bash scripts/check-examples-pure.sh
+
 # T234 第五刀：fallback 发射模式（unstable prebuild 钩子的逃生路）常驻闸，
 # 秒级——独立跑通 + 产物在 + 平台 flags + 离根即红。
 run bash scripts/prebuild-fallback-check.sh

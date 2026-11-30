@@ -536,10 +536,11 @@
   **判据/负控制**：注入一个「桩返回 0」的负控制，报表必须点名它不是真实现；工具链缺席时沿用 `abi-symbols.sh` 的既有纪律——明说「这一台没有可用工具链，一份都没核（不是通过）」，不能是一句干净的「通过」。
   **成本**：低。数据已经在 `adapter.h` 的契约注释与 `scripts/gen-native-linux-gtk.js` 的 REAL / IMPL_FILES / ABSENT 表里（它现在打印的 `real=67 impl=146` 那种账就是雏形）。**依赖**：`abi-symbols.sh` 已接进 `test-local.sh` 与 CI 的 `core` job，本条挂在它旁边。**§48**：轴外。
 
-- [ ] `T403` **examples 保持纯净的门：零 `.c`、零 `native-stub`（2026-11-26 记）。**
+- [x] `T403` **examples 保持纯净的门：零 `.c`、零 `native-stub`（2026-11-26 记 / 2026-11-30 完成）。**
   **现状**：`examples/` 按 README 的口径**只作入口驱动**，只准用公开 API——公开 API 不足时应补 API，而不是绕过。这个前提今天成立：实测 `examples/` 下没有任何 `.c` / `.m`，也没有 `native-stub` 声明（`grep -rl 'native-stub' examples/` 只命中 `DESIGN.md` 与 `README.md` 两处**文字**）；但**没有任何门禁保证它**。现有两道判据都不覆盖：`scripts/detlint.sh` 的 `core-platform-leak` 只扫 Core，`widgets/` 另有一条 grep 门（只准 import Core、不得依赖 `backends/`），两条都不看 `examples/`。
   **外部参考**：tycho 有一条 CI 断言 `examples/` 里零 `.c`、零 `native-stub`（`check-examples-pure.sh`）——那是它「zero user C」这条立论的可执行形式。
   **目标**：加一条几十行的脚本进 `scripts/`，断言 `examples/`（连同 `packages/widgets/`）不含 `.c` / `.m` 源文件与 `native-stub` 声明，接进 `test-local.sh` 与 CI 的 `core` job。它守的是 README 第一句的定位：**Backend 永远不能反向决定 MoonUI 的 API**。
+  **落地（2026-11-30）**：`scripts/check-examples-pure.sh`——递归扫 `examples/` 与 `packages/widgets/` 的 `.c` / `.m` 源文件，只在 `moon.pkg` 里认 `"native-stub":` 键（不全文 grep，避免误伤 `examples/README.md` / `examples/lunamusic/DESIGN.md` 里讨论这个词的文字）。接进 `scripts/test-local.sh`（detlint 之后）与 CI `core` job（新增 Examples purity 步）。正负控制：往 `examples/hello/moon.pkg` 临时塞一行 stub 声明 → 脚本点名该文件并 rc=1，恢复后 rc=0。
   **依赖**：无。**成本**：极低。**§48**：轴外。
 
 - [ ] `T404` **门禁跑分口径：OK / SKIP / FAIL 三态分清 + 通过数下限（2026-11-26 记）。**

@@ -135,6 +135,13 @@ jobs:
         shell: bash
         run: bash scripts/detlint.sh
 
+      # examples / packages/widgets 纯净门（T403）：零 .c/.m 源文件、零
+      # native-stub 声明。只读文本、三平台同值，守的是 README 第一句——
+      # examples 只作入口驱动，公开 API 不足就补 API，不许绕过。
+      - name: Examples purity
+        shell: bash
+        run: bash scripts/check-examples-pure.sh
+
       # ABI 符号交叉核对（T145）：native-common 里 `extern "c"` 声明的每个
       # `moonui_*`，必须在本平台 adapter 的已定义符号里真的存在。声明只有一份、
       # C 分平台写，两边脱节只有真链接才暴露——而真链接只在本平台发生。
