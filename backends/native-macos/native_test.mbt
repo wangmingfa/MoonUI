@@ -470,7 +470,7 @@ test "原生后端：离屏取证张数 = 真写出的 PNG 张数、同名窗不
 ///|
 /// PNG IHDR 里的大端 32 位（宽在 16..19、高在 20..23）；取证 PNG 的物理尺寸
 /// 随 backingScaleFactor 变，判据按它缩放采样点，不钉死 1x/2x。
-fn t410_be32(bs : Bytes, at : Int32) -> Int32 {
+fn png_be32(bs : Bytes, at : Int32) -> Int32 {
   (bs[at].to_int() << 24) |
   (bs[at + 1].to_int() << 16) |
   (bs[at + 2].to_int() << 8) |
@@ -524,8 +524,8 @@ test "原生后端：离屏取证里浮层压在滚动文档之上，z 序不读
     Some(bytes) => bytes
     None => abort("取证 PNG 读不回来")
   }
-  let pw = t410_be32(png, 16)
-  let ph = t410_be32(png, 20)
+  let pw = png_be32(png, 16)
+  let ph = png_be32(png, 20)
   assert_true(pw > 8 && ph > 8)
   // 借画布解 PNG（既有 ABI，不新增 C 口），再按 IHDR 尺寸 1:1 读像素。
   let c = @native-common.canvas_create()
@@ -6594,4 +6594,178 @@ test "原生后端：浮层锚在触发器下沿，宿主挪走后跟过去（T3
   let _ = app.step()
   b.terminate()
   assert_eq(@native-common.native_live_handles(), 0)
+}
+
+///|
+/// `T425`：抓屏 ABI（`moonui_native_screen_capture`）的像素判据。
+///
+/// 为什么这条非得到真桌面不可：这条 ABI 的产品用途是截屏，它拿的是 WindowServer
+/// 合成后的画面；`snapshot_all` 那条走 `cacheDisplayInRect:`、读的是本进程视图自绘，
+/// 两条完全不是一路（前者要屏幕录制授权、后者不要）。用后者去验前者，验的是空气。
+///
+/// 形状：摆一只纯品红的窗上屏 → 抓**整屏** → 解 PNG 扫一遍找品红 → 量它的外接框
+/// → 再按框的边界抓一条窄带。不按"窗口逻辑坐标 × scale + 菜单栏偏移"去算采样点，
+/// 是因为那要跨逻辑原点、visibleFrame 偏移、backingScale 三层换算，算错就把判据
+/// 变成对换算的考试；扫全图只问一句真话——刚摆上屏的东西，抓下来了没有、有多大。
+///
+/// 三段判据，各自有独立的负控制实测（都是改**语义**，不是改符号）：
+/// ① 图的物理尺寸 = 请求的物理像素，且 IHDR 头是 PNG；
+/// ② 品红外接框 ≈ 480×360 像素（窗内容 240×180 逻辑点 @2x）。**这条抓的是本轮
+///    实测过的那个 bug**：`sourceRect` 按点、`width/height` 按像素，而
+///    `SCDisplay.width` 在 macOS 15 返回点宽把 scale 骗成 1.0——表现就是"图尺寸
+///    照样对、内容压进左上 1/4"。负控制把 scale 退回错误算法后，框当场掉到
+///    192×160（实测），这条红。
+/// ③ 跨左边界抓的 64×16 窄带里必须两种颜色都在。钉的是"子区域抓取与整屏抓取用
+///    同一套坐标"：负控制只把 `sourceRect` 的原点除以 scale 去掉（整屏 x=0 不受
+///    影响，② 照样绿），窄带里品红就变 0 格（实测），这条红。
+///
+/// 授权：没有屏幕录制授权时 ABI 返回空 bytes（诚实的失败）。这里打印 `SKIP` 后
+/// 收尾——CI 的 mac runner 上没有这个授权，硬断言会让门禁常年红；本机有授权时这条
+/// 是真跑的。所以**负控制不能走"改成 return 空 bytes"**：那只会变成 SKIP。
+///
+/// 为什么所有断言都在 `b.terminate()` **之后**：为了不被别人挡住，这扇窗得置到屏保级
+/// （`window_set_level(win, 2)`），它留在屏上会盖住同进程后面那些真窗口测试的输入区
+/// ——本轮实测：`T129` 的 ⌘A/⌘C/⌘V、`T102` 的键盘收键、`T354` 的 HUD 层级全被带红
+/// 过。所以抓完就收窗收应用，判据只对着**已经抓下来的 bytes** 说话，失败了也不留活窗。
+test "原生后端：抓屏 ABI 抓到刚上屏的窗，内容不缩水（T425）" {
+  let b = open_backend_for_testing(200)
+  b.init()
+  let app = @moonui.App(b)
+  let win = app.create_window(
+    "MoonUI 抓屏 T425",
+    @moonui.LogicalSize(240.0, 180.0),
+  )
+  // 摆在主屏可见区左上 200px 处：远离 Dock / 菜单栏，也不至于被挤出屏外。
+  win.set_position(@moonui.LogicalPoint(200.0, 200.0))
+  let face = @moonui.Widget::custom(b, @moonui.LogicalSize(240.0, 180.0), fn(
+    dl,
+    env,
+  ) {
+    dl.fill_rect(0.0, 0.0, env.width(), env.height(), rgb=0xFF00FF)
+  })
+  win.set_content(face)
+  win.show()
+  // 置到屏保级：判据读的是**合成后的整屏**，窗被别人盖住就只剩一条缝——本轮实测过
+  // 同一份代码在 IDE 在前时量出来的品红框是 32×352（一条竖缝），而整屏抓取本身是
+  // 对的。不是抓屏坏了，是判据没把"看得见"先安排上。
+  @native-common.native_window_set_level(win.handle(), 2)
+  let _ = app.step()
+  // 等 WindowServer 把这一帧真正合成上去：抓屏抓的是它那份，不是我们的视图树。
+  let settle = @native-common.native_time_ms()
+  while @native-common.native_time_ms() - settle < 600 {
+    let _ = @native-common.native_wait_messages(10)
+  }
+  let (pw, ph) = @native-common.native_screen_work_area()
+  let png = @native-common.native_screen_capture(0, 0, pw, ph)
+  let has_png = png.length() > 0
+  let mut iw = 0
+  let mut ih = 0
+  let mut sig_ok = false
+  let mut box_w = -1
+  let mut box_h = -1
+  let mut edge_hit = -1
+  let mut edge_miss = -1
+  if has_png {
+    // `png_be32` 与 `T410` 用同一个大端读口（IHDR 宽在 16..19、高在 20..23）。
+    sig_ok = png[0].to_int() == 0x89 && png[1].to_int() == 0x50
+    iw = png_be32(png, 16)
+    ih = png_be32(png, 20)
+    // 借画布解 PNG（既有 ABI，不新增 C 口），隔 32 像素扫品红。
+    let c = @native-common.canvas_create()
+    @native-common.canvas_begin_frame(c, iw, ih)
+    @native-common.canvas_draw_image(c, png, 0, 0, iw, ih)
+    @native-common.canvas_end_frame(c)
+    let mut minx = iw
+    let mut maxx = -1
+    let mut miny = ih
+    let mut maxy = -1
+    let mut y = 0
+    while y < ih {
+      let mut x = 0
+      while x < iw {
+        // 读像素越界/全透明会 raise：整屏快照不该有透明像素，真碰上就当"不是品红"。
+        let px = @native-common.canvas_read_pixel(c, x, y) catch { _ => -1 }
+        let r = px / 0x10000
+        let g = px / 0x100 % 0x100
+        let bl = px % 0x100
+        if r > 200 && g < 60 && bl > 200 {
+          if x < minx {
+            minx = x
+          }
+          if x > maxx {
+            maxx = x
+          }
+          if y < miny {
+            miny = y
+          }
+          if y > maxy {
+            maxy = y
+          }
+        }
+        x = x + 32
+      }
+      y = y + 32
+    }
+    // ⚠️ 框是**画布**坐标，而 `canvas_draw_image` 沿 CG 既有契约把 PNG 上下翻转
+    // （`T190` / `T410`）：画布 y = 图高 − PNG 行。PNG 行就是屏幕行，所以框顶在
+    // 屏上是 `ih − maxy`；忘了这一步会抓到屏幕下方对称的位置（本轮实测）。
+    // 带从 `minx − 32` 起、宽 64：`minx` 是**步长网格**上第一个命中的列，真边界
+    // 落在它左边 32 像素以内（实测晚一格），所以边界必然在这条带里，不必知道它的
+    // 精确位置。带内采样取同一个 y，翻转与否都不影响那一行。
+    if maxx >= 0 && maxy >= 0 {
+      box_w = maxx - minx
+      box_h = maxy - miny
+      let band = @native-common.native_screen_capture(
+        minx - 32,
+        ih - maxy + 40,
+        64,
+        16,
+      )
+      if band.length() > 0 {
+        let c2 = @native-common.canvas_create()
+        @native-common.canvas_begin_frame(c2, 64, 16)
+        @native-common.canvas_draw_image(c2, band, 0, 0, 64, 16)
+        @native-common.canvas_end_frame(c2)
+        let mut hit = 0
+        let mut miss = 0
+        let mut bx = 0
+        while bx < 64 {
+          let px = @native-common.canvas_read_pixel(c2, bx, 8) catch { _ => -1 }
+          let r = px / 0x10000
+          let g = px / 0x100 % 0x100
+          let bl = px % 0x100
+          if r > 200 && g < 60 && bl > 200 {
+            hit = hit + 1
+          } else {
+            miss = miss + 1
+          }
+          bx = bx + 2
+        }
+        edge_hit = hit
+        edge_miss = miss
+        @native-common.canvas_destroy(c2)
+      }
+    }
+    @native-common.canvas_destroy(c)
+  }
+  b.terminate()
+  assert_eq(@native-common.native_live_handles(), 0)
+  if has_png == false {
+    println(
+      "SKIP T425：抓屏返回空 bytes（本机没有屏幕录制授权，判据无从观测）",
+    )
+  } else {
+    println(
+      "T425 IHDR \{iw}×\{ih}（请求 \{pw}×\{ph}）品红框 \{box_w}×\{box_h}（期望约 480×360，步长 32 容差 ±64）边界带 品红 \{edge_hit} / 非品红 \{edge_miss}",
+    )
+    assert_true(sig_ok)
+    assert_eq(iw, pw)
+    assert_eq(ih, ph)
+    // ① 找不到品红就是红：整屏图里没有我们刚摆上屏的东西。
+    assert_true(box_w >= 416 && box_w <= 544)
+    assert_true(box_h >= 296 && box_h <= 424)
+    // ② 窄带里两种颜色都得在：缺哪一边都说明边界不在这条带的中间。
+    assert_true(edge_hit > 0)
+    assert_true(edge_miss > 0)
+  }
 }

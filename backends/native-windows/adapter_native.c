@@ -175,6 +175,13 @@ GpStatus WINAPI GdipCreateBitmapFromScan0(INT width, INT height, INT stride,
                                           INT format, BYTE *scan0,
                                           GpBitmap **bitmap);
 GpStatus WINAPI GdipDisposeImage(GpImage *image);
+/* 抓屏 PNG 编码：从屏幕 DIB 直接包一张 GDI+ 位图存进内存流。
+ * GdiplusFlat.h 里这两个是 WINGDIPAPI（__stdcall），与上面那批同口径。 */
+GpStatus WINAPI GdipCreateBitmapFromHBITMAP(HBITMAP hbm, HPALETTE hpal,
+                                            GpBitmap **bitmap);
+GpStatus WINAPI GdipSaveImageToStream(GpImage *image, IStream *stream,
+                                      const CLSID *clsidEncoder,
+                                      void *encoderParams);
 GpStatus WINAPI GdipGetImageGraphicsContext(GpImage *image,
                                             GpGraphics **graphics);
 /* 从一只 HDC 开 GDI+ 图形上下文（皮肤那半：Panel 的圆角底色直接画在控件的
@@ -4198,6 +4205,16 @@ void moonui_native_window_present(moonui_ptr w) {
   int budget = 4096;
   TRACE_AT("present", moonui_native_hwnd(w));
   moonui_native_present_subtree(moonui_native_hwnd(w), &budget, 0);
+}
+
+void moonui_native_window_set_level(moonui_ptr w, int level) {
+  HWND hwnd = moonui_native_hwnd(w);
+  TRACE("window_set_level");
+  if (hwnd == NULL) {
+    return;
+  }
+  SetWindowPos(hwnd, level > 0 ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
+               SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 }
 
 void moonui_native_window_show(moonui_ptr w) {
@@ -14701,6 +14718,99 @@ static void moonui_native_ensure_gdiplus(void) {
   if (GdiplusStartup(&moonui_native_gdiplus_token, &input, 0) == MOONUI_GDIP_OK) {
     moonui_native_gdiplus_ready = 1;
   }
+}
+
+/* 抓屏（产品路径）：GetDC(NULL) 是全屏幕 DC（多屏时原点在虚拟桌面左上，
+ * 坐标可为负——本 ABI 照传，BitBlt 自己认），BitBlt 到兼容 DIB 后交 GDI+
+ * 编 PNG。GDI+ 运行时是懒启动的进程单例，走上面那个 helper。 */
+moonbit_bytes_t moonui_native_screen_capture(int x, int y, int w, int h) {
+  HDC dc;
+  HDC mem;
+  HBITMAP bmp;
+  HBITMAP old;
+  BOOL copied;
+  GpBitmap *gpbmp = 0;
+  IStream *stream = 0;
+  HGLOBAL hg;
+  SIZE_T len;
+  void *raw;
+  moonbit_bytes_t out;
+  /* GDI+ PNG encoder 的 CLSID（gdiplus 的 ImageFormatPNG）。 */
+  CLSID png_clsid = {
+      0x557CF406, 0x1A04, 0x11D3, {0x9A, 0x73, 0x00, 0x00, 0xF8, 0x1E, 0xF3, 0x2E}};
+
+  TRACE("screen_capture");
+  if (w <= 0 || h <= 0) {
+    return moonbit_make_bytes(0, 0);
+  }
+  moonui_native_ensure_gdiplus();
+  if (!moonui_native_gdiplus_ready) {
+    return moonbit_make_bytes(0, 0);
+  }
+  dc = GetDC(NULL);
+  if (dc == NULL) {
+    return moonbit_make_bytes(0, 0);
+  }
+  mem = CreateCompatibleDC(dc);
+  bmp = CreateCompatibleBitmap(dc, w, h);
+  if (mem == NULL || bmp == NULL) {
+    if (bmp != NULL) {
+      DeleteObject(bmp);
+    }
+    if (mem != NULL) {
+      DeleteDC(mem);
+    }
+    ReleaseDC(NULL, dc);
+    return moonbit_make_bytes(0, 0);
+  }
+  old = (HBITMAP)SelectObject(mem, bmp);
+  copied = BitBlt(mem, 0, 0, w, h, dc, x, y, SRCCOPY);
+  SelectObject(mem, old);
+  DeleteDC(mem);
+  ReleaseDC(NULL, dc);
+  if (!copied) {
+    /* 无权限（UAC 保护层 / 安全桌面）或坐标整个落在虚拟桌面外：BitBlt 返回 0。
+     * 不能把一张没画过的位图当成功交出去——那是"谎报"。 */
+    DeleteObject(bmp);
+    return moonbit_make_bytes(0, 0);
+  }
+
+  out = moonbit_make_bytes(0, 0);
+  if (FAILED(CreateStreamOnHGlobal(NULL, TRUE, &stream))) {
+    DeleteObject(bmp);
+    return out;
+  }
+  if (GdipCreateBitmapFromHBITMAP(bmp, NULL, &gpbmp) != MOONUI_GDIP_OK) {
+    stream->lpVtbl->Release(stream);
+    DeleteObject(bmp);
+    return out;
+  }
+  DeleteObject(bmp); /* GDI+ 已从 HBITMAP 拷走像素 */
+  if (GdipSaveImageToStream((GpImage *)gpbmp, stream, &png_clsid, NULL) ==
+      MOONUI_GDIP_OK) {
+    /* 长度必须问流要（`Stat` 的 `cbSize`）。用 `GlobalSize` 会拿到 HGLOBAL 的
+     * **分配粒度**（CreateStreamOnHGlobal 按块扩容），PNG 尾巴上会多出一截 0——
+     * 解码器大多忍得了，但落盘的文件大小就不对了。 */
+    STATSTG stg;
+    memset(&stg, 0, sizeof(stg));
+    len = 0;
+    if (stream->lpVtbl->Stat(stream, &stg, STATFLAG_NONAME) == S_OK) {
+      len = (SIZE_T)stg.cbSize.QuadPart;
+    }
+    hg = NULL;
+    GetHGlobalFromStream(stream, &hg);
+    if (hg != NULL && len > 0) {
+      raw = GlobalLock(hg);
+      if (raw != 0) {
+        out = moonbit_make_bytes((int)len, 0);
+        memcpy(out, raw, (size_t)len);
+      }
+      GlobalUnlock(hg);
+    }
+  }
+  GdipDisposeImage((GpImage *)gpbmp);
+  stream->lpVtbl->Release(stream);
+  return out;
 }
 
 static MoonuiCanvas *moonui_canvas_of(moonui_ptr p) {

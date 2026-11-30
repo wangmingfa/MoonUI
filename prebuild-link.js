@@ -118,7 +118,7 @@ const windowsNativeLinkFlags =
 // `windowsNativeLinkFlags` 与 compileAdapter 的 Windows 分支）。`T233` 第六刀
 // 起 Windows 半的符号账有常驻闸：`/MAP` 留在 flags 里、`scripts/product-symbol-audit.sh`
 // 读同目录同基名的 map（`dumpbin /SYMBOLS` 在这份 exe 上零 COFF 符号，读不出账）。
-const macosNativeLinkFlags = "-lobjc -framework Cocoa -framework UserNotifications -framework AVFoundation -framework CoreMedia -framework CoreAudio -framework AudioToolbox -framework MediaPlayer -framework Carbon -framework Accelerate -framework Metal -framework QuartzCore -framework WebKit -Wl,-no_warn_duplicate_libraries -Wl,-dead_strip"
+const macosNativeLinkFlags = "-lobjc -framework Cocoa -framework ImageIO -framework ScreenCaptureKit -framework UserNotifications -framework AVFoundation -framework CoreMedia -framework CoreAudio -framework AudioToolbox -framework MediaPlayer -framework Carbon -framework Accelerate -framework Metal -framework QuartzCore -framework WebKit -Wl,-no_warn_duplicate_libraries -Wl,-dead_strip"
 
 /// Linux 后端缺依赖时的那段提示（`T396`）：要装什么、按本机发行版怎么装，
 /// 都由 `scripts/linux-deps.js` 现算（Debian 系 `libgtk-4-dev`，Fedora 系

@@ -149,6 +149,17 @@ extern "c" fn c_window_traffic_light_position(w : Int64) -> Int64 = "moonui_nati
 extern "c" fn c_snapshot_all(dir : Bytes, dir_len : Int32) -> Int32 = "moonui_native_snapshot_all"
 
 ///|
+extern "c" fn c_screen_capture(
+  x : Int32,
+  y : Int32,
+  w : Int32,
+  h : Int32,
+) -> Bytes = "moonui_native_screen_capture"
+
+///|
+extern "c" fn c_window_set_level(w : Int64, level : Int32) -> Unit = "moonui_native_window_set_level"
+
+///|
 extern "c" fn c_window_dpi(w : Int64) -> Int32 = "moonui_native_window_dpi"
 
 ///|
@@ -1013,6 +1024,29 @@ pub fn native_window_traffic_light_position(
 pub fn native_snapshot_all(dir : String) -> Int32 {
   let d = utf8(dir)
   c_snapshot_all(d, d.length())
+}
+
+///|
+/// 抓屏幕区域并返 PNG bytes。空 bytes 是失败（无权限 / 平台缺席 / 取消），
+/// 调用方必须判空——不要把空 bytes 直接喂给图像控件。
+/// 参数是物理像素、左上原点；这里不做 DPI 换算（换算归调用方）。
+pub fn native_screen_capture(
+  x : Int32,
+  y : Int32,
+  w : Int32,
+  h : Int32,
+) -> Bytes {
+  c_screen_capture(x, y, w, h)
+}
+
+///|
+/// 窗口层级：0 普通 / 1 浮动 / 2 屏保级。Linux Wayland 缺席（维持 compositor
+/// 默认），调用不报错——它本来就没有可观测的返回值。
+pub fn native_window_set_level(
+  h : @moonui.NativeHandle,
+  level : Int32,
+) -> Unit raise @moonui.UiError {
+  c_window_set_level(handles.resolve(h).0, level)
 }
 
 ///|

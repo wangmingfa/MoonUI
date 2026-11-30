@@ -213,6 +213,32 @@ int64_t moonui_native_window_traffic_light_position(moonui_ptr w);
  * GTK4 半同为 -3（`T235` P6-15 / `T252`：GSK 没有公开的逐窗离屏取图入口）。 */
 int moonui_native_snapshot_all(const char *dir, int dir_len);
 
+/* 抓屏（产品路径，与上面那条开发用离屏取证不同）：把屏幕 (x, y, w, h) 的
+ * **物理像素**区域抓成 PNG bytes（GC 回收，MoonBit 侧不需要 free），空 bytes
+ * = 失败（无权限 / 平台不支持 / 区域无效 / 被用户取消）。坐标原点左上、
+ * y 向下；高 DPI 下调用方要用 `window_dpi` / `system_dpi` 把逻辑坐标换过来。
+ *
+ * 三端实现：mac 走 ScreenCaptureKit 的 `SCScreenshotManager` + ImageIO（macOS
+ * 15 SDK 已把 `CGDisplayCreateImageForRect` / `CGWindowListCreateImage` 标成
+ * unavailable；要屏幕录制授权，无授权时空 bytes），Windows 走 GetDC(NULL) +
+ * BitBlt + GDI+ PNG 编码，Linux 走 xdg-desktop-portal 的
+ * org.freedesktop.portal.Screenshot（Wayland only，会弹系统授权框）+ cairo
+ * 裁剪 / 编码。Linux 不做 X11 抓屏：X11 下空 bytes 是诚实的缺席，不拿
+ * XGetImage 假装 Wayland 也能用。
+ *
+ * 返回的 PNG 可直接喂 `image_set_data` / `canvas_draw_image` / 写文件，
+ * 与 T86⑤ 的图像编码约定一致。 */
+moonbit_bytes_t moonui_native_screen_capture(int x, int y, int w, int h);
+
+/* 窗口层级：0 = 普通，1 = 浮动（压在其他普通窗之上），2 = 屏保级（全屏截图
+ * 覆盖窗用，高于浮动）。找不到窗口是空操作。
+ *
+ * Linux Wayland 客户端**不能**自己把自己置顶（协议不提供，GTK4 也没有公开
+ * API），所以 Linux 半是诚实缺席：层级维持 compositor 给的默认值。新窗通常
+ * 已在栈顶，覆盖窗在"刚唤起、用户还没点别处"这个前提下仍可用；真要跨桌面
+ * 稳定置顶得另立 layer-surface 窗口，不在本条假装做到。 */
+void moonui_native_window_set_level(moonui_ptr w, int level);
+
 /* 窗口当下的 DPI（96 = 100%）。取不到（系统太老）时返回 96，不返回 0：
  * 0 会让 MoonBit 侧的换算变成无穷大。 */
 int moonui_native_window_dpi(moonui_ptr w);

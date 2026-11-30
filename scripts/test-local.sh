@@ -262,6 +262,7 @@ case "$HOST_OS" in
     # 必须为 0、`moonui_native_init` 必须在（防审计空转）。只**构建**画册不运行
     # （它要人手动关窗）。
     run moon build --target native examples/gallery-native
+    run moon build --target native examples/snow-shot-native
     gate_run product-symbol bash scripts/product-symbol-audit.sh
     echo "真窗口的测试已过。examples/ 下的真后端画册（gallery-native）只构建、不在这里跑："
     echo "它要真人动手、等你关窗口才退出，想验就手动 moon run examples/gallery-native。"
@@ -315,6 +316,7 @@ case "$HOST_OS" in
     # 静态断言守。Windows 半自 `T233` 第六刀起也核这一条（Windows 分支里读 map，
     # `dumpbin /SYMBOLS` 在这份 exe 上零 COFF 符号）。
     run moon build --target native examples/gallery-native
+    run moon build --target native examples/snow-shot-native
     gate_run product-symbol bash scripts/product-symbol-audit.sh
     # T233 第五刀：vendored 解码器的声明/实现分离是**编译边界**上的性质。上面
     # 那道产品符号账只看得见「未定义符号为 0」，看不出实现被重新 include 回

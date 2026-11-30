@@ -39,6 +39,7 @@
 #import <Cocoa/Cocoa.h>
 #import <CoreText/CoreText.h>
 #import <ImageIO/ImageIO.h>
+#import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <Metal/Metal.h>
 #import <UserNotifications/UserNotifications.h>
 #import <WebKit/WebKit.h>
@@ -1176,10 +1177,36 @@ void moonui_native_popup_probe_teardown(void) {
   }
 }
 
+void moonui_native_window_set_level(moonui_ptr w, int level) {
+  TRACE("window_set_level");
+  @autoreleasepool {
+    NSWindow *win = moonui_native_nswindow(w);
+    if (win == nil) {
+      return;
+    }
+    if (level >= 2) {
+      [win setLevel:NSScreenSaverWindowLevel];
+    } else if (level == 1) {
+      [win setLevel:NSFloatingWindowLevel];
+    } else {
+      [win setLevel:NSNormalWindowLevel];
+    }
+    if (level >= 1) {
+      /* 覆盖层要跟用户当下那个 Space 走：可加入全部 Space、全屏应用之上也
+       * 显示。不设这一条时窗口 visible=1 却 isOnActiveSpace=0——用户在别
+       * 的 Space 里就完全看不到它（CLI 示例的实测坑）。 */
+      [win setCollectionBehavior:NSWindowCollectionBehaviorMoveToActiveSpace |
+                                 NSWindowCollectionBehaviorStationary |
+                                 NSWindowCollectionBehaviorFullScreenAuxiliary];
+    }
+  }
+}
+
 void moonui_native_window_show(moonui_ptr w) {
   TRACE("window_show");
   @autoreleasepool {
-    [moonui_native_nswindow(w) makeKeyAndOrderFront:nil];
+    NSWindow *win = moonui_native_nswindow(w);
+    [win makeKeyAndOrderFront:nil];
   }
 }
 
@@ -1350,6 +1377,169 @@ static void moonui_native_composite_above_scrolls(NSView *root, NSRect clip) {
     }
   }
   [above release];
+}
+
+/* 抓屏（产品路径）：macOS 15 SDK 把 `CGDisplayCreateImageForRect` 与
+ * `CGWindowListCreateImage` 都标成了 unavailable（"Please use ScreenCaptureKit
+ * instead"），所以走 `SCScreenshotManager`（macOS 14+）。它要屏幕录制授权，
+ * 没授权时 completion 收到 error，我们报空 bytes。
+ *
+ * 两条异步 API（拿 shareable content、抓一张图）都在这里用信号量同步等：
+ * 调用发生在 UI 线程，且进入截图态前 example 已把覆盖窗藏起来，短暂阻塞是
+ * 可接受的；SCK 的 completion 在后台队列，不会跟主线程互相等死。
+ *
+ * 坐标：ABI 给物理像素、主屏左上原点；SCDisplay.frame 是点、SCDisplay 的
+ * width/height 是像素，所以按 scale = width / frame.width 换算 sourceRect。
+ * 低版本（< 14）返回空 bytes——本 example 的目标就是 macOS 15+，不为更老的
+ * 系统再养一条 CG 路径。 */
+moonbit_bytes_t moonui_native_screen_capture(int x, int y, int w, int h) {
+  TRACE("screen_capture");
+  if (w <= 0 || h <= 0) {
+    return moonbit_make_bytes(0, 0);
+  }
+  if (@available(macOS 14.0, *)) {
+    @autoreleasepool {
+      __block SCShareableContent *content = nil;
+      __block CGImageRef image = NULL;
+      dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+      SCDisplay *target = nil;
+      CGFloat scale = 1.0;
+      CGPoint origin_px = CGPointZero;
+      CGRect rect_px = CGRectMake((CGFloat)x, (CGFloat)y, (CGFloat)w, (CGFloat)h);
+      CGRect src_rect;
+      SCContentFilter *filter;
+      SCStreamConfiguration *cfg;
+      dispatch_semaphore_t sem2;
+      CFMutableDataRef buf;
+      CGImageDestinationRef dest;
+      CFIndex n;
+      moonbit_bytes_t out;
+
+      [SCShareableContent
+          getShareableContentExcludingDesktopWindows:NO
+                                 onScreenWindowsOnly:NO
+                                   completionHandler:^(SCShareableContent *c,
+                                                       NSError *e) {
+                                     (void)e;
+                                     if (c != nil) {
+                                       content = [c retain];
+                                     }
+                                     dispatch_semaphore_signal(sem);
+                                   }];
+      if (dispatch_semaphore_wait(
+              sem, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) != 0) {
+        if (content != nil) {
+          [content release];
+        }
+        return moonbit_make_bytes(0, 0);
+      }
+      if (content == nil) {
+        return moonbit_make_bytes(0, 0);
+      }
+      for (SCDisplay *d in [content displays]) {
+        CGRect f = [d frame];
+        /* backing scale 只能从 `CGDisplayMode` 的「像素宽 / 点宽」拿。实测
+         * （macOS 15）：`SCDisplay.width` 返回的是**点**宽（2560），按
+         * width/frame.width 算恒为 1.0；`[NSScreen mainScreen]
+         * backingScaleFactor` 在 SCK 的后台队列上读同样返回 1.0。拿错
+         * scale 的后果是 sourceRect 把像素当点传，Retina 上抓出来的内容
+         * 只占左上 1/4。 */
+        CGFloat s = 1.0;
+        CGDisplayModeRef mode = CGDisplayCopyDisplayMode([d displayID]);
+        if (mode != NULL) {
+          size_t pwid = CGDisplayModeGetPixelWidth(mode);
+          size_t lwid = CGDisplayModeGetWidth(mode);
+          if (lwid > 0) {
+            s = (CGFloat)pwid / (CGFloat)lwid;
+          }
+          CGDisplayModeRelease(mode);
+        }
+        if (s < 1.0) {
+          s = 1.0;
+        }
+        CGRect px = CGRectMake(f.origin.x * s, f.origin.y * s,
+                               f.size.width * s, f.size.height * s);
+        if (CGRectIntersectsRect(px, rect_px)) {
+          target = d;
+          scale = s;
+          origin_px = px.origin;
+          break;
+        }
+      }
+      if (target == nil) {
+        [content release];
+        return moonbit_make_bytes(0, 0);
+      }
+      /* sourceRect 是**点**（display 的逻辑坐标系），而 ABI 给的是物理像素，
+       * 所以这里除以 scale 换算成点。 */
+      src_rect = CGRectMake(((CGFloat)x - origin_px.x) / scale,
+                            ((CGFloat)y - origin_px.y) / scale,
+                            (CGFloat)w / scale, (CGFloat)h / scale);
+      filter = [[SCContentFilter alloc] initWithDisplay:target
+                                      excludingWindows:@[]];
+      cfg = [[SCStreamConfiguration alloc] init];
+      /* 输出尺寸用**像素**（就是 ABI 的物理像素）；sourceRect 是点，两者
+       * 单位不同。 */
+      [cfg setWidth:(size_t)w];
+      [cfg setHeight:(size_t)h];
+      [cfg setSourceRect:src_rect];
+      /* 点区域 → 像素输出这一跳由 SCK 做：显式打开 scalesToFit 并把
+       * destinationRect（像素）铺满，避免输出面留白。 */
+      [cfg setScalesToFit:YES];
+      [cfg setDestinationRect:CGRectMake(0, 0, (CGFloat)w, (CGFloat)h)];
+      [cfg setCaptureResolution:SCCaptureResolutionBest];
+      [cfg setShowsCursor:NO];
+      [cfg setCapturesAudio:NO];
+      sem2 = dispatch_semaphore_create(0);
+      [SCScreenshotManager
+          captureImageWithFilter:filter
+                   configuration:cfg
+               completionHandler:^(CGImageRef img, NSError *e) {
+                 (void)e;
+                 if (img != NULL) {
+                   image = CGImageRetain(img);
+                 }
+                 dispatch_semaphore_signal(sem2);
+               }];
+      dispatch_semaphore_wait(
+          sem2, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC));
+      [cfg release];
+      [filter release];
+      [content release];
+      if (image == NULL) {
+        return moonbit_make_bytes(0, 0);
+      }
+      buf = CFDataCreateMutable(kCFAllocatorDefault, 0);
+      if (buf == NULL) {
+        CGImageRelease(image);
+        return moonbit_make_bytes(0, 0);
+      }
+      /* CFSTR("public.png") 免去链 MobileCoreServices：UTI 字符串就是类型键。 */
+      dest = CGImageDestinationCreateWithData(buf, CFSTR("public.png"), 1, NULL);
+      if (dest == NULL) {
+        CFRelease(buf);
+        CGImageRelease(image);
+        return moonbit_make_bytes(0, 0);
+      }
+      CGImageDestinationAddImage(dest, image, NULL);
+      if (!CGImageDestinationFinalize(dest)) {
+        CFRelease(dest);
+        CFRelease(buf);
+        CGImageRelease(image);
+        return moonbit_make_bytes(0, 0);
+      }
+      CFRelease(dest);
+      CGImageRelease(image);
+      n = CFDataGetLength(buf);
+      out = moonbit_make_bytes((int)n, 0);
+      if (n > 0) {
+        memcpy(out, CFDataGetBytePtr(buf), (size_t)n);
+      }
+      CFRelease(buf);
+      return out;
+    }
+  }
+  return moonbit_make_bytes(0, 0);
 }
 
 int moonui_native_snapshot_all(const char *dir, int dir_len) {
@@ -12990,6 +13180,9 @@ int moonui_canvas_draw_image(moonui_ptr canvas, const char *bytes, int len,
            fromRect:NSZeroRect
           operation:NSCompositingOperationSourceOver
            fraction:1.0
+     /* 契约是 `respectFlipped:NO`（T410 的 y 反读、T190 的 Metal/CG 同像素
+      * 冒烟都按这一条写）。画布用户要正立的地图得自己换路径（原生 Image
+      * 控件），不要改这里——2026-11-30 试过 YES，三条既有判据同时红。 */
      respectFlipped:NO
               hints:nil];
     [NSGraphicsContext setCurrentContext:prev];

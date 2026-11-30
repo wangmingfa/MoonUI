@@ -1,0 +1,18 @@
+import {
+  "wangmingfa/MoonUI/packages/moonui",
+  "wangmingfa/MoonUI/packages/moonui-app",
+  "wangmingfa/MoonUI/backends/native-common",
+  "moonbitlang/core/env",
+  "moonbitlang/core/string",
+}
+
+pkgtype(kind: "executable")
+
+// 复刻 snow-shot 的截图工具（第一期：区域选择 + 保存）。三端同一份代码：
+// 抓屏走 `@native-common.native_screen_capture`（mac ScreenCaptureKit /
+// Windows BitBlt+GDI+ / Linux Wayland portal），覆盖窗走无边框 + 屏保级窗口。
+// `moon` 命令须在仓库根跑（链接参数按 cwd 展开）。
+
+options(
+  targets: { "main.mbt": [ "native" ] },
+)

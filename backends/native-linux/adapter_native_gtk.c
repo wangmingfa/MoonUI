@@ -2673,6 +2673,7 @@ static const char *moonui_hotkey_desc(int idx) {
 #include "icons_gtk.inc"
 #include "hud_gtk.inc"
 #include "popup_gtk.inc"
+#include "screen_gtk.inc"
 #endif
 MoonuiRenderBackend moonui_render_backend_parse(const char *s) {
   if (s == NULL) {
@@ -2987,6 +2988,10 @@ int64_t moonui_native_window_content_size(moonui_ptr w) {
  * 音频不在框架承诺范围（T237 裁决③），故这里不写 GStreamer/ALSA。 */
 int moonui_native_snapshot_all(const char *dir, int dir_len) {
   return -3;
+}
+
+void moonui_native_window_set_level(moonui_ptr w, int level) {
+
 }
 
 int moonui_native_window_dpi(moonui_ptr w) {
@@ -3871,6 +3876,7 @@ int64_t moonui_native_window_movable_probe(moonui_ptr w) { return 0; }
 int moonui_native_window_is_key(moonui_ptr w) { return 0; }
 void moonui_native_window_set_traffic_light_position(moonui_ptr w, int x, int y) { }
 int64_t moonui_native_window_traffic_light_position(moonui_ptr w) { return 0; }
+moonbit_bytes_t moonui_native_screen_capture(int x, int y, int w, int h) { return 0; }
 int64_t moonui_native_screen_work_area(void) { return 0; }
 int64_t moonui_native_window_screen_origin(moonui_ptr w) { return 0; }
 int64_t moonui_native_window_screen_size(moonui_ptr w) { return 0; }

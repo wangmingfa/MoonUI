@@ -3438,6 +3438,7 @@ const IMPL_FILES = [
   "backends/native-linux/icons_gtk.inc",
   "backends/native-linux/hud_gtk.inc",
   "backends/native-linux/popup_gtk.inc",
+  "backends/native-linux/screen_gtk.inc",
 ];
 
 const ABSENT = new Map();
@@ -3543,6 +3544,7 @@ ABSENT.set("moonui_native_immersive_probe", `  return (int64_t)1 << 4;`);
 ABSENT.set("moonui_native_slider_knob_probe", `  return -2147483647 - 1;`);
 ABSENT.set("moonui_native_slider_click_probe", `  return -2147483647 - 1;`);
 ABSENT.set("moonui_native_snapshot_all", `  return -3;`);
+ABSENT.set("moonui_native_window_set_level", ``);
 ABSENT.set("moonui_native_click_tray_item", `  return -3;`);
 ABSENT.set("moonui_native_custom_probe", `  return -1;`);
 
