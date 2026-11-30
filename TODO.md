@@ -14,7 +14,11 @@
   **永不复用、永不重排**。这文件是会进出的——做完一个月就删（上面第三条），一重排，README、提交信息、
   代码注释里所有"第几号"就集体指错。这坑刚撞过：2026-10-09 之前有条目按**行号**引用（"上面第 30 条"），
   两轮同步之后条目错位两行，那号谁也对不上，所以行号不算锚点，引用一律写永久号。
-  计数器：下一条新条目用 `T437`（2026-11-30 补记：`T436` moon-shot 窗口自动框选——
+  计数器：下一条新条目用 `T438`（2026-11-30 补记：`T437` moon-shot 覆盖窗不可拖动
+  档——新 ABI `window_set_movable`（mac `isMovable=NO`+退出平铺，Win/GTK 按各自
+  无抓手同口径）——根因是本机 `NSWindowShouldDragOnGesture=1` 的 ⌃⌘ 随处拖 +
+  macOS 15 平铺手势把满屏无边框覆盖窗整只拖走拖小，用户实测；已取号、当日完成，
+  见条目；`T436` moon-shot 窗口自动框选——
   枚举窗口 ABI + 悬停命中预填选区，主流截图软件的第一印象——已取号、**未做**，分步
   条目在 `examples/moon-shot-native/TODO.md` 阶段 1；`T435` moon-shot 窗口无边框 ABI
   （三端 + 读回四位，第 4 位钉"能接键盘"）+ Core 负坐标修复（`set_window_position`
@@ -2012,6 +2016,49 @@
   **坑**：`moon fmt --check` 卡两轮——新代码 fmt 不干净时门禁在 fmt 步骤断掉，
   排在 fmt 之后的 mac 真窗判据静默不跑；跑门禁前先全仓库 `moon fmt`。
   详版（含阶段 2.6 全文）在 `examples/moon-shot-native/TODO.md`。
+
+- [x] `T437` **moon-shot 覆盖窗不可拖动档：`window_set_movable`（2026-11-30 记，`T435` 续；当日完成）**。
+  **现象与根因**：用户从屏幕左上角按住左键往中心拖，满屏覆盖窗整只被拖走拖小。
+  排查四层：example 没设拖动带（`set_drag_band` 默认 0）、frameless 切换确实清了
+  `Resizable` 位（`styleMask = Borderless`）、进程内合成事件拖不动它（探针）、
+  最终实锤在系统层——本机 `defaults -g NSWindowShouldDragOnGesture = 1`
+  （⌃⌘+任意处拖 = 抓窗，对无边框窗生效、不需要标题栏）叠 macOS 15.6 的
+  「拖窗到边缘/菜单栏平铺」，都是 WindowServer 层，AppKit 钩子拦不住。
+  **修法**：新 ABI `moonui_native_window_set_movable` + 读回
+  `moonui_native_window_movable`。mac：`isMovable = NO`（官方契约「相对屏幕位置
+  会始终保留」，程序化 set_position 不受影响）+ `fullScreenDisallowsTiling`；
+  Win32：WS_POPUP 无 CAPTION/THICKFRAME 本就无从下手，记账回读；GTK/Wayland：
+  移动归合成器，客户端无入口，恒 0。刻意不收进 `set_frameless`——贴图窗（阶段 3）
+  也要无边框但得可拖。
+  **判据与负控制**：mac 真窗 `T437` 三段（默认 1 / 上档 0、恢复 1 / 上档期间
+  程序化摆位照常落地）；负控制（无条件空操作）实测红 `1 != 0` 后还原绿。
+  **坑**：改 C 后 `moon test` 不重链（moon 不跟踪 C）——负控制连绿三轮；
+  `_build/prebuild/*.o|.a` 与 `_build/native/debug/test/<包>` 两样都清才见真红
+  （铁律 #2 的变体，比原来更深一层）。
+  **证据边界**：⌃⌘ 手势本身进不了自动化（合成事件进不了 WindowServer），
+  修完要人验。
+  **根因修正（2026-11-30 当日补记，⌃⌘ 论作废）**：movable 档生效后用户实测仍能
+  拖——且不是拖动，是**角缩放**（左上角拖、右下角锚定）。取证链：`MOONUI_WIN_LOG`
+  窃听器挂 `windowWillResize`/`setFrame:`/`windowDidResize` 实锤 **AppKit 对我们
+  发起用户驱动的 live resize**（btns=1）；运行时探针读出 `willResize 时
+  mask=8`——**Resizable 位在 frameless 之后被塞了回来**（`setStyleMask 0 -> 8`）；
+  给 `setStyleMask:` 覆盖打 `[NSThread callStackSymbols]` 抓到真凶：
+  **`-[RPScreenRecorder setWindowRotationLocked:]_block_invoke`**（ReplayKit）——
+  抓屏走 ScreenCaptureKit，其内部实现 ReplayKit 从 dispatch 队列对 keyWindow 调
+  `setStyleMask |= Resizable`。"无边框 + Resizable"并存的边缘缩放热区由此激活；
+  逐参数复刻的独立探针（v2–v5，mask 0 与 8 都试过）全部复现不了，正因为它们没有
+  抓屏会话。顺带抓到第二个 bug：`set_level(>=1)` 原来**整只替换**
+  `collectionBehavior`，把 `set_movable(false)` 刚装的 `FullScreenDisallowsTiling`
+  抹掉（moon-shot 先 movable 后 level，退出位就这么丢的）。
+  **修法（两层 + 顺带）**：①MoonuiWindow 档位属性 `frameless_on`，`setStyleMask`
+  覆盖在无边框档下**剥掉 Resizable**（谁塞的都剥，ReplayKit 的写入变 no-op）；
+  ②`windowShouldResize:toSize:` 在无边框档下**否决**用户缩放（程序化
+  setContentSize/setFrame 不经委托不受影响）——两层都挂在档上不挂在一次性调用
+  上，抓屏随时可能再来一发；③`set_level` 改**合并** `collectionBehavior`。
+  新增判据缝 ABI `moonui_native_window_should_resize`（透传 delegate 的
+  windowShouldResize，三端同形，Win/GTK 恒 1 桩）。判据「T437 续」四段（普通窗
+  放行 1 / frameless 四位 15 / 模拟 ReplayKit 塞位后仍否决 0 / 退档恢复放行 1），
+  负控制（否决改无条件拒）实测红 `0 != 1` 于 s0 后还原。
 
 ## 真后端：Demo 覆盖
 

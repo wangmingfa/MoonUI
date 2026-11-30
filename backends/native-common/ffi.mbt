@@ -166,6 +166,19 @@ extern "c" fn c_window_set_frameless(w : Int64, frameless : Int32) -> Unit = "mo
 extern "c" fn c_window_frameless(w : Int64) -> Int32 = "moonui_native_window_frameless"
 
 ///|
+extern "c" fn c_window_set_movable(w : Int64, movable : Int32) -> Unit = "moonui_native_window_set_movable"
+
+///|
+extern "c" fn c_window_movable(w : Int64) -> Int32 = "moonui_native_window_movable"
+
+///|
+extern "c" fn c_window_should_resize(
+  w : Int64,
+  width : Int32,
+  height : Int32,
+) -> Int32 = "moonui_native_window_should_resize"
+
+///|
 extern "c" fn c_window_dpi(w : Int64) -> Int32 = "moonui_native_window_dpi"
 
 ///|
@@ -1106,6 +1119,38 @@ pub fn native_window_frameless(
   h : @moonui.NativeHandle,
 ) -> Int32 raise @moonui.UiError {
   c_window_frameless(handles.resolve(h).0)
+}
+
+///|
+/// 用户拖不动档（`T437`）：覆盖窗要免役 macOS 的系统窗口手势（15+ 平铺 /
+/// NSWindowShouldDragOnGesture 的 ⌃⌘ 拖动都抓得住满屏无边框窗，实测把覆盖窗
+/// 拖小了）。mac 是 `isMovable=NO`（官方契约"相对屏幕位置会始终保留"，程序化
+/// set_position 不受影响）+ 退出平铺；Win/GTK 系统本就无从下手（见 adapter.h）。
+pub fn native_window_set_movable(
+  h : @moonui.NativeHandle,
+  movable : Bool,
+) -> Unit raise @moonui.UiError {
+  c_window_set_movable(handles.resolve(h).0, bool_to_c(movable))
+}
+
+///|
+/// 读回：1 = 用户可拖动，0 = 不可，-1 = 找不到窗口（判据用）。
+pub fn native_window_movable(
+  h : @moonui.NativeHandle,
+) -> Int32 raise @moonui.UiError {
+  c_window_movable(handles.resolve(h).0)
+}
+
+///|
+/// 无边框档用户缩放的判据缝（`T437`）：透传 delegate 的
+/// `windowShouldResize:toSize:`。1 = 放行，0 = 否决，-1 = 找不到窗口。
+/// 宽高是物理像素、否决不读它。契约在 adapter.h。
+pub fn native_window_should_resize(
+  h : @moonui.NativeHandle,
+  width : Int32,
+  height : Int32,
+) -> Int32 raise @moonui.UiError {
+  c_window_should_resize(handles.resolve(h).0, width, height)
 }
 
 ///|

@@ -17,7 +17,8 @@ X11 明确不做，诚实缺席）。
 `T433`（序号 + 马赛克，含新 ABI `canvas_read_region`）、
 `T434`（文字工具：接画布 IME 代理 + `window_ime_*` 句柄版封装），
 `T435`（窗口无边框 ABI：三端 + Core 负坐标修复；覆盖窗改真无边框整屏），
-`T436`（窗口自动框选：枚举窗口 ABI + 悬停命中预填选区）。
+`T436`（窗口自动框选：枚举窗口 ABI + 悬停命中预填选区），
+`T437`（覆盖窗不可拖动档：`window_set_movable`，免役 macOS 系统手势）。
 后续条目取新号，别复用。
 
 ---
@@ -370,6 +371,40 @@ X11 明确不做，诚实缺席）。
   的真窗测试）。
   **证据**：`moon test backends/native-macos` 全绿；`scripts/abi-coverage.js
   --update` 后三端 real 计数 272（mac）/ 266（win）/ 67+171（linux real+impl）。
+
+- [x] **覆盖窗不可拖动档（`T437`）**
+  **现象**：用户从屏幕左上角按住左键往中心一拖，满屏覆盖窗整只被拖走拖小、
+  露出后面内容。**根因不在我们**（探针实测：窗口无任何拖动抓手、进程内合成
+  事件拖不动它），在本机的两个系统级开关叠加：①`defaults read -g
+  NSWindowShouldDragOnGesture` = **1**——隐藏手势「⌃⌘+窗口任意处拖动 = 抓起
+  整窗」，不需要标题栏，**对无边框窗同样生效**；②macOS 15+ 的「拖窗口到边缘/
+  菜单栏平铺」（本机 15.6），拖动途中被系统改大小。两个都是 WindowServer 层
+  的，AppKit 侧的 `windowShouldResize` 等钩子拦不住。
+  **修法（AppKit 官方契约）**：`isMovable = NO`——文档原文「其相对屏幕位置会
+  **始终保留**」，且程序化 `set_position` 不受影响（覆盖窗启动摆 `(0,-off_y)`
+  的路径不死）；顺带置 `fullScreenDisallowsTiling`（平铺退出位）。新 ABI
+  `moonui_native_window_set_movable` + 读回 `moonui_native_window_movable`：
+  mac 真实现；Win32 的 WS_POPUP（无 CAPTION/THICKFRAME）系统本就无从下手，
+  记账回读；GTK/Wayland 移动归合成器、客户端无入口，恒 0（同口径，真手势
+  只能真机验）。不收进 `set_frameless`：贴图窗（阶段 3）也要无边框但得可拖。
+  **判据**：mac 真窗 `T437` 三段（默认读 1 / 上档读 0、恢复回 1 / 上档期间
+  程序化摆位照常落地）；负控制（setter 改无条件空操作）实测红 `1 != 0`。
+  **坑（铁律 #2 变体）**：改 C 之后 `moon test` 不重链——moon 不跟踪 C 改动，
+  复用缓存的测试二进制，负控制连绿三轮；`_build/prebuild/*.o|.a` 与
+  `_build/native/debug/test/<包>` **两样都清**才见到真红。
+  **证据边界**：「⌃⌘ 拖动真的拖不动」只能在装了手势的人机验（合成事件进不了
+  WindowServer）；判据钉的是档位状态与程序化路径不被误伤。
+  修完请再按原手势拖一次：窗口应该纹丝不动（若还动，下一层是 frame 复位）。
+  **根因修正（2026-11-30 当日，⌃⌘ 论作废）**：movable 档生效后用户仍能把覆盖窗
+  从左上角拖小（角缩放、右下角锚定）。`MOONUI_WIN_LOG` 窃听器 + 运行时探针 +
+  `setStyleMask:` 覆盖里打调用栈三层取证，实锤：抓屏（ScreenCaptureKit→
+  ReplayKit）的 `-[RPScreenRecorder setWindowRotationLocked:]_block_invoke` 从
+  dispatch 队列对 keyWindow 调 `setStyleMask |= Resizable`，"无边框 + Resizable"
+  的边缘缩放热区活了；独立探针（无抓屏会话）永远复现不了。框架侧两层收口：
+  `frameless_on` 档上剥 Resizable（setStyleMask 覆盖）+ `windowShouldResize`
+  档上否决（判据缝 `moonui_native_window_should_resize`，判据「T437 续」四段 +
+  负控制红后还原）；顺带修 `set_level` 整只替换 `collectionBehavior` 抹掉
+  平铺退出位的顺序 bug（改合并）。
 
 ## 阶段 3：输出与贴图
 

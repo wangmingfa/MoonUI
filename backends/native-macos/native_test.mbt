@@ -6844,3 +6844,91 @@ test "原生后端：无边框窗能铺满整屏（T435）" {
   // ④ Core 那条换算没有把负 y 夹成 0。
   assert_eq(cy_core, -oy)
 }
+
+///|
+/// `T437`：覆盖窗的"用户拖不动档"（`moonui_native_window_set_movable`）。
+///
+/// 背景：本机 `defaults read -g NSWindowShouldDragOnGesture` = 1——隐藏开关
+/// "⌃⌘+窗口任意处拖动 = 抓起整窗"，它抓得住没有标题栏的无边框覆盖窗；再叠上
+/// macOS 15+ 的平铺手势（拖到边缘/菜单栏改窗口大小），用户实测把满屏覆盖窗
+/// 从左上角往中心一拖就拖小了。修法是 AppKit 的官方契约：`isMovable = NO`
+/// 时"其相对屏幕位置会始终保留"，且**程序化 set_position 不受影响**。
+///
+/// 判据三段：①默认读回 1（证明 getter 不是写死的 0）；②上档后读回 0、恢复后
+/// 回 1；③**上档期间程序化摆位照常落地**——不可拖不能把 `set_position` 也拦了，
+/// 那会把覆盖窗钉死在原地（它启动时要摆 (0, -off_y)）。
+///
+/// 证据边界：合成事件进不了 WindowServer（探针实测），"⌃⌘ 拖动真的拖不动"
+/// 这一段只能人验；这里钉的是档位状态与程序化路径不被误伤。
+test "原生后端：覆盖窗不可拖动档（T437）" {
+  let b = open_backend_for_testing(200)
+  b.init()
+  let app = @moonui.App(b)
+  let win = app.create_window(
+    "MoonUI 不可拖动 T437",
+    @moonui.LogicalSize(240.0, 180.0),
+  )
+  win.show()
+  let _ = app.step()
+  let h = win.handle()
+  let m0 = @native-common.native_window_movable(h)
+  @native-common.native_window_set_movable(h, false)
+  let m1 = @native-common.native_window_movable(h)
+  @native-common.native_window_set_position(h, 0, 100)
+  let (px, py) = @native-common.native_window_position(h)
+  @native-common.native_window_set_movable(h, true)
+  let m2 = @native-common.native_window_movable(h)
+  b.terminate()
+  assert_eq(@native-common.native_live_handles(), 0)
+  println(
+    "T437 movable 默认=\{m0} 上档=\{m1} 程序化摆位=(\{px},\{py}) 恢复=\{m2}",
+  )
+  assert_eq(m0, 1)
+  assert_eq(m1, 0)
+  assert_eq(px, 0)
+  assert_eq(py, 100)
+  assert_eq(m2, 1)
+}
+
+///|
+/// `T437`（续）：无边框档的**用户缩放否决**。根因（真机调用栈实锤）：抓屏走
+/// ScreenCaptureKit→ReplayKit，`-[RPScreenRecorder
+/// setWindowRotationLocked:]_block_invoke` 会从 dispatch 队列对 keyWindow 调
+/// `setStyleMask |= Resizable`——"无边框 + Resizable"并存的边缘缩放热区就活了
+/// （用户从屏幕左上角一拖，满屏覆盖窗就缩走、右下角锚定）。两层收口：
+/// setStyleMask 覆盖在档上剥位（谁塞的都剥）+ `windowShouldResize` 在档上否决
+/// （剥位挡不住的发起方走这扇门）。判据走 `should_resize` 缝——AppKit 用户
+/// live resize 与它同一条委托路径，程序化 setContentSize/setFrame 不经。
+/// ①普通有边框窗放行 1（证明缝不是写死的 0）；②无边框档下模拟 ReplayKit
+/// 塞位（`set_resizable(true)` 走同一条覆盖）后仍否决 0、且 frameless 四位
+/// 还是 15（剥口没让位面脏掉）；③退出档恢复后放行 1——否决随档走，不能把
+/// 普通窗的用户缩放也拦了。
+test "原生后端：无边框档否决用户缩放（T437 续）" {
+  let b = open_backend_for_testing(200)
+  b.init()
+  let app = @moonui.App(b)
+  let win = app.create_window(
+    "MoonUI 无边框缩放否决 T437",
+    @moonui.LogicalSize(240.0, 180.0),
+  )
+  win.show()
+  let _ = app.step()
+  let h = win.handle()
+  let s0 = @native-common.native_window_should_resize(h, 100, 80)
+  @native-common.native_window_set_frameless(h, true)
+  let f0 = @native-common.native_window_frameless(h)
+  // 模拟 ReplayKit：事后把 Resizable 塞回无边框窗（同一入口同一覆盖）
+  @native-common.native_window_set_resizable(h, true)
+  let s1 = @native-common.native_window_should_resize(h, 100, 80)
+  let f1 = @native-common.native_window_frameless(h)
+  @native-common.native_window_set_frameless(h, false)
+  @native-common.native_window_set_resizable(h, true)
+  let s2 = @native-common.native_window_should_resize(h, 100, 80)
+  b.terminate()
+  assert_eq(@native-common.native_live_handles(), 0)
+  assert_eq(s0, 1)
+  assert_eq(f0, 15)
+  assert_eq(s1, 0)
+  assert_eq(f1, 15)
+  assert_eq(s2, 1)
+}

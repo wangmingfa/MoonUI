@@ -914,6 +914,11 @@ fn main raise {
   @native-common.native_window_set_frameless(win.handle(), true) catch {
     _ => ()
   }
+  // 用户拖不动档（`T437`）：系统手势（15+ 平铺 / ⌃⌘ 随处拖）抓得住满屏无边框
+  // 窗，实测能把覆盖窗整只拖走拖小。isMovable=NO 时程序化 set_position 不受影响。
+  @native-common.native_window_set_movable(win.handle(), false) catch {
+    _ => ()
+  }
   win.set_size(@moonui.LogicalSize(lw, lh))
   // 整屏钉到屏幕原点：y 给 `-off_y` 才压得住菜单栏那条（x 同理，左边有 Dock
   // 时工作区原点不在 0）。**位置可以为负**——Core 那条换算以前把负数夹成 0，
@@ -1731,8 +1736,17 @@ fn main raise {
       let (cw, ch) = @native-common.native_window_content_size(win.handle()) catch {
         _ => (0, 0)
       }
+      let bits = @native-common.native_window_frameless(win.handle()) catch {
+        _ => -1
+      }
+      let mov = @native-common.native_window_movable(win.handle()) catch {
+        _ => -1
+      }
+      let (px, py) = @native-common.native_window_position(win.handle()) catch {
+        _ => (0, 0)
+      }
       println(
-        "SMOKE png_bytes=\{shot.image.length()} view=\{pw}x\{ph} bounds=\{sw}x\{sh} scale=\{scale} img=\{shot.iw}x\{shot.ih} content=\{cw}x\{ch} off=\{shot.off_x},\{shot.off_y} loupe=\{loupe}",
+        "SMOKE png_bytes=\{shot.image.length()} view=\{pw}x\{ph} bounds=\{sw}x\{sh} scale=\{scale} img=\{shot.iw}x\{shot.ih} content=\{cw}x\{ch} off=\{shot.off_x},\{shot.off_y} loupe=\{loupe} bits=\{bits} movable=\{mov} pos=(\{px},\{py})",
       )
       match @env.get_env_var("MOON_SHOT_DUMP") {
         Some(path) =>

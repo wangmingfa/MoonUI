@@ -504,6 +504,14 @@ static MoonuiDispatcher *moonui_native_dispatcher = nil;
  * 本来就设过 resizable=NO。 */
 @property(nonatomic, assign) NSUInteger frameless_prev_mask;
 @property(nonatomic, assign) BOOL frameless_prev_shadow;
+/* `T437`：无边框档在位。`set_frameless` 双向维护；换风格的入口（setStyleMask
+ * 覆盖）与用户缩放的委托关（windowShouldResize）都读它收口。根因（真机调用栈
+ * 实锤）：抓屏走 ScreenCaptureKit→ReplayKit，`-[RPScreenRecorder
+ * setWindowRotationLocked:]_block_invoke` 会在 dispatch 队列里对 keyWindow 调
+ * `setStyleMask |= Resizable`——无边框覆盖窗于是变成"无边框 + Resizable"，
+ * AppKit 的边缘缩放热区就活了（左上角一拖整窗缩走、右下角锚定）。剥与拒都
+ * 挂在**档**上，不是挂在一次性调用上：抓屏随时可能再来一发。 */
+@property(nonatomic, assign) BOOL frameless_on;
 /* 按当下客户区高对账 movableByWindowBackground。设带与设尺寸谁先谁后都有
  * （cm_adopt_window 是先带后摆位），所以两头都得对一遍。 */
 - (void)syncMovableByBackground;
@@ -634,6 +642,28 @@ static void moonui_native_move_poll_start(void) {
                             forMode:NSRunLoopCommonModes];
 }
 
+/* `T438` 取证：`MOONUI_WIN_LOG=1` 时把所有能改 frame 的入口记一行日志——
+ * 用户报"满屏覆盖窗能被左上角拖缩放"，但逐参数复刻的独立探针拖不动，
+ * 说明发起方在我们进程里。四个入口各挂一条：windowWillResize（用户驱动的
+ * live resize 必经的委托回调）、setFrame:display:（一切程序化改 frame）、
+ * windowDidResize（实际改完）、moonuiWillMove（移动开始的通知）。 */
+static int moonui_win_log_on(void) {
+  static int v = -1;
+  if (v < 0) {
+    v = getenv("MOONUI_WIN_LOG") != NULL ? 1 : 0;
+  }
+  return v;
+}
+static void moonui_win_log(const char *what, double x, double y, double w,
+                           double h) {
+  if (moonui_win_log_on()) {
+    printf("[winlog %.3f] %-16s frame=(%.1f,%.1f %.1fx%.1f) btns=%lu\n",
+           [NSDate timeIntervalSinceReferenceDate], what, x, y, w, h,
+           (unsigned long)[NSEvent pressedMouseButtons]);
+    fflush(stdout);
+  }
+}
+
 @implementation MoonuiWindow
 - (instancetype)
     initWithContentRect:(NSRect)contentRect
@@ -665,6 +695,7 @@ static void moonui_native_move_poll_start(void) {
     self.accepts_key = NO;
     self.frameless_prev_mask = 0;
     self.frameless_prev_shadow = YES;
+    self.frameless_on = NO;
   }
   return self;
 }
@@ -743,6 +774,25 @@ static void moonui_native_move_poll_start(void) {
  * 重排标题栏按钮，把自定义落点盖回标准位置。所以这几处覆写里各补一次，让落点
  * 是"持久"的而不是"设一次就丢"。 */
 - (void)setStyleMask:(NSWindowStyleMask)styleMask {
+  /* `T437` 根因收口（第一层，剥）：无边框档下谁也别想把 Resizable 塞回来。
+   * ReplayKit 的塞法是 `styleMask |= Resizable`（走这条覆盖，真机栈见
+   * frameless_on 的段注），在这里剥掉后它的写入就是 no-op。 */
+  if (moonui_win_log_on() && styleMask != self.styleMask) {
+    printf("[winlog]   setStyleMask %lu -> %lu\n",
+           (unsigned long)self.styleMask, (unsigned long)styleMask);
+    for (NSString *s in [NSThread callStackSymbols]) {
+      printf("      %s\n", s.UTF8String);
+    }
+    fflush(stdout);
+  }
+  if (self.frameless_on && (styleMask & NSWindowStyleMaskResizable) != 0) {
+    styleMask &= ~NSWindowStyleMaskResizable;
+    if (moonui_win_log_on()) {
+      printf("[winlog]   frameless 档剥 Resizable -> mask=%lu\n",
+             (unsigned long)styleMask);
+      fflush(stdout);
+    }
+  }
   [super setStyleMask:styleMask];
   [self applyTrafficLightPosition];
 }
@@ -758,8 +808,39 @@ static void moonui_native_move_poll_start(void) {
 }
 
 - (void)setFrame:(NSRect)frameRect display:(BOOL)displayFlag {
+  moonui_win_log("setFrame", frameRect.origin.x, frameRect.origin.y,
+                 frameRect.size.width, frameRect.size.height);
   [super setFrame:frameRect display:displayFlag];
   [self applyTrafficLightPosition];
+}
+
+/* NSWindowDelegate：用户驱动的 live resize（窗口边缘/角拖）必经这里。
+ * 程序化 setContentSize / setFrame 不经过。 */
+- (NSSize)windowWillResize:(NSWindow *)sender toSize:(NSSize)frameSize {
+  moonui_win_log("willResize", frameSize.width, frameSize.height, 0, 0);
+  /* `T437` 取证：探针 mask=0 复刻不了，怀疑运行时 styleMask 与探针不同。
+   * 三个判别量一次量全：mask（Resizable 在不在）、isMovable、
+   * movableByWindowBackground（背景拖动开关）。 */
+  if (moonui_win_log_on()) {
+    printf("[winlog]   willResize mask=%lu movable=%d bgDrag=%d\n",
+           (unsigned long)self.styleMask, [self isMovable] ? 1 : 0,
+           [self isMovableByWindowBackground] ? 1 : 0);
+    fflush(stdout);
+  }
+  return frameSize;
+}
+
+/* `T437` 根因收口（第二层，拒）：用户 live resize 的委托否决关。剥位挡得住
+ * styleMask 这条路，但热区是谁点的火没法穷举（ReplayKit 的 machinery、系统
+ * 手势都可能是发起方），否决收在"无边框档下用户缩放"这个语义上——程序化
+ * setContentSize / setFrame 不经委托，照常工作。 */
+- (BOOL)windowShouldResize:(NSWindow *)sender toSize:(NSSize)frameSize {
+  (void)sender;
+  if (self.frameless_on) {
+    moonui_win_log("vetoResize", frameSize.width, frameSize.height, 0, 0);
+    return NO;
+  }
+  return YES;
 }
 
 - (BOOL)windowShouldClose:(id)sender {
@@ -772,6 +853,9 @@ static void moonui_native_move_poll_start(void) {
 
 - (void)windowDidResize:(NSNotification *)note {
   (void)note;
+  NSRect f = [self frame];
+  moonui_win_log("didResize", f.origin.x, f.origin.y, f.size.width,
+                 f.size.height);
   if (!self.suppress_resize && self.resized_slot >= 0) {
     moonui_native_fire(&moonui_native_slots[self.resized_slot]);
   }
@@ -790,6 +874,7 @@ static void moonui_native_move_poll_start(void) {
 - (void)moonuiWillMove:(NSNotification *)note {
   (void)note;
   NSPoint p = [self frame].origin;
+  moonui_win_log("willMove", p.x, p.y, 0, 0);
   self.drag_frame_anchor = p;
   self.drag_mouse_anchor = [NSEvent mouseLocation];
   self.drag_est_origin = p;
@@ -1201,10 +1286,16 @@ void moonui_native_window_set_level(moonui_ptr w, int level) {
     if (level >= 1) {
       /* 覆盖层要跟用户当下那个 Space 走：可加入全部 Space、全屏应用之上也
        * 显示。不设这一条时窗口 visible=1 却 isOnActiveSpace=0——用户在别
-       * 的 Space 里就完全看不到它（CLI 示例的实测坑）。 */
-      [win setCollectionBehavior:NSWindowCollectionBehaviorMoveToActiveSpace |
-                                 NSWindowCollectionBehaviorStationary |
-                                 NSWindowCollectionBehaviorFullScreenAuxiliary];
+       * 的 Space 里就完全看不到它（CLI 示例的实测坑）。
+       * `T437` 顺带修：这里是**合并**不是替换——替换会把 `set_movable(false)`
+       * 刚装上的 `FullScreenDisallowsTiling` 整个抹掉（moon-shot 覆盖窗的实机
+       * 顺序就是先 movable 后 level，平铺退出位这么丢的）。只置这三位，别的
+       * 位原样保留。 */
+      [win setCollectionBehavior:
+               [win collectionBehavior] |
+               NSWindowCollectionBehaviorMoveToActiveSpace |
+               NSWindowCollectionBehaviorStationary |
+               NSWindowCollectionBehaviorFullScreenAuxiliary];
     }
   }
 }
@@ -1933,6 +2024,66 @@ void moonui_native_window_set_resizable(moonui_ptr w, int resizable) {
   }
 }
 
+/* `T437`：用户拖不动档。见 adapter.h 的段注——isMovable=NO 是官方契约
+ * （"其相对屏幕位置会始终保留"），程序化 set_position 走 setFrame 不受它
+ * 影响；平铺退出位收在这里：15+ 的平铺手势把满屏覆盖窗"拖小"的另一半成因。
+ * 不收进 set_frameless：贴图窗（阶段 3）也要无边框，但它得可拖动。 */
+void moonui_native_window_set_movable(moonui_ptr w, int movable) {
+  TRACE("window_set_movable");
+  @autoreleasepool {
+    NSWindow *win = moonui_native_nswindow(w);
+    if (win == nil) {
+      return;
+    }
+    win.movable = movable != 0;
+    if (!movable) {
+      win.collectionBehavior |= NSWindowCollectionBehaviorFullScreenDisallowsTiling;
+    } else {
+      win.collectionBehavior &= ~NSWindowCollectionBehaviorFullScreenDisallowsTiling;
+    }
+  }
+}
+
+int moonui_native_window_movable(moonui_ptr w) {
+  TRACE("window_movable");
+  NSWindow *win = moonui_native_nswindow(w);
+  if (win == nil) {
+    return -1;
+  }
+  return [win isMovable] ? 1 : 0;
+}
+
+/* `T437` 判据缝：透传调用 delegate 的 `windowShouldResize:toSize:`——AppKit
+ * 的用户 live resize 从这条委托过（willResize 同一扇门），程序化
+ * setContentSize / setFrame 不经。本机没有辅助功能授权灌不进真鼠标，"用户拖
+ * 左上角"那条链路没法直接验，判据靠这条缝对着契约断言（宽高参数无所谓，
+ * 否决不看尺寸）。找不到窗口 -1；delegate 没实现或没设 = 默认放行 1。
+ * 产品路径不调用它。 */
+int moonui_native_window_should_resize(moonui_ptr w, int width, int height) {
+  TRACE("window_should_resize");
+  @autoreleasepool {
+    MoonuiWindow *win = (MoonuiWindow *)(uintptr_t)w;
+    id<NSWindowDelegate> d;
+    if (win == nil || ![win isKindOfClass:[MoonuiWindow class]]) {
+      return -1;
+    }
+    d = [win delegate];
+    if (d == nil ||
+        ![d respondsToSelector:@selector(windowShouldResize:toSize:)]) {
+      return 1;
+    }
+    /* 委托就是窗口自己（仓库惯例：MoonuiWindow 当自己的 delegate，见
+     * moonui_native_window_new）；显式按类调，免得 id<NSWindowDelegate> 上的
+     * 可选方法产生编译警告。 */
+    if (![d isKindOfClass:[MoonuiWindow class]]) {
+      return 1;
+    }
+    return [(MoonuiWindow *)d windowShouldResize:win
+                                          toSize:NSMakeSize(width, height)] ? 1
+                                                                            : 0;
+  }
+}
+
 void moonui_native_window_set_fullscreen(moonui_ptr w, int fullscreen) {
   TRACE("window_set_fullscreen");
   @autoreleasepool {
@@ -2060,6 +2211,11 @@ void moonui_native_window_set_frameless(moonui_ptr w, int frameless) {
     want = frameless != 0;
     borderless = (win.styleMask & NSWindowStyleMaskTitled) == 0;
     mw = [win isKindOfClass:[MoonuiWindow class]] ? (MoonuiWindow *)win : nil;
+    if (mw != nil) {
+      /* 档位先行：want=YES 时剥 Resizable 的入口立刻生效；want=NO 时先摘档，
+       * 恢复写回的 Resizable 才不会被自己的剥口拦掉（`T437`）。 */
+      mw.frameless_on = want;
+    }
     if (want) {
       if (!borderless) {
         NSRect f = [win frame];

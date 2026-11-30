@@ -3872,6 +3872,9 @@ void moonui_native_window_set_titlebar_style(moonui_ptr w, int immersive) { }
 int moonui_native_window_titlebar_style(moonui_ptr w) { return 0; }
 void moonui_native_window_set_frameless(moonui_ptr w, int frameless) { }
 int moonui_native_window_frameless(moonui_ptr w) { return 0; }
+void moonui_native_window_set_movable(moonui_ptr w, int movable) { }
+int moonui_native_window_movable(moonui_ptr w) { return 0; }
+int moonui_native_window_should_resize(moonui_ptr w, int width, int height) { return 0; }
 void moonui_native_window_set_drag_band(moonui_ptr w, int height) { }
 int moonui_native_window_drag_band(moonui_ptr w) { return 0; }
 void moonui_native_window_set_corner_radius(moonui_ptr w, int radius_pm) { }

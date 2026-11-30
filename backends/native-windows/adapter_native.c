@@ -434,6 +434,7 @@ typedef struct {
    * 退回去时按它装回——与全屏那档同一套"存旧风格"的写法。 */
   int frameless;
   LONG frameless_prev_style;
+  int movable;
   /* 自绘标题条的拖动带高（物理像素，自窗口外框上缘算起；0 = 没设过）。
    * Core 只知道顶条多高（每只窗不一样），C 侧据此在 WM_NCHITTEST 里报
    * HTCAPTION，窗才拖得动。 */
@@ -4621,6 +4622,40 @@ int moonui_native_window_frameless(moonui_ptr w) {
     bits |= 8;
   }
   return bits;
+}
+
+/* `T437`：WS_POPUP 且无 WS_CAPTION / WS_THICKFRAME 的窗，系统本就无从下手
+ * （Aero Snap 要 THICKFRAME，拖动要 caption）——没有可关的开关，setter 记账、
+ * getter 照账回。真有手势那天（比如日后给某类窗加了 THICKFRAME）再换真实现。 */
+void moonui_native_window_set_movable(moonui_ptr w, int movable) {
+  MoonuiWindowMenu *e;
+  TRACE("window_set_movable");
+  e = moonui_native_menu_entry_of(moonui_native_hwnd(w));
+  if (e == 0) {
+    return;
+  }
+  e->movable = movable;
+}
+
+int moonui_native_window_movable(moonui_ptr w) {
+  MoonuiWindowMenu *e;
+  TRACE("window_movable");
+  e = moonui_native_menu_entry_of(moonui_native_hwnd(w));
+  if (e == 0) {
+    return -1;
+  }
+  return e->movable != 0 ? 1 : 0;
+}
+
+/* `T437` 判据缝恒 1 桩：无边框否决档是 mac 独有（ReplayKit 塞 Resizable 的
+ * 根因在那边），Win32 的无边框窗（WS_POPUP 无 THICKFRAME）系统本就无从下手
+ * 缩放。声明了就得三端都定义（abi-symbols.sh），见 adapter.h 的段注。 */
+int moonui_native_window_should_resize(moonui_ptr w, int width, int height) {
+  (void)w;
+  (void)width;
+  (void)height;
+  TRACE("window_should_resize");
+  return 1;
 }
 
 void moonui_native_window_set_drag_band(moonui_ptr w, int height) {
@@ -9167,6 +9202,7 @@ static void moonui_native_menu_register(HWND hwnd) {
   e->fs_style = 0;
   e->immersive = 0;
   e->frameless = 0;
+  e->movable = 1;
   e->frameless_prev_style = 0;
   e->drag_h = 0;
   e->corner_radius_pm = -1;
@@ -9192,6 +9228,7 @@ static void moonui_native_menu_unregister(HWND hwnd) {
   e->fs_style = 0;
   e->immersive = 0;
   e->frameless = 0;
+  e->movable = 1;
   e->frameless_prev_style = 0;
   e->drag_h = 0;
   free(e->focus_chain);

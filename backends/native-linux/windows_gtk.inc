@@ -344,6 +344,30 @@ int moonui_native_window_frameless(moonui_ptr w) {
   return bits;
 }
 
+/* `T437`：Wayland/X11 的窗口移动归合成器（X11 走 WWM 移动、Wayland 走
+ * super+拖或 CSD 拄），客户端既没有"禁止用户拖动"的入口也没有读数。无装饰
+ * 窗没有 CSD 拄、系统平铺手势也不存在（那是 macOS 15+ / Win11 的东西）——
+ * setter 空操作、getter 恒 0（系统手势本就拖不动），与 Win32 同口径。
+ * 真正按住 super+拖能不能拖，只能真机验。 */
+void moonui_native_window_set_movable(moonui_ptr w, int movable) {
+  (void)w;
+  (void)movable;
+}
+
+int moonui_native_window_movable(moonui_ptr w) {
+  (void)w;
+  return 0;
+}
+
+/* `T437` 判据缝恒 1 桩：无边框否决档是 mac 独有（ReplayKit 塞 Resizable 的
+ * 根因在那边），GTK 半的窗口缩放归合成器/CSD。见 adapter.h 的段注。 */
+int moonui_native_window_should_resize(moonui_ptr w, int width, int height) {
+  (void)w;
+  (void)width;
+  (void)height;
+  return 1;
+}
+
 /* 自绘顶条的拖动带高度。那是 Win32 的 WM_NCHITTEST / mac 的
  * movableByWindowBackground 概念；GTK4 的窗口拖动由合成器按 CSD 决定，
  * 空操作。 */

@@ -479,6 +479,8 @@ pub fn native_window_is_key(@moonui.NativeHandle) -> Int32 raise @moonui.UiError
 
 pub fn native_window_min_size(@moonui.NativeHandle) -> (Int32, Int32) raise @moonui.UiError
 
+pub fn native_window_movable(@moonui.NativeHandle) -> Int32 raise @moonui.UiError
+
 pub fn native_window_movable_probe(@moonui.NativeHandle) -> Int64 raise @moonui.UiError
 
 pub fn native_window_move_external(@moonui.NativeHandle, Int32, Int32) -> Unit raise @moonui.UiError
@@ -517,6 +519,8 @@ pub fn native_window_set_min_size(@moonui.NativeHandle, Int32, Int32) -> Unit ra
 
 pub fn native_window_set_minimized(@moonui.NativeHandle, Bool) -> Unit raise @moonui.UiError
 
+pub fn native_window_set_movable(@moonui.NativeHandle, Bool) -> Unit raise @moonui.UiError
+
 pub fn native_window_set_position(@moonui.NativeHandle, Int32, Int32) -> Unit raise @moonui.UiError
 
 pub fn native_window_set_resizable(@moonui.NativeHandle, Bool) -> Unit raise @moonui.UiError
@@ -526,6 +530,8 @@ pub fn native_window_set_title(@moonui.NativeHandle, String) -> Unit raise @moon
 pub fn native_window_set_titlebar_style(@moonui.NativeHandle, @moonui.TitlebarStyle) -> Unit raise @moonui.UiError
 
 pub fn native_window_set_traffic_light_position(@moonui.NativeHandle, Int32, Int32) -> Unit raise @moonui.UiError
+
+pub fn native_window_should_resize(@moonui.NativeHandle, Int32, Int32) -> Int32 raise @moonui.UiError
 
 pub fn native_window_show(@moonui.NativeHandle) -> Unit raise @moonui.UiError
 

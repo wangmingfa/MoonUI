@@ -190,6 +190,30 @@ void moonui_native_window_set_frameless(moonui_ptr w, int frameless);
  * （没有非客户区就没有 DWM/CSD 阴影，是同一个因）；bit3 恒 1（两侧的窗本来
  * 就能被激活）。找不到窗口回 -1。 */
 int moonui_native_window_frameless(moonui_ptr w);
+/* 用户拖不动档（`T437`）：覆盖窗要免役 macOS 的系统窗口手势——15+ 的"拖窗到
+ * 边缘/菜单栏平铺"和隐藏开关 NSWindowShouldDragOnGesture（⌃⌘+窗口任意处拖动，
+ * 本机 defaults 实测 =1）都能把满屏无边框覆盖窗整只抓走、拖小。mac 半：
+ * `isMovable = NO`（AppKit 契约：不可拖窗"其相对屏幕位置会始终保留"；程序化
+ * set_position 不受影响）+ 顺带置 `fullScreenDisallowsTiling`（平铺退出位，
+ * 它是那次"拖小"的另一半成因）。Win32 半：WS_POPUP 且无 WS_CAPTION /
+ * WS_THICKFRAME 的窗系统本就无从下手，setter 记账、getter 照账回；GTK 半：
+ * Wayland/X11 的窗口移动归合成器（CSD 拖柄），客户端既无入口也无读数，恒 0
+ * ——真正按住系统手势能不能拖，只能真机验。 */
+void moonui_native_window_set_movable(moonui_ptr w, int movable);
+/* 读回：1 = 用户可拖动，0 = 不可，-1 = 找不到窗口。mac 读 isMovable 本尊。 */
+int moonui_native_window_movable(moonui_ptr w);
+/* 无边框档用户缩放的判据缝（`T437`）：透传 delegate 的
+ * `windowShouldResize:toSize:`——AppKit 用户 live resize 的必经关，程序化
+ * setContentSize/setFrame 不经。根因（真机调用栈实锤）：抓屏走
+ * ScreenCaptureKit→ReplayKit，`-[RPScreenRecorder setWindowRotationLocked:]_block_invoke`
+ * 会从 dispatch 队列对 keyWindow 调 `setStyleMask |= Resizable`，无边框窗变成
+ * "无边框 + Resizable"后边缘缩放热区就活了（左上角一拖整窗缩走）。mac 半两
+ * 层收口：setStyleMask 覆盖在无边框档下剥掉 Resizable（不管谁塞的）+
+ * `windowShouldResize` 在无边框档下否决（宽高不看）。宽高参数是物理像素、
+ * 否决不读它，只为形状对齐。1 = 放行，0 = 否决，-1 = 找不到窗口。Win/GTK 半
+ * 没有这个档（无边框窗系统本就无从下手），恒 1 桩；产品路径不调用，判据缝
+ * 与 scripts/abi-symbols.sh 三端对齐用。 */
+int moonui_native_window_should_resize(moonui_ptr w, int width, int height);
 /* 自绘顶条的拖动带（`T116` 的 Windows 半）：窗口外框上缘往下 height 个物理
  * 像素的竖条算"标题栏"，`WM_NCHITTEST` 在那里回 HTCAPTION，窗才拖得动。
  * height <= 0 = 没有拖动带（浮在桌面上的歌词条那种）。mac 半不拿带高画任何
