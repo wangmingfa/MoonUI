@@ -11,6 +11,10 @@
 
 ///|
 /// 工具条上的工具。`Select` 是默认态（拖框选 / 调手柄 / 平移）。
+///
+/// 顺序就是工具条上的顺序：判定"点哪格是哪个工具"（`toolbar_hit`）、画
+/// （`draw_toolbar`）与格数（`toolbar_layout`）都从 `tool_all()` 取，别再各写
+/// 一份数组——三处各写一份是这类界面最经典的错位来源（加一个工具就漏一处）。
 #derive(Debug, Eq)
 pub enum Tool {
   Select
@@ -20,6 +24,26 @@ pub enum Tool {
   Line
   Pen
   Highlighter
+  Mosaic
+  Number
+}
+
+///|
+/// 工具条顺序（唯一来源）。`T433` 加马赛克与序号时就是靠这条把三处数组收成
+/// 一处：以前 `toolbar_hit` 与 `draw_toolbar` 各有一份 7 元素数组、`layout`
+/// 里还硬编码着 `n = 7`，加工具必然漏改一处。
+pub fn tool_all() -> Array[Tool] {
+  [
+    Tool::Select,
+    Tool::Rect,
+    Tool::Ellipse,
+    Tool::Arrow,
+    Tool::Line,
+    Tool::Pen,
+    Tool::Highlighter,
+    Tool::Mosaic,
+    Tool::Number,
+  ]
 }
 
 ///|
@@ -33,6 +57,8 @@ pub fn Tool::label(self : Tool) -> String {
     Tool::Line => "直线"
     Tool::Pen => "画笔"
     Tool::Highlighter => "高亮"
+    Tool::Mosaic => "马赛克"
+    Tool::Number => "序号"
   }
 }
 
@@ -47,6 +73,8 @@ pub fn Tool::hotkey(self : Tool) -> String {
     Tool::Line => "l"
     Tool::Pen => "p"
     Tool::Highlighter => "h"
+    Tool::Mosaic => "m"
+    Tool::Number => "n"
   }
 }
 
@@ -56,22 +84,11 @@ pub fn Tool::hotkey(self : Tool) -> String {
 /// 大小写都收：mac 上按住某键不放时后端给的是小写，但 Shift+字母给大写，
 /// 两个都认省得用户以为快捷键坏了。
 pub fn tool_by_key(k : String) -> Tool? {
-  let keys : Array[(String, Tool)] = [
-    ("v", Tool::Select),
-    ("r", Tool::Rect),
-    ("e", Tool::Ellipse),
-    ("a", Tool::Arrow),
-    ("l", Tool::Line),
-    ("p", Tool::Pen),
-    ("h", Tool::Highlighter),
-  ]
-  let mut i = 0
-  while i < keys.length() {
-    let (key, t) = keys[i]
+  for t in tool_all() {
+    let key = t.hotkey()
     if k == key || k == key.to_upper() {
       return Some(t)
     }
-    i = i + 1
   }
   None
 }
@@ -90,7 +107,13 @@ pub fn Tool::is_annot(self : Tool) -> Bool {
 /// - `x0,y0,x1,y1` 恒是**归一后的包围盒**（判断空、画矩形/椭圆都用它）；
 /// - `pts` 存**原始顺序**的点：矩形/椭圆只有两个（用不到，但留着一致），
 ///   箭头/直线是"从哪拖到哪"（归一化会丢掉方向，箭头就指反了），画笔/高亮
-///   是全部采样点。
+///   是全部采样点；
+/// - `width` 是"工具自己的粗细"：线宽（逻辑点）/ 高亮带高 / 马赛克块边长 /
+///   序号圆半径。四种含义共用一个字段是因为它们都只有"一个连续参数"，分成
+///   四个字段会让每条标注带着三个空字段；
+/// - `label` 只有序号用（0 = 没有编号）：编号在**盖下去那一刻**定死，不按
+///   "第几条"现算——现算的话撤销中间一条会让后面的全部重编号，而截图上的
+///   序号是要跟正文对得上的（用户说的是"第 3 点"）。
 pub struct Annot {
   kind : Tool
   rgb : Int32
@@ -100,10 +123,11 @@ pub struct Annot {
   x1 : Double
   y1 : Double
   pts : Array[(Double, Double)]
+  label : Int32
 }
 
 ///|
-/// 两点式标注（矩形 / 椭圆 / 箭头 / 直线）。四个坐标自动归一，
+/// 两点式标注（矩形 / 椭圆 / 箭头 / 直线 / 马赛克）。四个坐标自动归一，
 /// 用户从哪个方向拖都一样。
 pub fn Annot::shape(
   kind : Tool,
@@ -123,6 +147,44 @@ pub fn Annot::shape(
     x1: maxf(ax, bx),
     y1: maxf(ay, by),
     pts: [(ax, ay), (bx, by)],
+    label: 0,
+  }
+}
+
+///|
+/// 序号（实心圆 + 居中数字）：圆心 + 编号 + 半径。不是拖出来的，是点出来的，
+/// 所以没有"两点"这回事——`x0,y0` 就是圆心，包围盒取"圆的外接正方形"，
+/// 这样"空标注"判定（`is_meaningful`）与撤销时的判断都能走同一条路。
+pub fn Annot::badge(n : Int32, cx : Double, cy : Double, rgb : Int32) -> Annot {
+  let r = badge_radius(n)
+  Annot::{
+    kind: Tool::Number,
+    rgb,
+    width: r,
+    x0: cx - r,
+    y0: cy - r,
+    x1: cx + r,
+    y1: cy + r,
+    pts: [(cx, cy)],
+    label: n,
+  }
+}
+
+///|
+/// 序号圆里数字的字号（逻辑点）。与 `badge_radius` 配套：12pt 半径塞 15pt
+/// 的字，两位数（13.5 半径）也还留得下一点余量。
+pub const BADGE_FONT : Double = 15.0
+
+///|
+/// 序号圆的半径：一位数 12pt、两位数 13.5、三位及以上 15。数字越多圆越大，
+/// 不然"12"会顶满圆、看着像画歪了。（半径也存进 `width`，绘制只读那里。）
+pub fn badge_radius(n : Int32) -> Double {
+  if n >= 100 {
+    15.0
+  } else if n >= 10 {
+    13.5
+  } else {
+    12.0
   }
 }
 
@@ -135,7 +197,17 @@ pub fn Annot::stroke(
   width : Double,
 ) -> Annot {
   if pts.length() == 0 {
-    return Annot::{ kind, rgb, width, x0: 0.0, y0: 0.0, x1: 0.0, y1: 0.0, pts, }
+    return Annot::{
+      kind,
+      rgb,
+      width,
+      x0: 0.0,
+      y0: 0.0,
+      x1: 0.0,
+      y1: 0.0,
+      pts,
+      label: 0,
+    }
   }
   let (fx, fy) = pts[0]
   let (lx, ly) = pts[pts.length() - 1]
@@ -148,6 +220,7 @@ pub fn Annot::stroke(
     x1: maxf(fx, lx),
     y1: maxf(fy, ly),
     pts,
+    label: 0,
   }
 }
 
@@ -156,10 +229,14 @@ pub fn Annot::stroke(
 ///
 /// 留着会变成"看不见的标注"：撤销时要按两次才退掉一个，用户会以为撤销坏了。
 /// 阈值取 3 逻辑点——比一次点击的抖动大，比有意画的最短一笔小。
+///
+/// 序号是**点出来**的，一次点击就是完整的一条（没有"拖太短"这回事），所以
+/// 无条件为真；马赛克与矩形同一条尺寸门槛（小于 3pt 的马赛克看不见任何块）。
 pub fn Annot::is_meaningful(self : Annot) -> Bool {
   match self.kind {
     Tool::Pen | Tool::Highlighter => self.pts.length() >= 2
-    Tool::Rect | Tool::Ellipse | Tool::Arrow | Tool::Line =>
+    Tool::Number => true
+    Tool::Rect | Tool::Ellipse | Tool::Arrow | Tool::Line | Tool::Mosaic =>
       self.x1 - self.x0 >= 3.0 || self.y1 - self.y0 >= 3.0
     Tool::Select => false
   }
@@ -390,6 +467,112 @@ pub fn ribbon(
 }
 
 ///|
+/// 实心圆的多边形顶点表（序号用）。`fill_polygon` 直接吃。
+///
+/// 与 `ellipse_ring` 的区别：这里只要一圈、没有内圈，所以 `i < segments`
+/// （不取等号）——取了等号会多一个与首点重合的零长度边，填充没影响，但判据
+/// 里点数就对不上了。
+pub fn circle_points(
+  cx : Double,
+  cy : Double,
+  r : Double,
+  segments : Int32,
+) -> Array[(Double, Double)] {
+  let out : Array[(Double, Double)] = []
+  if r <= 0.0 || segments < 3 {
+    return out
+  }
+  let two_pi = 6.283185307179586
+  let mut i = 0
+  while i < segments {
+    let a = two_pi * i.to_double() / segments.to_double()
+    out.push((cx + r * @math.cos(a), cy + r * @math.sin(a)))
+    i = i + 1
+  }
+  out
+}
+
+///|
+/// 马赛克一帧最多画多少块。
+///
+/// 每块是一次 `fill_rect`：全屏（5120×2880 物理）按 12pt 块切就是 4 万多块，
+/// 预览每帧发 4 万多条绘制命令、烧入也要逐条走一遍，卡得没法用。4096 这一档
+/// 在 4K 上块边长会自适应到约 96 物理像素（大块粗马赛克），观感仍然正确，
+/// 只是"块更粗"——马赛克本来就没有唯一正确的块大小。
+pub const MAX_MOSAIC_CELLS : Int32 = 4096
+
+///|
+/// 块网格的行列数（`w×h` 的物理区域按 `block` 边长切，向上取整）。
+///
+/// `block <= 0` 或尺寸非正返回 0：调用方据此判断"这块没有可画的"。
+/// 用 `(w + block - 1) / block` 而不是 `w / block`：向上取整才能保证最后
+/// 那一列/行（不满一个块）也在网格里，`floor` 会把它整条丢掉——现象是马赛克
+/// 右边缘/下边缘留一条没处理的"亮边"。
+pub fn mosaic_cell_count(w : Int32, h : Int32, block : Int32) -> Int32 {
+  if w <= 0 || h <= 0 || block <= 0 {
+    return 0
+  }
+  (w + block - 1) / block * ((h + block - 1) / block)
+}
+
+///|
+/// 实际使用的块边长（物理像素）：从 `block` 开始**倍增**，直到格数不超过
+/// `max_cells`。
+///
+/// 为什么用倍增而不是"开方求最小可行块"：倍增只会让块变得更粗（观感线性），
+/// 而开方出来的块长会让同一张图在不同选区宽度下块大小乱跳；且倍增不会死循环
+/// （`b` 严格递增、格数单调不增，最多 log2 次）。
+pub fn mosaic_block_px(
+  w : Int32,
+  h : Int32,
+  block : Int32,
+  max_cells : Int32,
+) -> Int32 {
+  let mut b = if block < 1 { 1 } else { block }
+  if w <= 0 || h <= 0 || max_cells < 1 {
+    return b
+  }
+  while mosaic_cell_count(w, h, b) > max_cells {
+    b = b * 2
+  }
+  b
+}
+
+///|
+/// 块网格的矩形表（物理像素，`(x, y, w, h)`）：按 `block` 切，**右/下边缘的
+/// 块按剩余像素截断**（不越出请求矩形）。
+///
+/// 截断这件事必须做：`read_region` 会把越界部分与位图求交，但块矩形越出去
+/// 会让"块的实心色块"盖住区域外的像素——预览上是选区边上多出一条彩色带，
+/// 烧入后就是真把它画进了输出图。
+pub fn mosaic_cells(
+  x : Int32,
+  y : Int32,
+  w : Int32,
+  h : Int32,
+  block : Int32,
+) -> Array[(Int32, Int32, Int32, Int32)] {
+  let out : Array[(Int32, Int32, Int32, Int32)] = []
+  if w <= 0 || h <= 0 || block <= 0 {
+    return out
+  }
+  let mut cy = 0
+  while cy * block < h {
+    let ry = y + cy * block
+    let rh = minf((h - cy * block).to_double(), block.to_double()).to_int()
+    let mut cx = 0
+    while cx * block < w {
+      let rx = x + cx * block
+      let rw = minf((w - cx * block).to_double(), block.to_double()).to_int()
+      out.push((rx, ry, rw, rh))
+      cx = cx + 1
+    }
+    cy = cy + 1
+  }
+  out
+}
+
+///|
 /// 撤销 / 重做。两条栈：`done` 是画上去的，`undone` 是被撤销下来待重做的。
 ///
 /// 一个容易写错的语义：**撤销之后再画新东西，`undone` 必须清空**。不清的话
@@ -466,19 +649,43 @@ pub fn History::items(self : History) -> Array[Annot] {
 }
 
 ///|
+/// 下一个序号：**已有编号的最大值 + 1**，不是"条数 + 1"。
+///
+/// 两个理由：①非序号标注（矩形、画笔……）也占条数，按条数算会莫名跳号——
+/// 画了三个框之后，第一个序号变成 4；②撤销掉末尾那个序号再盖一个，按条数
+/// 算会得到一个与"还没撤掉时那个号"相同的数字，写在正文里会指错东西。
+///
+/// 已盖下去的编号**不重排**（`label` 存在标注上）：截图上的序号是给人对着
+/// 正文看的，撤销中间一条就让后面全变号，比跳号糟得多。
+pub fn History::next_number(self : History) -> Int32 {
+  let mut n = 0
+  for a in self.done {
+    if a.kind == Tool::Number && a.label > n {
+      n = a.label
+    }
+  }
+  n + 1
+}
+
+///|
 /// 工具条的布局：底部居中一排格子，每格一个工具。返回 `[x, y, w, h]`。
 ///
 /// 单独抽出来是为了让"点哪个格子切哪个工具"能下判据——这类界面代码最典型
 /// 的 bug 是画的地方与判的地方各算一遍坐标，加了 padding 就错位一格。
+///
+/// 格宽**自适应**（`T433` 起 9 个工具）：默认 62pt，视口窄时按可用宽度均分
+/// 到 30pt 为止。写死 62 的话 9 格要 622pt，1280 宽以下是够的，但用户把小窗
+/// 拖窄（或副屏是 1024）时工具条会左右溢出到屏幕外——右边的"序号"直接点不到。
 pub fn toolbar_layout(
   vw : Double,
   vh : Double,
 ) -> Array[(Double, Double, Double, Double)] {
-  let n = 7
-  let cw = 62.0
+  let n = tool_all().length()
   let ch = 34.0
   let gap = 6.0
   let pad = 8.0
+  let avail = vw - 2.0 * pad - (n - 1).to_double() * gap
+  let cw = clampf(avail / n.to_double(), 30.0, 62.0)
   let total = n.to_double() * cw + (n - 1).to_double() * gap + 2.0 * pad
   let x0 = (vw - total) / 2.0
   let y0 = vh - ch - pad - 10.0
@@ -495,15 +702,7 @@ pub fn toolbar_layout(
 /// 命中工具条的哪一格。`None` = 点在工具条外（调用方按正常画布逻辑处理）。
 pub fn toolbar_hit(vw : Double, vh : Double, x : Double, y : Double) -> Tool? {
   let cells = toolbar_layout(vw, vh)
-  let tools : Array[Tool] = [
-    Tool::Select,
-    Tool::Rect,
-    Tool::Ellipse,
-    Tool::Arrow,
-    Tool::Line,
-    Tool::Pen,
-    Tool::Highlighter,
-  ]
+  let tools = tool_all()
   let mut i = 0
   while i < cells.length() {
     let (cx, cy, cw, ch) = cells[i]

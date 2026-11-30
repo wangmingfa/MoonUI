@@ -554,6 +554,29 @@ moonbit_bytes_t moonui_canvas_export_png(moonui_ptr canvas, int x, int y,
 /* 读一个像素（测试断言用）：rgba 位图里的 (x,y)，返回 0xRRGGBB；
  * 越界/半透明像素按预乘展开，alpha=0 返回 -1。 */
 int64_t moonui_canvas_read_pixel(moonui_ptr canvas, int x, int y);
+/* 批量读一块像素并**按块平均**（`T433` 马赛克）：(x, y, w, h) 是画布物理像素、
+ * 左上原点、y 向下；`block` 是块的边长（物理像素，<=1 当 1 = 逐像素原样拷）。
+ *
+ * 输出：`ceil(cw/block) × ceil(ch/block)` 个 RGBA 像素，tight 打包（每像素 4
+ * 字节、行优先、不含行尾填充），其中 `cw × ch` 是与位图的**交集**（越界按
+ * `export_png` 同口径截取；交集为空返回空 bytes）。第 `by` 行第 `bx` 列那个
+ * 输出像素 = 源块 `[x0+bx·block, x0+(bx+1)·block) × [y0+by·block, …)` 与交集
+ * 的均值；**边缘块按实际覆盖的像素数平均**（不把界外当黑）。
+ *
+ * 颜色口径与 `read_pixel` 一致（非预乘：半透明像素先按 a 归一，再参与平均）；
+ * 输出 alpha 是块内平均 a；整块全透明（a=0）时输出 0,0,0,0。平均在非预乘域
+ * 做是因为调用方要的是"这块看起来什么颜色"——预乘域平均会让半透明区域偏暗。
+ *
+ * 为什么单开一条而不是让调用方循环 `read_pixel`：马赛克一块 800×600 的物理
+ * 区域就是 48 万次 FFI 往返，预览每帧都做，卡到没法用。这条一次拷完，块的
+ * 归并也留在 C 里（顺便省掉 MoonBit 侧每像素的边界判断）。
+ *
+ * 何时能调：与 `export_png` 同一条窗口——**一帧 `end_frame` 之后**。帧中读到的
+ * 是还没落盘的绘制（Metal 后端更狠：GPU 上的像素还没回读，会读到上一帧）。
+ * 空 bytes = 失败（没开帧 / 平台不可用 / 尺寸非法）。
+ * 返回的 bytes 归 MoonBit GC 管；C 侧临时缓冲自行释放。 */
+moonbit_bytes_t moonui_canvas_read_region(moonui_ptr canvas, int x, int y,
+                                          int w, int h, int block);
 /* 上屏（§52.5 分期②）：把画布挂到一只原生窗口上（window 是
  * moonui_native_window_new 返回的句柄；挂上时把 contentView 转成
  * layer-backed），present 把当前帧位图翻成 CGImage 贴进该 layer。

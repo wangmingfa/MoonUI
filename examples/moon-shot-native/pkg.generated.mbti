@@ -3,28 +3,49 @@ package "wangmingfa/MoonUI/examples/moon-shot-native"
 
 import {
   "moonbitlang/core/debug",
+  "wangmingfa/MoonUI/backends/native-common",
 }
 
 // Values
+pub const BADGE_FONT : Double = 15.0
+
+pub const MAX_MOSAIC_CELLS : Int32 = 4096
+
 pub fn all_handles() -> Array[Handle]
 
 pub fn arrow_head(Double, Double, Double, Double, Double) -> Array[(Double, Double)]
 
+pub fn badge_radius(Int32) -> Double
+
 pub fn bake_png(Bytes, Int32, Int32, Rect, Double, Array[Annot]) -> Bytes
+
+pub fn circle_points(Double, Double, Double, Int32) -> Array[(Double, Double)]
 
 pub fn dedupe(Array[(Double, Double)], Double) -> Array[(Double, Double)]
 
 pub fn ellipse_ring(Double, Double, Double, Double, Double, Int32) -> Array[(Double, Double)]
 
+pub fn has_mosaic(Array[Annot]) -> Bool
+
 pub fn magnifier_origin(Double, Double, Double, Double, Double) -> (Double, Double)
 
 pub fn map_points(Array[(Double, Double)], Double, Double, Double) -> Array[(Int32, Int32)]
+
+pub fn mosaic_block_px(Int32, Int32, Int32, Int32) -> Int32
+
+pub fn mosaic_blocks(@native-common.Canvas, Int32, Int32, Int32, Int32, Int32, Int32, Double, Double) -> Array[(Int32, Int32, Int32, Int32, Int32)]
+
+pub fn mosaic_cell_count(Int32, Int32, Int32) -> Int32
+
+pub fn mosaic_cells(Int32, Int32, Int32, Int32, Int32) -> Array[(Int32, Int32, Int32, Int32)]
 
 pub fn region_px(Rect, Double, Int32, Int32) -> (Int32, Int32, Int32, Int32)
 
 pub fn ribbon(Array[(Double, Double)], Double) -> Array[(Double, Double)]
 
 pub fn save_target(Bool, Rect, Double, Double) -> Rect
+
+pub fn tool_all() -> Array[Tool]
 
 pub fn tool_by_key(String) -> Tool?
 
@@ -44,7 +65,9 @@ pub struct Annot {
   x1 : Double
   y1 : Double
   pts : Array[(Double, Double)]
+  label : Int32
 }
+pub fn Annot::badge(Int32, Double, Double, Int32) -> Self
 pub fn Annot::is_meaningful(Self) -> Bool
 pub fn Annot::shape(Tool, Double, Double, Double, Double, Int32, Double) -> Self
 pub fn Annot::stroke(Tool, Array[(Double, Double)], Int32, Double) -> Self
@@ -72,6 +95,7 @@ pub fn History::can_undo(Self) -> Bool
 pub fn History::count(Self) -> Int32
 pub fn History::items(Self) -> Array[Annot]
 pub fn History::new() -> Self
+pub fn History::next_number(Self) -> Int32
 pub fn History::push(Self, Annot) -> Unit
 pub fn History::redo(Self) -> Bool
 pub fn History::undo(Self) -> Bool
@@ -109,6 +133,8 @@ pub enum Tool {
   Line
   Pen
   Highlighter
+  Mosaic
+  Number
 }
 pub fn Tool::hotkey(Self) -> String
 pub fn Tool::is_annot(Self) -> Bool

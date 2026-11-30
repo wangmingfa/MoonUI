@@ -13407,6 +13407,105 @@ int64_t moonui_canvas_read_pixel(moonui_ptr canvas, int x, int y) {
          (int64_t)((b * 255) / a);
 }
 
+/* 批量读一块像素并按块平均（`T433` 马赛克，契约见 adapter.h 同名片）。
+ *
+ * 三个实现细节值得写下来：
+ *   - **a=0 的像素不参与平均**（`continue`）：它没有颜色，算进去只会把整块拉黑。
+ *     整块都透明时输出 0,0,0,0；这跟 read_pixel 的"a=0 返回 -1"是同一件事的
+ *     两种说法（那里没有像素、这里没有颜色）。
+ *   - a=255 走整数直加，不走 `x*255/a`：截图里绝大多数像素是不透明的，这一支
+ *     让除法只落在少数半透明像素上（画笔边缘）。
+ *   - Metal 后端先回读：`c->data` 只是 CPU 影子，不回读会读到上一帧（与
+ *     `export_png` 同一条理由）。 */
+moonbit_bytes_t moonui_canvas_read_region(moonui_ptr canvas, int x, int y,
+                                          int w, int h, int block) {
+  MoonuiCanvas *c = moonui_canvas_of(canvas);
+  moonbit_bytes_t out = moonbit_make_bytes(0, 0);
+  uint8_t *dst;
+  int x0, y0, x1, y1, ow, oh, bx, by;
+  size_t need;
+  TRACE("canvas_read_region");
+  if (c == 0 || c->data == 0 || c->w <= 0 || c->h <= 0) {
+    return out;
+  }
+  if (c->backend == MOONUI_RENDER_METAL) {
+    if (moonui_canvas_readback_metal(c) != 0) {
+      return out;
+    }
+  }
+  if (block < 1) {
+    block = 1;
+  }
+  /* 与位图求交（同 export_png）：调用方的矩形可能贴边多给一格。 */
+  x0 = x < 0 ? 0 : x;
+  y0 = y < 0 ? 0 : y;
+  x1 = (x + w) > c->w ? c->w : (x + w);
+  y1 = (y + h) > c->h ? c->h : (y + h);
+  if (x1 <= x0 || y1 <= y0) {
+    return out;
+  }
+  ow = (x1 - x0 + block - 1) / block;
+  oh = (y1 - y0 + block - 1) / block;
+  need = (size_t)ow * (size_t)oh * 4u;
+  if (need == 0 || need > (size_t)0x7FFFFFFF) {
+    return out;
+  }
+  out = moonbit_make_bytes((int)need, 0);
+  dst = out;
+  for (by = 0; by < oh; by++) {
+    int ry0 = y0 + by * block;
+    int ry1 = ry0 + block;
+    int i;
+    if (ry1 > y1) {
+      ry1 = y1;
+    }
+    for (bx = 0; bx < ow; bx++) {
+      int rx0 = x0 + bx * block;
+      int rx1 = rx0 + block;
+      uint32_t sr = 0, sg = 0, sb = 0, sa = 0, n = 0;
+      int j;
+      if (rx1 > x1) {
+        rx1 = x1;
+      }
+      for (i = ry0; i < ry1; i++) {
+        const uint8_t *row =
+            (const uint8_t *)c->data + (size_t)i * c->row_bytes;
+        for (j = rx0; j < rx1; j++) {
+          const uint8_t *px = row + (size_t)j * 4;
+          uint32_t a = px[3];
+          if (a == 0) {
+            continue;
+          }
+          if (a == 255) {
+            sr += px[0];
+            sg += px[1];
+            sb += px[2];
+          } else {
+            sr += ((uint32_t)px[0] * 255u) / a;
+            sg += ((uint32_t)px[1] * 255u) / a;
+            sb += ((uint32_t)px[2] * 255u) / a;
+          }
+          sa += a;
+          n++;
+        }
+      }
+      if (n == 0) {
+        dst[0] = 0;
+        dst[1] = 0;
+        dst[2] = 0;
+        dst[3] = 0;
+      } else {
+        dst[0] = (uint8_t)(sr / n);
+        dst[1] = (uint8_t)(sg / n);
+        dst[2] = (uint8_t)(sb / n);
+        dst[3] = (uint8_t)(sa / n);
+      }
+      dst += 4;
+    }
+  }
+  return out;
+}
+
 /* =====================================================================
  * T190 P1：Metal 2D 光栅器（可切换后端，backend == MOONUI_RENDER_METAL）
  *

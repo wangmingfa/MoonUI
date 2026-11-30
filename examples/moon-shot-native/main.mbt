@@ -261,35 +261,61 @@ fn is_corner(h : Handle) -> Bool {
 
 ///|
 /// 标注颜色。高亮固定琥珀色（半透明叠在深色/浅色背景上都还看得见），其余
-/// 用红色——截图标注的第一诉求是"一眼看到重点"。
+/// 用红色——截图标注的第一诉求是"一眼看到重点"。马赛克不用颜色（它填的是
+/// 底图自己的块平均色），这里给 0 只是占位。
 fn annot_color(t : Tool) -> Int32 {
   match t {
     Tool::Highlighter => 0xFFE14D
+    Tool::Mosaic => 0x000000
     _ => 0xFF3B30
   }
 }
 
 ///|
-/// 线宽。高亮要粗（它是"划过一片区域"，不是画线），其余 3pt——1pt 在 Retina
-/// 的整屏截图里细到几乎看不见。
+/// 线宽（或该工具的"唯一连续参数"）。高亮要粗（它是"划过一片区域"，不是画
+/// 线），马赛克这里是**块边长**（逻辑点，12pt 在 Retina 上约 24 物理像素，
+/// 与上游观感接近），其余 3pt——1pt 在 Retina 的整屏截图里细到几乎看不见。
+///
+/// 序号不用这个函数：它的半径跟编号位数走（`Annot::badge` 里定），1 和 12
+/// 要的圆不一样大。
 fn annot_width(t : Tool) -> Double {
   match t {
     Tool::Highlighter => 16.0
+    Tool::Mosaic => 12.0
     Tool::Pen => 3.0
     _ => 3.0
   }
 }
 
 ///|
-/// 画一条标注。六种工具各自的图元：
+/// 画一条标注。八种工具各自的图元：
 /// - 矩形 `stroke_rect`；
 /// - 椭圆 `fill_polygon` 吃"外圈 + 内圈"的环形（一条命令、无接缝）；
 /// - 箭头 = 线 + 一个三角形尖；
 /// - 直线 `line`；
 /// - 画笔逐段 `line`（不透明，重叠看不出来）；
 /// - 高亮一整条带子 `fill_polygon` + `alpha`（半透明，必须一次填充，否则
-///   拐点叠两层会变深）。
-fn draw_annot(dl : @moonui.DrawList, a : Annot) -> Unit {
+///   拐点叠两层会变深）；
+/// - 马赛克读底图块平均色铺实心块（`mosaic_blocks` 与烧入共用同一份算法，
+///   这里只是把物理坐标换回逻辑坐标）；
+/// - 序号实心圆 + 居中数字。
+///
+/// `img` 是启动时那张图的画布（马赛克取块色要用），`iw/ih` 是它的像素尺寸。
+/// 马赛克**必须**从这里取色而不是从窗口的 `DrawList::blur_region`：后者只能
+/// 模糊同一张清单里已画的内容，而桌面底图在**下层原生 Image 控件**里。
+///
+/// `measure` 单独传而不是整个 `PaintEnv`：只有序号需要量数字宽度，而判据里
+/// 没有 `PaintEnv`（它是绘制回调给的对象，造不出来），传一个纯函数就能用
+/// 假实现下判据——"命令形状对不对"这件事不该依赖真实字体度量。
+fn draw_annot(
+  dl : @moonui.DrawList,
+  measure : (String, Double, Bool) -> (Double, Double),
+  a : Annot,
+  img : @native-common.Canvas?,
+  iw : Int32,
+  ih : Int32,
+  scale : Double,
+) -> Unit {
   match a.kind {
     Tool::Rect =>
       dl.stroke_rect(
@@ -331,6 +357,52 @@ fn draw_annot(dl : @moonui.DrawList, a : Annot) -> Unit {
       let band = ribbon(a.pts, a.width / 2.0)
       dl.fill_polygon(band, rgb=a.rgb, alpha=88)
     }
+    Tool::Mosaic =>
+      match img {
+        Some(src) => {
+          let px0 = (a.x0 * scale).to_int()
+          let py0 = (a.y0 * scale).to_int()
+          let pw = maxi(1, ((a.x1 - a.x0) * scale).to_int())
+          let ph = maxi(1, ((a.y1 - a.y0) * scale).to_int())
+          let blocks = mosaic_blocks(
+            src,
+            iw,
+            ih,
+            px0,
+            py0,
+            pw,
+            ph,
+            a.width,
+            scale,
+          )
+          for b in blocks {
+            let (bx, by, bw, bh, color) = b
+            dl.fill_rect(
+              bx.to_double() / scale,
+              by.to_double() / scale,
+              bw.to_double() / scale + 0.5,
+              bh.to_double() / scale + 0.5,
+              rgb=color,
+            )
+          }
+        }
+        None => ()
+      }
+    Tool::Number =>
+      if a.pts.length() >= 1 {
+        let (cx, cy) = a.pts[0]
+        dl.fill_polygon(circle_points(cx, cy, a.width, 36), rgb=a.rgb)
+        let label = a.label.to_string()
+        let (tw, th) = measure(label, BADGE_FONT, true)
+        dl.text(
+          label,
+          cx - tw / 2.0,
+          cy - th / 2.0 + 1.0,
+          size=BADGE_FONT,
+          bold=true,
+          rgb=0xFFFFFF,
+        )
+      }
     Tool::Select => ()
   }
 }
@@ -348,15 +420,7 @@ fn draw_toolbar(
   let vw = env.size.width
   let vh = env.size.height
   let cells = toolbar_layout(vw, vh)
-  let tools : Array[Tool] = [
-    Tool::Select,
-    Tool::Rect,
-    Tool::Ellipse,
-    Tool::Arrow,
-    Tool::Line,
-    Tool::Pen,
-    Tool::Highlighter,
-  ]
+  let tools = tool_all()
   let (fx, fy, _, fh) = cells[0]
   let (lx, _, lw, _) = cells[cells.length() - 1]
   dl.fill_rect(
@@ -377,12 +441,15 @@ fn draw_toolbar(
       dl.fill_rect(cx, cy, cw, ch, radius=8.0, rgb=0x2B6CB0)
     }
     let label = t.label()
-    let (tw, th) = env.measure_text(label, 12.0, true)
+    // 窄视口（格宽被压到 50pt 以下）时字号退到 10pt：三字的"马赛克"在 62pt
+    // 格子里放 12pt 正好，压到 30pt 格宽就会左右各溢出一点、压到邻格上。
+    let fs = if cw < 50.0 { 10.0 } else { 12.0 }
+    let (tw, th) = env.measure_text(label, fs, true)
     dl.text(
       label,
       cx + (cw - tw) / 2.0,
       cy + (ch - th) / 2.0 + 1.0,
-      size=12.0,
+      size=fs,
       bold=true,
       rgb=if active { 0xFFFFFF } else { 0xB8C4D6 },
     )
@@ -536,12 +603,15 @@ fn paint(dl : @moonui.DrawList, env : @moonui.PaintEnv, st : Shot) -> Unit {
   // 看不见（暗化是 alpha 150 的黑，盖过去颜色就浊了）。
   let mut i = 0
   let items = st.hist.items()
+  let measure = fn(t : String, s : Double, b : Bool) {
+    env.measure_text(t, s, b)
+  }
   while i < items.length() {
-    draw_annot(dl, items[i])
+    draw_annot(dl, measure, items[i], st.img, st.iw, st.ih, st.scale)
     i = i + 1
   }
   match st.pending {
-    Some(a) => draw_annot(dl, a)
+    Some(a) => draw_annot(dl, measure, a, st.img, st.iw, st.ih, st.scale)
     None => ()
   }
   // 放大镜：拖拽中不画（正忙着框选，盖住光标反而碍事）；像素来自启动时
@@ -558,10 +628,12 @@ fn paint(dl : @moonui.DrawList, env : @moonui.PaintEnv, st : Shot) -> Unit {
   }
   let bar_h = 40.0
   dl.fill_rect(0.0, 0.0, w, bar_h, rgb=0x11161F, alpha=235)
-  let hint = if st.tool.is_annot() {
+  let hint = if st.tool == Tool::Number {
+    "Moon Shot · MoonUI    序号：在选区内点击盖号，连点连号    ⌘Z 撤销    V/Esc 回到选择"
+  } else if st.tool.is_annot() {
     "Moon Shot · MoonUI    \{st.tool.label()}：在选区内拖拽绘制    ⌘Z 撤销    V/Esc 回到选择"
   } else if st.has_region {
-    "Moon Shot · MoonUI    拖角/边调整 · 拖内部平移    R/E/A/L/P/H 画标注    ⌘Z 撤销    Enter 保存"
+    "Moon Shot · MoonUI    拖角/边调整 · 拖内部平移    R/E/A/L/P/H/M/N 画标注    ⌘Z 撤销    Enter 保存"
   } else {
     "Moon Shot · MoonUI    拖拽框选    Enter 保存整屏（或双击选整屏）    Esc 退出"
   }
@@ -849,7 +921,26 @@ fn main raise {
       j = j + 1
     }
     shot.hist.push(Annot::stroke(Tool::Highlighter, hl, 0xFFE14D, 16.0))
-    shot.status = "演示标注：6 条（矩形/椭圆/箭头/直线/画笔/高亮）"
+    // 马赛克与序号（`T433`）：前者验"块平均真的落到了底图像素上"，后者验
+    // "圆 + 居中数字"。马赛克摆在选区内一块有内容的区域上（右上角的桌面
+    // 背景 / 窗口边缘），看上去应该是"一块一块的粗像素"而不是灰块。
+    // 马赛克**必须压在"有内容"的地方**：压在纯色桌面背景上，块平均的结果
+    // 与背景一模一样，截图里根本看不出来（第一次取证就是这样，以为没画上）。
+    // 这里压在左侧面板的表格文字上，块状像素化一眼可见。
+    shot.hist.push(
+      Annot::shape(
+        Tool::Mosaic,
+        rx + rw * 0.07,
+        ry + rh * 0.60,
+        rx + rw * 0.30,
+        ry + rh * 0.70,
+        0x000000,
+        12.0,
+      ),
+    )
+    shot.hist.push(Annot::badge(1, rx + rw * 0.06, ry + rh * 0.52, 0xFF3B30))
+    shot.hist.push(Annot::badge(2, rx + rw * 0.72, ry + rh * 0.86, 0xFF3B30))
+    shot.status = "演示标注：9 条（矩形/椭圆/箭头/直线/画笔/高亮/马赛克/序号×2）"
   }
   // 取证开关：`MOON_SHOT_NO_BAKE=1` 强制走"藏窗重抓"那条老路。留着是为了
   // A/B 对照——两条路落盘的是两张不同的图（一张含标注、一张只有原图），
@@ -991,6 +1082,15 @@ fn main raise {
               // 用户会以为画上了却没存进去。提示比默默吃掉点击好。
               if !shot.has_region {
                 shot.status = "先框选区域再标注"
+              } else if shot.tool == Tool::Number {
+                // 序号是"点一下盖一个"，不用拖：按下就落章。编号当场定死
+                // （撤销中间一条不会让后面重编号），落完工具不切回选择——
+                // 连续盖第 1、2、3 个是常见动作。
+                let px = clampf(p.x, 0.0, lw)
+                let py = clampf(p.y, 0.0, lh)
+                let n = shot.hist.next_number()
+                shot.hist.push(Annot::badge(n, px, py, annot_color(shot.tool)))
+                shot.status = "已加序号 \{n}（继续点可加下一个）"
               } else {
                 let px = clampf(p.x, 0.0, lw)
                 let py = clampf(p.y, 0.0, lh)

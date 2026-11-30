@@ -382,3 +382,122 @@ test "moon-shot 烧入：高亮是半透明的（叠在背景上不是纯色）"
   assert_true(px_near(px(c, 20, 8), 0x102030, 2))
   @native-common.canvas_destroy(c)
 }
+
+///|
+/// 一张 40×20 的**竖条纹**"假截图"：每 10 物理像素黑/白交替。
+///
+/// 专为马赛克挑的真值：块边长取 20 物理像素时，每个块正好横跨一黑一白两条，
+/// 块平均 = 0x7F7F7F。若实现是"取块中心那个像素"（而不是块平均），结果会是
+/// 纯黑或纯白——两者差 127，一眼就能断言出来，不用凑容差。
+fn striped_shot() -> Bytes {
+  let rows : Array[Array[Int32]] = []
+  let mut y = 0
+  while y < 20 {
+    let row : Array[Int32] = []
+    let mut x = 0
+    while x < 40 {
+      row.push(if x / 10 % 2 == 0 { 0x000000 } else { 0xFFFFFF })
+      x = x + 1
+    }
+    rows.push(row)
+    y = y + 1
+  }
+  png_rows(rows)
+}
+
+///|
+/// 马赛克烧入：块色是**块内平均**，不是采样中心、也不是原样透出。
+///
+/// 咬三件事：①`read_region` 的 block 参数没传下去（块色就成了单像素色）；
+/// ②块矩形错了半格（平均被一条纯色偏掉）；③马赛克整段没画（输出等于原图，
+/// 黑白条纹还在）。真值用竖条纹造，是因为它让"平均"与"采样"差出 127 个
+/// 灰阶，而不是差几个单位要靠容差兜。
+test "moon-shot 烧入：马赛克按块平均而不是采样" {
+  let shot = striped_shot()
+  let region = Rect::new(0.0, 0.0, 20.0, 10.0)
+  let mos = Annot::shape(Tool::Mosaic, 0.0, 0.0, 20.0, 10.0, 0, 10.0)
+  let out = bake_png(shot, 40, 20, region, 2.0, [mos])
+  assert_true(out.length() > 0)
+  let c = decode_into(out, 40, 20)
+  // 每块（20×20 物理）都该是 0x7F7F7F：整幅图都被马赛克盖住了。
+  let mut y = 0
+  while y < 20 {
+    let mut x = 0
+    while x < 40 {
+      let p = px(c, x, y)
+      assert_true(px_near(p, 0x7F7F7F, 2))
+      x = x + 5
+    }
+    y = y + 5
+  }
+  @native-common.canvas_destroy(c)
+}
+
+///|
+/// 马赛克只盖自己那块矩形：矩形外必须一个像素都不动。
+///
+/// 咬的是"块矩形越界"：块边长不整除时，最后一块很容易按 `block` 满格画出去，
+/// 盖到相邻区域上——预览上是选区外多一条彩带，烧入后就是真的画进了输出图。
+test "moon-shot 烧入：马赛克不越出标注矩形" {
+  let shot = stripe_free_shot()
+  let region = Rect::new(0.0, 0.0, 20.0, 10.0)
+  // 只盖左半边（物理 0..20），块边长 12 物理（=6 逻辑）：右边那半块必须截断。
+  let mos = Annot::shape(Tool::Mosaic, 0.0, 0.0, 10.0, 10.0, 0, 6.0)
+  let out = bake_png(shot, 40, 20, region, 2.0, [mos])
+  let c = decode_into(out, 40, 20)
+  // 右半边（物理 x >= 20）保持原色 0x405060。
+  let mut x = 22
+  while x < 40 {
+    assert_true(px_near(px(c, x, 10), 0x405060, 2))
+    x = x + 2
+  }
+  @native-common.canvas_destroy(c)
+}
+
+///|
+/// 单色假截图（马赛克"越界"用例用）：整幅 0x405060。
+///
+/// 单色是为了让"没被马赛克碰过"这件事可断言——被块平均盖过的地方是同一个
+/// 颜色，只能靠**边界位置**判断有没有越界，所以这里要的是背景色稳定。
+fn stripe_free_shot() -> Bytes {
+  let rows : Array[Array[Int32]] = []
+  let mut y = 0
+  while y < 20 {
+    rows.push(Array::make(40, 0x405060))
+    y = y + 1
+  }
+  png_rows(rows)
+}
+
+///|
+/// 序号烧入：圆心周围是圆的颜色，圆外不动。
+///
+/// 数字用系统字体（三端各有各的字），所以断言不碰字形：只在**远离字形**的
+/// 半径上取样（0.65r 处，字宽的一半到不了那里），以及圆外取样。
+test "moon-shot 烧入：序号画出实心圆且不越界" {
+  let shot = stripe_free_shot()
+  let region = Rect::new(0.0, 0.0, 20.0, 10.0)
+  // 圆心逻辑 (10,5) → 物理 (20,10)，半径 12 逻辑 = 24 物理，比选区还大，
+  // 所以先换成 r=4 逻辑（8 物理）的圆，保证整个圆在画布里。
+  // 直接用结构体字面量而不是 `Annot::badge`：那里半径按位数定（12pt），
+  // 比这块 20×10 的选区还大，整个圆会被画布裁掉。
+  let small = Annot::{
+    kind: Tool::Number,
+    rgb: 0xFF3B30,
+    width: 4.0,
+    x0: 6.0,
+    y0: 1.0,
+    x1: 14.0,
+    y1: 9.0,
+    pts: [(10.0, 5.0)],
+    label: 1,
+  }
+  let out = bake_png(shot, 40, 20, region, 2.0, [small])
+  assert_true(out.length() > 0)
+  let c = decode_into(out, 40, 20)
+  // 圆心左侧 0.65r（物理 20-5=15, y=10）在圆内、在字形外。
+  assert_true(px_near(px(c, 15, 10), 0xFF3B30, 6))
+  // 圆外（物理 (2,2)）仍是背景色。
+  assert_true(px_near(px(c, 2, 2), 0x405060, 2))
+  @native-common.canvas_destroy(c)
+}

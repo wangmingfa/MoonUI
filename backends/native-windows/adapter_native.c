@@ -16367,6 +16367,94 @@ int64_t moonui_canvas_read_pixel(moonui_ptr canvas, int x, int y) {
          (int64_t)((b * 255) / a);
 }
 
+/* 批量读一块像素并按块平均（`T433` 马赛克，契约见 adapter.h 同名片）。
+ *
+ * 与 mac 那份逐条对齐，只有一处不同：DIB 位面的字节序是 B,G,R,A（见本节
+ * 头注），所以累加时 `px[0]` 进蓝、`px[2]` 进红；输出统一成 R,G,B,A 与
+ * mac/Linux 两份一致（否则马赛克在 Windows 上会红蓝互换，而这种错在图上看
+ * 起来只像"颜色有点怪"，很晚才会被发现）。 */
+moonbit_bytes_t moonui_canvas_read_region(moonui_ptr canvas, int x, int y,
+                                          int w, int h, int block) {
+  MoonuiCanvas *c = moonui_canvas_of(canvas);
+  moonbit_bytes_t out = moonbit_make_bytes(0, 0);
+  unsigned char *dst;
+  int x0, y0, x1, y1, ow, oh, bx, by;
+  size_t need;
+  TRACE("canvas_read_region");
+  if (c == 0 || c->data == 0 || c->w <= 0 || c->h <= 0) {
+    return out;
+  }
+  if (block < 1) {
+    block = 1;
+  }
+  x0 = x < 0 ? 0 : x;
+  y0 = y < 0 ? 0 : y;
+  x1 = (x + w) > c->w ? c->w : (x + w);
+  y1 = (y + h) > c->h ? c->h : (y + h);
+  if (x1 <= x0 || y1 <= y0) {
+    return out;
+  }
+  ow = (x1 - x0 + block - 1) / block;
+  oh = (y1 - y0 + block - 1) / block;
+  need = (size_t)ow * (size_t)oh * 4u;
+  if (need == 0 || need > (size_t)0x7FFFFFFF) {
+    return out;
+  }
+  out = moonbit_make_bytes((int)need, 0);
+  dst = out;
+  for (by = 0; by < oh; by++) {
+    int ry0 = y0 + by * block;
+    int ry1 = ry0 + block;
+    int i;
+    if (ry1 > y1) {
+      ry1 = y1;
+    }
+    for (bx = 0; bx < ow; bx++) {
+      int rx0 = x0 + bx * block;
+      int rx1 = rx0 + block;
+      uint32_t sr = 0, sg = 0, sb = 0, sa = 0, n = 0;
+      int j;
+      if (rx1 > x1) {
+        rx1 = x1;
+      }
+      for (i = ry0; i < ry1; i++) {
+        const unsigned char *row = c->data + (size_t)i * (size_t)c->row_bytes;
+        for (j = rx0; j < rx1; j++) {
+          const unsigned char *px = row + (size_t)j * 4;
+          uint32_t a = px[3];
+          if (a == 0) {
+            continue;
+          }
+          if (a == 255) {
+            sr += px[2];
+            sg += px[1];
+            sb += px[0];
+          } else {
+            sr += ((uint32_t)px[2] * 255u) / a;
+            sg += ((uint32_t)px[1] * 255u) / a;
+            sb += ((uint32_t)px[0] * 255u) / a;
+          }
+          sa += a;
+          n++;
+        }
+      }
+      if (n == 0) {
+        dst[0] = 0;
+        dst[1] = 0;
+        dst[2] = 0;
+        dst[3] = 0;
+      } else {
+        dst[0] = (unsigned char)(sr / n);
+        dst[1] = (unsigned char)(sg / n);
+        dst[2] = (unsigned char)(sb / n);
+        dst[3] = (unsigned char)(sa / n);
+      }
+      dst += 4;
+    }
+  }
+  return out;
+}
+
 int moonui_canvas_attach_window(moonui_ptr canvas, moonui_ptr window) {
   MoonuiCanvas *c = moonui_canvas_of(canvas);
   HWND hwnd;

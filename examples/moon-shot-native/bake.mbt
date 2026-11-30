@@ -93,10 +93,93 @@ fn map_xy(
 }
 
 ///|
+/// 一块区域按块平均后的块表：`(x, y, w, h, rgb)`，坐标与 `src` 的画布坐标系
+/// 一致（物理像素）。
+///
+/// `T433` 马赛克的**唯一一份算法**：预览（`DrawList`，逻辑单位）与烧入
+/// （`Canvas`，物理单位）都调它，只是拿到块表之后各自换单位去画。两份各算一遍
+/// 的话，预览看着对、存下来块错位这种事迟早发生（而且很难在截图上看出来）。
+///
+/// 裁剪做在这里而不是交给 `read_region`：那条按交集返回，交集一缩，输出的
+/// 每行像素数就跟着变，而块表是按**请求**矩形算的——下标的行列会整体错开。
+/// 与其让调用方去凑，不如在这里先把矩形夹进 `[0,iw) × [0,ih)`。
+pub fn mosaic_blocks(
+  src : @native-common.Canvas,
+  iw : Int32,
+  ih : Int32,
+  x : Int32,
+  y : Int32,
+  w : Int32,
+  h : Int32,
+  block_logical : Double,
+  scale : Double,
+) -> Array[(Int32, Int32, Int32, Int32, Int32)] {
+  let out : Array[(Int32, Int32, Int32, Int32, Int32)] = []
+  if iw <= 0 || ih <= 0 {
+    return out
+  }
+  let mut x0 = x
+  let mut y0 = y
+  if x0 < 0 {
+    x0 = 0
+  }
+  if y0 < 0 {
+    y0 = 0
+  }
+  let mut x1 = x + w
+  let mut y1 = y + h
+  if x1 > iw {
+    x1 = iw
+  }
+  if y1 > ih {
+    y1 = ih
+  }
+  if x1 <= x0 || y1 <= y0 {
+    return out
+  }
+  let cw = x1 - x0
+  let ch = y1 - y0
+  let want = maxi(1, (block_logical * scale).to_int())
+  let block = mosaic_block_px(cw, ch, want, MAX_MOSAIC_CELLS)
+  let cells = mosaic_cells(x0, y0, cw, ch, block)
+  let bytes = @native-common.canvas_read_region(src, x0, y0, cw, ch, block)
+  // 块表与返回像素必须一一对应（都是 `ceil(cw/block) × ceil(ch/block)`）；
+  // 对不上说明 read_region 拿不到那块（没开帧 / 平台缺席），整段不画。
+  if bytes.length() != cells.length() * 4 {
+    return out
+  }
+  let mut i = 0
+  while i < cells.length() {
+    let (rx, ry, rw, rh) = cells[i]
+    let at = i * 4
+    let rgb = (bytes[at].to_int() << 16) |
+      (bytes[at + 1].to_int() << 8) |
+      bytes[at + 2].to_int()
+    out.push((rx, ry, rw, rh, rgb))
+    i = i + 1
+  }
+  out
+}
+
+///|
+/// 这批标注里有没有马赛克（决定要不要多备一块"只有底图"的画布）。
+pub fn has_mosaic(annots : Array[Annot]) -> Bool {
+  for a in annots {
+    if a.kind == Tool::Mosaic {
+      return true
+    }
+  }
+  false
+}
+
+///|
 /// 把一条标注画到画布上。与 `main.mbt` 的 `draw_annot` 是**同一套配方**，只是
 /// 目标从 `DrawList`（逻辑像素）换成 `Canvas`（物理像素）：
 /// - 矩形 `stroke_rect`；椭圆 `fill_polygon` 吃环形；箭头 = 线 + 三角；
-/// - 画笔逐段线；高亮一整条带子 `alpha=88`。
+/// - 画笔逐段线；高亮一整条带子 `alpha=88`；
+/// - 马赛克按块平均色铺 `fill_rect`（块色取自 `src`：一块只有底图的画布，
+///   不然会把已经烧上去的标注也平均进去）；
+/// - 序号实心圆 + 居中数字。
 ///
 /// 两份配方必须同步改：判据（`bake_wbtest.mbt` 的端到端那条）只咬"画到了
 /// 该在的位置、颜色对"，形状对不对还得靠人看。真分叉了就照这里的注释回去
@@ -107,6 +190,9 @@ fn draw_baked(
   ox : Double,
   oy : Double,
   scale : Double,
+  src : @native-common.Canvas?,
+  sw : Int32,
+  sh : Int32,
 ) -> Unit raise @moonui.UiError {
   let width = a.width * scale
   match a.kind {
@@ -173,6 +259,57 @@ fn draw_baked(
         rgb=a.rgb,
         alpha=88,
       )
+    Tool::Mosaic =>
+      match src {
+        Some(s) => {
+          let (mx0, my0) = map_xy(a.x0, a.y0, ox, oy, scale)
+          let (mx1, my1) = map_xy(a.x1, a.y1, ox, oy, scale)
+          let blocks = mosaic_blocks(
+            s,
+            sw,
+            sh,
+            mx0,
+            my0,
+            maxi(1, mx1 - mx0),
+            maxi(1, my1 - my0),
+            a.width,
+            scale,
+          )
+          for b in blocks {
+            let (bx, by, bw, bh, rgb) = b
+            @native-common.canvas_fill_rect(c, bx, by, bw, bh, rgb~)
+          }
+        }
+        None => ()
+      }
+    Tool::Number =>
+      if a.pts.length() >= 1 {
+        let (cx, cy) = a.pts[0]
+        @native-common.canvas_fill_polygon(
+          c,
+          map_points(circle_points(cx, cy, a.width, 36), ox, oy, scale),
+          rgb=a.rgb,
+        )
+        let label = a.label.to_string()
+        let size = BADGE_FONT * scale
+        let (tw, th) = @native-common.canvas_measure_text(
+          label,
+          size,
+          bold=true,
+        ) catch {
+          _ => (0.0, 0.0)
+        }
+        let (tx, ty) = map_xy(cx, cy, ox, oy, scale)
+        @native-common.canvas_draw_text(
+          c,
+          label,
+          tx - (tw / 2.0).to_int(),
+          ty - (th / 2.0).to_int() + 1,
+          size,
+          bold=true,
+          rgb=0xFFFFFF,
+        )
+      }
     Tool::Select => ()
   }
 }
@@ -200,6 +337,7 @@ fn bake_into(
   region : Rect,
   scale : Double,
   annots : Array[Annot],
+  src : @native-common.Canvas?,
 ) -> Bytes raise @moonui.UiError {
   @native-common.canvas_begin_frame(c, w, h)
   // 底图：整张图正立贴在画布上、左上角偏移 (-x,-y)，越界的部分由画布自己
@@ -207,11 +345,55 @@ fn bake_into(
   @native-common.canvas_draw_image_upright(c, png, -x, -y, iw, ih)
   let mut i = 0
   while i < annots.length() {
-    draw_baked(c, annots[i], region.x0, region.y0, scale)
+    draw_baked(c, annots[i], region.x0, region.y0, scale, src, w, h)
     i = i + 1
   }
   @native-common.canvas_end_frame(c)
   @native-common.canvas_export_png(c, 0, 0, w, h)
+}
+
+///|
+/// 备一块"只有底图"的画布（马赛克取块色用）。
+///
+/// 为什么不能直接从烧入那块画布读：它上面已经叠了先画的标注，块平均会把
+/// 那些标注也平均进去——马赛克应该吃掉底下的东西，而不是吃自己。代价是
+/// 多解一次图、多一次 `begin_frame`/`end_frame`，只在有马赛克时发生。
+fn make_mosaic_src(
+  png : Bytes,
+  iw : Int32,
+  ih : Int32,
+  x : Int32,
+  y : Int32,
+  w : Int32,
+  h : Int32,
+) -> @native-common.Canvas? {
+  let s = @native-common.canvas_create() catch { _ => return None }
+  let ok = draw_src_frame(s, png, iw, ih, x, y, w, h) catch { _ => false }
+  if ok {
+    Some(s)
+  } else {
+    @native-common.canvas_destroy(s) catch {
+      _ => ()
+    }
+    None
+  }
+}
+
+///|
+fn draw_src_frame(
+  s : @native-common.Canvas,
+  png : Bytes,
+  iw : Int32,
+  ih : Int32,
+  x : Int32,
+  y : Int32,
+  w : Int32,
+  h : Int32,
+) -> Bool raise @moonui.UiError {
+  @native-common.canvas_begin_frame(s, w, h)
+  @native-common.canvas_draw_image_upright(s, png, -x, -y, iw, ih)
+  @native-common.canvas_end_frame(s)
+  true
 }
 
 ///|
@@ -236,11 +418,20 @@ pub fn bake_png(
     return b""
   }
   let c = @native-common.canvas_create() catch { _ => return b"" }
-  let out = bake_into(c, png, iw, ih, x, y, w, h, region, scale, annots) catch {
+  let src = if has_mosaic(annots) {
+    make_mosaic_src(png, iw, ih, x, y, w, h)
+  } else {
+    None
+  }
+  let out = bake_into(c, png, iw, ih, x, y, w, h, region, scale, annots, src) catch {
     _ => b""
   }
   @native-common.canvas_destroy(c) catch {
     _ => ()
+  }
+  match src {
+    Some(s) => @native-common.canvas_destroy(s) catch { _ => () }
+    None => ()
   }
   out
 }

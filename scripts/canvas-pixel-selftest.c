@@ -732,6 +732,96 @@ static void t_export_png(void) {
 }
 
 /* ---- 7. 失败路径（上屏类只能验这些，真窗在 Linux 真机）---- */
+/* ---- T433：批量读像素 + 块平均（马赛克的地基） ----
+ *
+ * 真值用"纯色象限"造：4×4 的四个 2×2 象限各一色。块边长 2 时每个块正好是
+ * 一个象限，块平均 = 该象限的纯色；块边长 1 时逐像素原样。再把一条 4×1 的
+ * 灰阶（0,100,200,255）用 block=4 读一次：平均 138.75 → 138，**取块中心那个
+ * 像素**会得到 100 或 200，差 38 以上，容差兜不住。 */
+static void t_read_region(void) {
+  const char *nm = "T433 read_region：逐像素 / 块平均 / 交集 / 空结果";
+  int before = g_fail;
+  moonui_ptr c = canvas_new(4, 4);
+  moonui_ptr g;
+  moonbit_bytes_t b;
+  if (c == 0) {
+    bad(nm, "画布造不出来");
+    return;
+  }
+  /* 四个 2×2 象限：左上红、右上蓝、左下绿、右下白。 */
+  moonui_canvas_fill_rect(c, 0, 0, 2, 2, 0, RGB(255, 0, 0), 255);
+  moonui_canvas_fill_rect(c, 2, 0, 2, 2, 0, RGB(0, 0, 255), 255);
+  moonui_canvas_fill_rect(c, 0, 2, 2, 2, 0, RGB(0, 255, 0), 255);
+  moonui_canvas_fill_rect(c, 2, 2, 2, 2, 0, RGB(255, 255, 255), 255);
+  moonui_canvas_end_frame(c);
+
+  /* ① block=1：逐像素原样，每像素 4 字节，alpha = 255。 */
+  b = moonui_canvas_read_region(c, 0, 0, 4, 4, 1);
+  if (b == 0 || Moonbit_array_length(b) != 4 * 4 * 4) {
+    bad(nm, "block=1 的输出长度不是 4×4×4");
+  } else {
+    expect_ll(nm, "block=1 (0,0) R", b[0], 255);
+    expect_ll(nm, "block=1 (0,0) G", b[1], 0);
+    expect_ll(nm, "block=1 (0,0) B", b[2], 0);
+    expect_ll(nm, "block=1 (0,0) A", b[3], 255);
+    /* 第 3 行第 4 列（右下）= 白：下标 (3*4+3)*4 = 60。行优先且 tight，错了
+     * 就会读到别的行（行尾填充 / 列优先都会在这里偏）。 */
+    expect_ll(nm, "block=1 (3,3) R", b[60], 255);
+    expect_ll(nm, "block=1 (3,3) G", b[61], 255);
+    expect_ll(nm, "block=1 (3,3) B", b[62], 255);
+  }
+
+  /* ② block=2：四格，各自是所在象限的纯色。 */
+  b = moonui_canvas_read_region(c, 0, 0, 4, 4, 2);
+  if (b == 0 || Moonbit_array_length(b) != 4 * 4) {
+    bad(nm, "block=2 的输出长度不是 2×2×4");
+  } else {
+    expect_ll(nm, "块(0,0) 左上红 R", b[0], 255);
+    expect_ll(nm, "块(0,0) 左上红 G", b[1], 0);
+    expect_ll(nm, "块(1,0) 右上蓝 B", b[6], 255);
+    expect_ll(nm, "块(0,1) 左下绿 G", b[9], 255);
+    expect_ll(nm, "块(1,1) 右下白 G", b[13], 255);
+  }
+
+  /* ③ 交集：从 (-1,-1) 读 3×3 → 实际是 (0,0)-(2,2) 的 2×2；块边长 1。 */
+  b = moonui_canvas_read_region(c, -1, -1, 3, 3, 1);
+  if (b == 0 || Moonbit_array_length(b) != 2 * 2 * 4) {
+    bad(nm, "越界读没有按交集缩成 2×2");
+  } else {
+    expect_ll(nm, "交集 (0,0) 仍是左上红 R", b[0], 255);
+    expect_ll(nm, "交集 (1,1) 仍是左上红 R", b[12], 255);
+    expect_ll(nm, "交集 (1,1) 的 B 是 0", b[14], 0);
+  }
+
+  /* ④ 完全越界 → 空 bytes（"没有像素"与"读到黑"必须分得开）。 */
+  b = moonui_canvas_read_region(c, 10, 10, 4, 4, 1);
+  expect_ll(nm, "越界读返回长度", b == 0 ? 0 : Moonbit_array_length(b), 0);
+
+  /* ⑤ 块平均：4×1 灰阶 0/100/200/255，block=4 → 138。 */
+  g = canvas_new(4, 1);
+  if (g == 0) {
+    bad(nm, "灰阶画布造不出来");
+  } else {
+    moonui_canvas_fill_rect(g, 0, 0, 1, 1, 0, RGB(0, 0, 0), 255);
+    moonui_canvas_fill_rect(g, 1, 0, 1, 1, 0, RGB(100, 100, 100), 255);
+    moonui_canvas_fill_rect(g, 2, 0, 1, 1, 0, RGB(200, 200, 200), 255);
+    moonui_canvas_fill_rect(g, 3, 0, 1, 1, 0, RGB(255, 255, 255), 255);
+    moonui_canvas_end_frame(g);
+    b = moonui_canvas_read_region(g, 0, 0, 4, 1, 4);
+    if (b == 0 || Moonbit_array_length(b) != 4) {
+      bad(nm, "block=4 的输出长度不是 1×4");
+    } else {
+      /* (0+100+200+255)/4 = 138.75 → 138（整数除法，向下取整）。取块中心
+       * 会得到 100 或 200；取块首会得到 0。 */
+      expect_ll(nm, "4 像素平均 R", b[0], 138);
+      expect_ll(nm, "4 像素平均 A", b[3], 255);
+    }
+    moonui_canvas_destroy(g);
+  }
+  moonui_canvas_destroy(c);
+  finish(nm, before);
+}
+
 static void t_error_paths(void) {
   const char *nm = "参数错 / 没开帧 / 没挂窗 都返回 -1";
   int before = g_fail;
@@ -5735,6 +5825,8 @@ int main(void) {
   /* T430：正立贴图 + 导出 PNG（烧标注的地基） */
   t_draw_image_upright();
   t_export_png();
+  /* T433：批量读像素 + 块平均（马赛克的地基） */
+  t_read_region();
   t_error_paths();
 
   /* P6-1：控件挂载层（真 GTK4 结构，不需要显示器） */

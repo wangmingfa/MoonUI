@@ -278,6 +278,17 @@ extern "c" fn c_canvas_export_png(
 extern "c" fn c_canvas_read_pixel(c : Int64, x : Int32, y : Int32) -> Int64 = "moonui_canvas_read_pixel"
 
 ///|
+/// 批量读一块像素并按块平均（`T433`）：结果 tight 打包成 RGBA。
+extern "c" fn c_canvas_read_region(
+  c : Int64,
+  x : Int32,
+  y : Int32,
+  w : Int32,
+  h : Int32,
+  block : Int32,
+) -> Bytes = "moonui_canvas_read_region"
+
+///|
 extern "c" fn c_canvas_attach_window(c : Int64, window : Int64) -> Int32 = "moonui_canvas_attach_window"
 
 ///|
@@ -845,6 +856,28 @@ pub fn canvas_read_pixel(
     raise @moonui.OperationFailed("画布读像素越界或全透明")
   }
   v.to_int()
+}
+
+///|
+/// 批量读一块像素并按块平均（`T433` 马赛克）：返回 tight 打包的 RGBA
+/// （每像素 4 字节、行优先、无行尾填充、**非预乘**）。
+///
+/// `block` 是块边长（物理像素），`<= 1` 当 1 = 逐像素原样拷。输出有
+/// `ceil(cw/block) × ceil(ch/block)` 个像素，`cw × ch` 是请求矩形与位图的
+/// **交集**——调用方拿位图尺寸就能算出这个数，所以不另外给出参。
+///
+/// **不 raise**：失败（没开帧 / 平台不可用 / 交集为空）返回空 `Bytes`，与
+/// `canvas_export_png` 同一口径。只能在**一帧 `end_frame` 之后**调（帧中读到
+/// 的是未落盘的绘制，Metal 后端更会读到上一帧）。
+pub fn canvas_read_region(
+  c : Canvas,
+  x : Int32,
+  y : Int32,
+  w : Int32,
+  h : Int32,
+  block : Int32,
+) -> Bytes {
+  c_canvas_read_region(c.ptr, x, y, w, h, block)
 }
 
 ///|

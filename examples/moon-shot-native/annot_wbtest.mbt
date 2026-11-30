@@ -10,18 +10,20 @@
 /// 靠人眼看截图很难复现，得脱离事件循环单独断言。
 
 ///|
+/// 假字体度量（判据用）：只有序号要量数字宽度，而 `PaintEnv` 是绘制回调里
+/// 给的对象、在纯计算判据里造不出来。给一个固定值就够——这一组咬的是"发了
+/// 什么命令、参数对不对"，字号/字宽是 `canvas_measure_text` 自己的事。
+fn stub_measure(_t : String, _s : Double, _b : Bool) -> (Double, Double) {
+  (24.0, 16.0)
+}
+
+///|
 /// 工具键位是"一个键对一个工具"的双向表：两个工具共用一个键，或者某个
 /// 工具没有键（打字打不出来），都会让快捷键静默失效。
 test "moon-shot 标注：每个工具的键位都能反向映射回自己" {
-  let tools : Array[Tool] = [
-    Tool::Select,
-    Tool::Rect,
-    Tool::Ellipse,
-    Tool::Arrow,
-    Tool::Line,
-    Tool::Pen,
-    Tool::Highlighter,
-  ]
+  // 从 `tool_all()` 取而不是在这里另抄一份：`T433` 加马赛克/序号时就是
+  // 靠"工具表只有一份"这件事，保证新工具不会漏掉键位判据。
+  let tools = tool_all()
   let mut i = 0
   while i < tools.length() {
     let t = tools[i]
@@ -275,16 +277,8 @@ test "moon-shot 标注：工具条布局与命中一一对应" {
   let vw = 1440.0
   let vh = 900.0
   let cells = toolbar_layout(vw, vh)
-  assert_eq(cells.length(), 7)
-  let tools : Array[Tool] = [
-    Tool::Select,
-    Tool::Rect,
-    Tool::Ellipse,
-    Tool::Arrow,
-    Tool::Line,
-    Tool::Pen,
-    Tool::Highlighter,
-  ]
+  let tools = tool_all()
+  assert_eq(cells.length(), tools.length())
   let mut i = 0
   while i < cells.length() {
     let (x, y, w, h) = cells[i]
@@ -320,7 +314,12 @@ test "moon-shot 标注：每种工具发出去的命令形状" {
   let dl1 = @moonui.DrawList::DrawList()
   draw_annot(
     dl1,
+    stub_measure,
     Annot::shape(Tool::Rect, 10.0, 20.0, 110.0, 80.0, 0xFF3B30, 3.0),
+    None,
+    0,
+    0,
+    1.0,
   )
   assert_eq(dl1.commands().length(), 1)
   match dl1.commands()[0] {
@@ -336,7 +335,12 @@ test "moon-shot 标注：每种工具发出去的命令形状" {
   let dl2 = @moonui.DrawList::DrawList()
   draw_annot(
     dl2,
+    stub_measure,
     Annot::shape(Tool::Ellipse, 0.0, 0.0, 200.0, 100.0, 0xFF3B30, 3.0),
+    None,
+    0,
+    0,
+    1.0,
   )
   assert_eq(dl2.commands().length(), 1)
   match dl2.commands()[0] {
@@ -351,7 +355,12 @@ test "moon-shot 标注：每种工具发出去的命令形状" {
   let dl3 = @moonui.DrawList::DrawList()
   draw_annot(
     dl3,
+    stub_measure,
     Annot::shape(Tool::Arrow, 300.0, 300.0, 100.0, 200.0, 0xFF3B30, 3.0),
+    None,
+    0,
+    0,
+    1.0,
   )
   assert_eq(dl3.commands().length(), 2)
   let mut tips = 0
@@ -377,7 +386,15 @@ test "moon-shot 标注：每种工具发出去的命令形状" {
   assert_eq(tips, 1)
   // 直线：只有一条线，没有尖。
   let dl4 = @moonui.DrawList::DrawList()
-  draw_annot(dl4, Annot::shape(Tool::Line, 0.0, 0.0, 50.0, 50.0, 0xFF3B30, 2.0))
+  draw_annot(
+    dl4,
+    stub_measure,
+    Annot::shape(Tool::Line, 0.0, 0.0, 50.0, 50.0, 0xFF3B30, 2.0),
+    None,
+    0,
+    0,
+    1.0,
+  )
   assert_eq(dl4.commands().length(), 1)
   match dl4.commands()[0] {
     @moonui.Line(_, _, _, _, _, _) => ()
@@ -391,11 +408,27 @@ test "moon-shot 标注：每种工具发出去的命令形状" {
     (20.0, 0.0),
     (30.0, 5.0),
   ]
-  draw_annot(dl5, Annot::stroke(Tool::Pen, pen, 0xFF3B30, 3.0))
+  draw_annot(
+    dl5,
+    stub_measure,
+    Annot::stroke(Tool::Pen, pen, 0xFF3B30, 3.0),
+    None,
+    0,
+    0,
+    1.0,
+  )
   assert_eq(dl5.commands().length(), 3)
   // 高亮：一条半透明多边形（不是 N-1 条线，也不是不透明的）。
   let dl6 = @moonui.DrawList::DrawList()
-  draw_annot(dl6, Annot::stroke(Tool::Highlighter, pen, 0xFFE14D, 16.0))
+  draw_annot(
+    dl6,
+    stub_measure,
+    Annot::stroke(Tool::Highlighter, pen, 0xFFE14D, 16.0),
+    None,
+    0,
+    0,
+    1.0,
+  )
   assert_eq(dl6.commands().length(), 1)
   match dl6.commands()[0] {
     @moonui.FillPolygon(pts, rgb, alpha) => {
@@ -405,5 +438,168 @@ test "moon-shot 标注：每种工具发出去的命令形状" {
       assert_true(alpha > 0 && alpha < 255)
     }
     _ => fail("高亮没发 FillPolygon")
+  }
+}
+
+///|
+/// 序号：包围盒是以圆心为中心的外接正方形，半径跟位数走，且"点一下就成立"。
+///
+/// 咬的是：①包围盒按"左上角 + 半径"算（圆会整体偏右下 1 个半径，撤销判空
+/// 也跟着偏）；②所有位数一个半径（"12"顶满圆、看着像画歪了）；③序号被
+/// `is_meaningful` 当成"拖太短"拒掉（点一下永远存不进去）。
+test "moon-shot 标注：序号的地理与位数自适应" {
+  let b = Annot::badge(3, 100.0, 50.0, 0xFF3B30)
+  assert_eq(b.kind, Tool::Number)
+  assert_eq(b.label, 3)
+  assert_true(near((b.x0 + b.x1) / 2.0, 100.0))
+  assert_true(near((b.y0 + b.y1) / 2.0, 50.0))
+  assert_true(near(b.x1 - b.x0, b.y1 - b.y0))
+  assert_true(near(b.width, badge_radius(3)))
+  assert_true(b.is_meaningful())
+  // 位数越多圆越大：一位 < 两位 < 三位。
+  assert_true(badge_radius(9) < badge_radius(10))
+  assert_true(badge_radius(10) < badge_radius(100))
+  // 圆心就是 `pts[0]`（绘制时按它居中画字，不按包围盒中心算——两者在
+  // 取整之后会差半格）。
+  let (cx, cy) = b.pts[0]
+  assert_true(near(cx, 100.0) && near(cy, 50.0))
+}
+
+///|
+/// 序号的编号：**已有最大编号 + 1**，不受非序号标注的条数影响，撤销掉中间的
+/// 一条也不会跟后面那条撞号。
+test "moon-shot 标注：序号编号取最大值加一" {
+  let h = History::new()
+  assert_eq(h.next_number(), 1)
+  h.push(Annot::shape(Tool::Rect, 0.0, 0.0, 50.0, 50.0, 0xFF3B30, 3.0))
+  // 画了框不占号：下一个序号仍是 1。
+  assert_eq(h.next_number(), 1)
+  h.push(Annot::badge(1, 10.0, 10.0, 0xFF3B30))
+  h.push(Annot::badge(2, 40.0, 10.0, 0xFF3B30))
+  assert_eq(h.next_number(), 3)
+  // 撤销掉最后盖的 2 号：下一个回到 2（末尾的位置空出来了，不该跳号）。
+  let _ = h.undo()
+  assert_eq(h.next_number(), 2)
+  // 但**已经盖下去的**号不会被重排：重做回来还是 2，再盖是 3。
+  let _ = h.redo()
+  assert_eq(h.next_number(), 3)
+  // 三连盖到 3 号再撤一条：下一个是 3，不与已存在的 1、2 撞号。
+  h.push(Annot::badge(3, 70.0, 10.0, 0xFF3B30))
+  let _ = h.undo()
+  assert_eq(h.next_number(), 3)
+}
+
+///|
+/// 序号发出去的命令：一条 36 点实心圆多边形 + 一条文本，文本水平居中。
+test "moon-shot 标注：序号发一条圆 + 一条居中文本" {
+  let dl = @moonui.DrawList::DrawList()
+  draw_annot(
+    dl,
+    stub_measure,
+    Annot::badge(1, 100.0, 50.0, 0xFF3B30),
+    None,
+    0,
+    0,
+    1.0,
+  )
+  assert_eq(dl.commands().length(), 2)
+  match dl.commands()[0] {
+    @moonui.FillPolygon(pts, rgb, alpha) => {
+      assert_eq(pts.length(), 36)
+      assert_eq(rgb, 0xFF3B30)
+      assert_eq(alpha, 255)
+      // 圆心就是每个点的重心（圆是正多边形，重心 = 圆心）。
+      let mut sx = 0.0
+      let mut sy = 0.0
+      for p in pts {
+        let (x, y) = p
+        sx = sx + x
+        sy = sy + y
+      }
+      assert_true(near(sx / 36.0, 100.0) && near(sy / 36.0, 50.0))
+    }
+    _ => fail("序号没发实心圆")
+  }
+  match dl.commands()[1] {
+    @moonui.Text(t, x, _, size, _, _) => {
+      assert_eq(t, "1")
+      // 宽度 24 → 居中后 x = 100 - 12；差一格都说明用了左对齐或包围盒中心。
+      assert_true(near(x, 88.0))
+      assert_true(near(size, BADGE_FONT))
+    }
+    _ => fail("序号没发文本")
+  }
+}
+
+///|
+/// 马赛克块网格：必须铺满整个矩形、块与块不重叠、右/下边缘按剩余像素截断。
+///
+/// 咬的是 `w / block`（向下取整）这个写法：它会把最后不满一块的那一列/行
+/// 整条丢掉，现象是马赛克右边缘留一条没处理的亮边。
+test "moon-shot 标注：马赛克块网格铺满且不越界" {
+  let cells = mosaic_cells(10, 20, 25, 13, 5)
+  // ceil(25/5)=5 列，ceil(13/5)=3 行。
+  assert_eq(cells.length(), 15)
+  assert_eq(mosaic_cell_count(25, 13, 5), 15)
+  let mut area = 0
+  for c in cells {
+    let (x, y, w, h) = c
+    assert_true(x >= 10 && y >= 20)
+    assert_true(x + w <= 35 && y + h <= 33)
+    area = area + w * h
+  }
+  // 无重叠（面积相加 = 矩形面积）。少格子会把面积凑不够。
+  assert_eq(area, 25 * 13)
+  // 最后一行只有 3 像素高（13 = 5+5+3）。
+  let (_, ly, _, lh) = cells[cells.length() - 1]
+  assert_eq(ly, 30)
+  assert_eq(lh, 3)
+  // 退化输入不给格子（除以 0 或负数尺寸）。
+  assert_eq(mosaic_cells(0, 0, 0, 10, 5).length(), 0)
+  assert_eq(mosaic_cells(0, 0, 10, 0, 5).length(), 0)
+  assert_eq(mosaic_cells(0, 0, 10, 10, 0).length(), 0)
+}
+
+///|
+/// 马赛克块边长自适应：从请求值开始倍增，直到格数不超过上限；不放大时保持
+/// 请求值（块大小是用户能感知的观感参数，没超限就别动它）。
+test "moon-shot 标注：马赛克块边长按上限放大" {
+  // 100×100 物理、块 10 → 10×10 = 100 格，没超 4096，保持 10。
+  assert_eq(mosaic_block_px(100, 100, 10, MAX_MOSAIC_CELLS), 10)
+  // 4000×4000 物理、块 10 → 160000 格，超了 → 必须放大到不超过 4096。
+  let b = mosaic_block_px(4000, 4000, 10, 4096)
+  assert_true(b > 10)
+  assert_true(mosaic_cell_count(4000, 4000, b) <= 4096)
+  // 放大只能取 2 的幂次（倍增），且比它小一档就一定超限——这条咬"直接
+  // 开方取整"的写法：那样块长会是 63 这种看着毫无规律的值。
+  assert_true(mosaic_cell_count(4000, 4000, b / 2) > 4096)
+  // 非法输入不崩：块 < 1 当 1。
+  assert_eq(mosaic_block_px(0, 0, 0, 4096), 1)
+}
+
+///|
+/// 工具条在窄视口下要整体放得下（9 个工具 + 自适应格宽）。
+///
+/// 咬的是写死 62pt 格宽：9 格要 622pt，1280 以下还够，但小窗/1024 副屏时
+/// 工具条会左右溢出，最右边的"序号"根本点不到——而"点不到"不会有任何报错。
+test "moon-shot 标注：窄视口下工具条仍完整可见" {
+  let widths : Array[Double] = [1440.0, 1024.0, 800.0, 640.0]
+  for vw in widths {
+    let cells = toolbar_layout(vw, 900.0)
+    assert_eq(cells.length(), tool_all().length())
+    let (fx, _, _, _) = cells[0]
+    let (lx, _, lw, _) = cells[cells.length() - 1]
+    assert_true(fx >= 0.0)
+    assert_true(lx + lw <= vw)
+    // 每格都还能点中自己（格宽压小之后仍成对）。
+    let mut i = 0
+    while i < cells.length() {
+      let (x, y, w, h) = cells[i]
+      match toolbar_hit(vw, 900.0, x + w / 2.0, y + h / 2.0) {
+        Some(t) => assert_eq(t, tool_all()[i])
+        None => fail("窄视口下第 \{i} 格点不中")
+      }
+      i = i + 1
+    }
   }
 }

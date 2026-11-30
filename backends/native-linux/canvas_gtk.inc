@@ -1449,6 +1449,99 @@ int64_t moonui_canvas_read_pixel(moonui_ptr canvas, int x, int y) {
          (int64_t)(uint32_t)((p & 0xFFu) * 255u / a);
 }
 
+/* 批量读一块像素并按块平均（`T433` 马赛克，契约见 adapter.h 同名片）。
+ *
+ * 与 mac 那份同一套算式，只换通道位置：cairo 的 ARGB32 是**预乘**、按 32 位
+ * 整数取（`0xAARRGGBB`，大小端都对，见本节头注），所以 R 在高位；累加时先
+ * 按 a 归一再平均，与 `read_pixel` 的口径一致。a=0 的像素不参与平均（它没有
+ * 颜色，算进去只会把整块拉黑）。
+ *
+ * 读之前必须 `cairo_surface_flush`：cairo 可能还有没落到缓冲里的绘制（同
+ * `read_pixel` 与 `export_png`）。 */
+moonbit_bytes_t moonui_canvas_read_region(moonui_ptr canvas, int x, int y,
+                                          int w, int h, int block) {
+  MoonuiCanvasGtk *c = moonui_canvas_gtk_of(canvas);
+  moonbit_bytes_t out = moonbit_make_bytes(0, 0);
+  uint8_t *dst;
+  int x0, y0, x1, y1, ow, oh, bx, by;
+  size_t need;
+  if (c == NULL || c->surface == NULL || c->data == NULL) {
+    return out;
+  }
+  cairo_surface_flush(c->surface);
+  if (block < 1) {
+    block = 1;
+  }
+  x0 = x < 0 ? 0 : x;
+  y0 = y < 0 ? 0 : y;
+  x1 = (x + w) > c->w ? c->w : (x + w);
+  y1 = (y + h) > c->h ? c->h : (y + h);
+  if (x1 <= x0 || y1 <= y0) {
+    return out;
+  }
+  ow = (x1 - x0 + block - 1) / block;
+  oh = (y1 - y0 + block - 1) / block;
+  need = (size_t)ow * (size_t)oh * 4u;
+  if (need == 0 || need > (size_t)0x7FFFFFFF) {
+    return out;
+  }
+  out = moonbit_make_bytes((int)need, 0);
+  dst = out;
+  for (by = 0; by < oh; by++) {
+    int ry0 = y0 + by * block;
+    int ry1 = ry0 + block;
+    int i;
+    if (ry1 > y1) {
+      ry1 = y1;
+    }
+    for (bx = 0; bx < ow; bx++) {
+      int rx0 = x0 + bx * block;
+      int rx1 = rx0 + block;
+      uint32_t sr = 0, sg = 0, sb = 0, sa = 0, n = 0;
+      int j;
+      if (rx1 > x1) {
+        rx1 = x1;
+      }
+      for (i = ry0; i < ry1; i++) {
+        const uint8_t *row = c->data + (size_t)i * (size_t)c->stride;
+        for (j = rx0; j < rx1; j++) {
+          uint32_t p;
+          uint32_t a;
+          memcpy(&p, row + (size_t)j * 4, 4);
+          a = (p >> 24) & 0xFFu;
+          if (a == 0) {
+            continue;
+          }
+          if (a == 255u) {
+            sr += (p >> 16) & 0xFFu;
+            sg += (p >> 8) & 0xFFu;
+            sb += p & 0xFFu;
+          } else {
+            sr += (((p >> 16) & 0xFFu) * 255u) / a;
+            sg += (((p >> 8) & 0xFFu) * 255u) / a;
+            sb += ((p & 0xFFu) * 255u) / a;
+          }
+          sa += a;
+          n++;
+        }
+      }
+      if (n == 0) {
+        dst[0] = 0;
+        dst[1] = 0;
+        dst[2] = 0;
+        dst[3] = 0;
+      } else {
+        dst[0] = (uint8_t)(sr / n);
+        dst[1] = (uint8_t)(sg / n);
+        dst[2] = (uint8_t)(sb / n);
+        dst[3] = (uint8_t)(sa / n);
+      }
+      dst += 4;
+    }
+  }
+  return out;
+}
+
 /* ---- 画布输入法代理（T392）----
  * 自绘控件没有原生文本视图，macOS 挂一只隐形 NSTextView 当 first responder 接
  * 输入法；Linux 没有"文本视图"这回事——GtkIMContext 只是键过滤 + preedit/

@@ -77,6 +77,8 @@ pub fn canvas_present_view(Canvas, Int64) -> Unit raise @moonui.UiError
 
 pub fn canvas_read_pixel(Canvas, Int32, Int32) -> Int32 raise @moonui.UiError
 
+pub fn canvas_read_region(Canvas, Int32, Int32, Int32, Int32, Int32) -> Bytes
+
 pub fn canvas_restore(Canvas) -> Unit raise @moonui.UiError
 
 pub fn canvas_save(Canvas) -> Unit raise @moonui.UiError
