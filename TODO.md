@@ -545,11 +545,11 @@
   **落地（2026-11-30）**：`scripts/check-examples-pure.sh`——递归扫 `examples/` 与 `packages/widgets/` 的 `.c` / `.m` 源文件，只在 `moon.pkg` 里认 `"native-stub":` 键（不全文 grep，避免误伤 `examples/README.md` / `examples/lunamusic/DESIGN.md` 里讨论这个词的文字）。接进 `scripts/test-local.sh`（detlint 之后）与 CI `core` job（新增 Examples purity 步）。正负控制：往 `examples/hello/moon.pkg` 临时塞一行 stub 声明 → 脚本点名该文件并 rc=1，恢复后 rc=0。
   **依赖**：无。**成本**：极低。**§48**：轴外。
 
-- [ ] `T404` **门禁跑分口径：OK / SKIP / FAIL 三态分清 + 通过数下限（2026-11-26 记）。**
+- [x] `T404` **门禁跑分口径：OK / SKIP / FAIL 三态分清 + 通过数下限（2026-11-26 记 / 2026-11-30 完成）。**
   **现状**：本机门禁对「这台机器编不了 / 工具链不在」的处理，是散落在 TODO 各条补记里的**文字**——`T196` 的「一份都没核（不是通过）」、`T145` 的「本机无工具链，一份没核，如实记录」。语义已经有了，但没有落成**可执行的退出码与计数**：同一条门禁在 mac 上绿、在 Linux 上「跳过」，两种绿长得一样。
   **外部参考**：tycho 的 runner 把三态分清了——**OK** 至少执行过一条命令；驱动缺扩展 → **SKIP**（exit 0，单独计数）；声称了一组却一条没跑 → **FAIL**；再配一个**通过数下限**而非全或无（`--require-pass 15` / `--require-pass 35`）。
   **目标**：给 `scripts/test-local.sh` 与各 `*-check.sh` 定一条统一口径：①`SKIP` 必须点名跳过的是**哪一列判据**，且单独计数、不并进通过数；②「声称了一组却一条没跑」必须 `FAIL`——这正是 `T196` 记的那条「**判据静默缩小自己的检查范围，比没有判据更坏**」；③对真窗这类天生 flaky 的一层，给一个**通过数下限**（例如 `native-macos` 98 条里要求 ≥ 95，低于即红），而不是要么全绿要么全红。
-  **判据**：负控制一条——把某列判据的调用点整段短路，退出码必须 FAIL 而不是 0。**依赖**：与 `T401`/`T402`/`T403` 同一轮接线最省。**§48**：轴外。
+  **落地（2026-11-30）**：新增 `scripts/gate-score.sh`，由 `scripts/test-local.sh` source：`gate_run <列> <命令...>` 留账，按输出里的 `pass=N fail=N` / `passed: N, failed: N` / `PASS ` 行读通过数（没有可解析计数时记 1），从 `[x] SKIP：` / `SKIP ≠ PASS` / `（跳过...）` 认 SKIP——SKIP 单独计数、通过数记 0、不许顶替下限 >0 的必需列；`pass=0 fail=0` / `passed: 0` / `Total tests: 0` 直接 FAIL。期望列用 `gate_score_expect <列> <下限>` 登记，收尾 `gate_score_finish` 核缺列 + 逐列下限 + 全局 `GATE_MIN_PASS`（默认 12）：调用点被整段短路就没有账，立刻 FAIL。新增 `scripts/gate-score-test.sh` 三格自测（OK/SKIP 分账、缺列 FAIL、空跑 FAIL）接成门禁一列。  **验证**：`bash scripts/test-local.sh` 全绿，账本 OK=18 / SKIP=3 / FAIL=0 / PASS=1884（下限 12）；本机三列 SKIP 是 `gtk4-sysroot` / `canvas-pixel` / `gc-sections`，下限记 0，CI 下仍由各自脚本按缺件 FAIL。负控制把 `gate_run examples-pure bash scripts/check-examples-pure.sh` 整段短路成 `:`：退出码 1，账本点名 `examples-pure FAIL 期望列没有记录（调用点被短路/漏跑）`，恢复后绿。  **依赖**：与 `T401`/`T402`/`T403` 同一轮接线最省。**§48**：轴外。
 
 ## 真后端：平台与工具链
 

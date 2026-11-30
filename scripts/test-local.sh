@@ -69,6 +69,47 @@ run() {
   "$@"
 }
 
+# `T404`：统一三态与通过数下限。计分器在被打分列的调用点留账；某列被整段
+# 短路就没有账，收尾的 gate_score_finish 直接 FAIL（不靠人肉看日志）。
+source scripts/gate-score.sh
+gate_score_init
+
+gate_score_expect detlint 1
+gate_score_expect examples-pure 1
+gate_score_expect prebuild-fallback 1
+gate_score_expect moon-check-native 1
+gate_score_expect moon-test-core 1
+gate_score_expect moon-check-wasm 1
+gate_score_expect moon-test-wasm 1
+gate_score_expect moon-info 1
+gate_score_expect moon-fmt 1
+gate_score_expect logo-check 1
+gate_score_expect abi-symbols 1
+gate_score_expect abi-coverage 1
+gate_score_expect gate-score-test 1
+case "$HOST_OS" in
+  windows)
+    gate_score_expect moon-test-native-windows 1
+    gate_score_expect product-symbol 1
+    ;;
+  macos)
+    gate_score_expect mock-gtk 1
+    gate_score_expect gtk4-sysroot 0
+    gate_score_expect canvas-pixel 0
+    gate_score_expect gc-sections 0
+    gate_score_expect moon-test-canvas-shared 1
+    gate_score_expect moon-test-native-macos 1
+    gate_score_expect product-symbol 1
+    gate_score_expect vorbis-unit 1
+    ;;
+  linux)
+    gate_score_expect gtk-xinput 0
+    gate_score_expect gtk-ime 0
+    gate_score_expect gc-sections 0
+    gate_score_expect moon-test-canvas-shared 1
+    ;;
+esac
+
 # 先清 _build，再让下面每一条结果可信（AGENTS.md / T157）：moon 不把平台 C
 # adapter（backends/*/adapter_native.[cm]）算成 native 测试目标的输入，改过 .m
 # 之后 `moon test` 会照样执行上次链接好的测试二进制并报绿。负控制实测：同一处
@@ -113,28 +154,29 @@ fi
 # 棘轮判据（T144）：几类"改过又长回来"的写法按文件记一个只降不升的计数。
 # 放在 check 之前——它秒级跑完，而 check 要几十秒；顺序上先红的先报。
 # 规则与基线都在脚本和 scripts/detlint.baseline 里，由来写在每条规则的注释上。
-run bash scripts/detlint.sh
+gate_run gate-score-test bash scripts/gate-score-test.sh
+gate_run detlint bash scripts/detlint.sh
 
 # `T403`：examples / packages/widgets 的纯净门。只读文本、三平台同值，紧挨
 # detlint——秒级出结果，挡住"为了赶进度往例子里塞 stub.c / native-stub"这条路。
 # 守的是 README 第一句：examples 只作入口驱动，只准用公开 API。
-run bash scripts/check-examples-pure.sh
+gate_run examples-pure bash scripts/check-examples-pure.sh
 
 # T234 第五刀：fallback 发射模式（unstable prebuild 钩子的逃生路）常驻闸，
 # 秒级——独立跑通 + 产物在 + 平台 flags + 离根即红。
-run bash scripts/prebuild-fallback-check.sh
+gate_run prebuild-fallback bash scripts/prebuild-fallback-check.sh
 
-run moon check --deny-warn
+gate_run moon-check-native moon check --deny-warn
 
-run moon test $core
+gate_run moon-test-core moon test $core
 
 # §49/§50 的 Demo 跑真事件循环，全在 MockBackend 上，无头
 for d in hello counter form todo file-manager gallery; do
   run moon run "examples/$d"
 done
 
-run moon check --target wasm --deny-warn $wasm
-run moon test --target wasm $wasm
+gate_run moon-check-wasm moon check --target wasm --deny-warn $wasm
+gate_run moon-test-wasm moon test --target wasm $wasm
 
 # CI 这里是 info → fmt --check → git diff --exit-code 三步。本地工作区本来就可能是脏的
 # （做了一半的活没提交），裸 git diff --exit-code 会把自己的活误报成漂移，所以这里只比
@@ -142,7 +184,7 @@ run moon test --target wasm $wasm
 # 不改人的源码，失败时看到的是 moon 自己给的 file:line。
 mbti_before=$(git diff HEAD -- '*.mbti' | cksum)
 names_before=$(git diff --name-only HEAD -- '*.mbti')
-run moon info
+gate_run moon-info moon info
 mbti_after=$(git diff HEAD -- '*.mbti' | cksum)
 names_after=$(git diff --name-only HEAD -- '*.mbti')
 if [ "$mbti_before" != "$mbti_after" ]; then
@@ -152,13 +194,13 @@ if [ "$mbti_before" != "$mbti_after" ]; then
   exit 1
 fi
 
-run moon fmt --check
+gate_run moon-fmt moon fmt --check
 
 # 图标工具（2026-11-09 从 Python/Pillow 全量迁成 Node，零 npm 依赖）：与仓库里
 # 现存的 Pillow 产物做**像素级** A/B（主图逐像素一致、ICO 六条逐条打印差异），
 # 另验 4x 掩码、白底反解公式与 PNG 编解码往返。放在宿主分叉之前——这一层只读
 # 仓库里的二进制资产与 Node，不碰任何平台 API，三平台都该绿。
-run node scripts/logo-check.js
+gate_run logo-check node scripts/logo-check.js
 
 # Windows 的那份 C 在本机不进任何清单：包清单不链接它，mac 那条路径也不编它
 # （prebuild-link.js 只在 Windows 宿主上起 cl.exe）。Homebrew 的 mingw-w64 却
@@ -175,12 +217,12 @@ case "$HOST_OS" in
   windows) ;;
   *)
     if command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
-      run x86_64-w64-mingw32-gcc -fsyntax-only -Wall -Werror \
+      gate_run mingw-adapter x86_64-w64-mingw32-gcc -fsyntax-only -Wall -Werror \
         -I"${MOON_HOME:-$HOME/.moon}/include" \
         backends/native-windows/adapter_native.c
       # `T189` 的 C 垫片也要过这道闸：它在 Windows 半走 `_wfopen` 一族，
       # 那是本机链接不了的符号，只有 MinGW 的头能证"这批符号真存在、签名对"。
-      run x86_64-w64-mingw32-gcc -fsyntax-only -Wall -Werror \
+      gate_run mingw-fs-utf8 x86_64-w64-mingw32-gcc -fsyntax-only -Wall -Werror \
         packages/moonui/fs_utf8.c
     else
       echo "（跳过 adapter_native.c 与 fs_utf8.c 的本机交叉预编译：没有 x86_64-w64-mingw32-gcc）"
@@ -200,27 +242,27 @@ esac
 #
 # 工具链缺席按跳过处理（与上面 mingw 那道同一套约定：那台真机器会自己编一遍），
 # 但跳过会**明说**"一份都没核（不是通过）"——干净的"通过"会被读成两份都核过了。
-run bash scripts/abi-symbols.sh
+gate_run abi-symbols bash scripts/abi-symbols.sh
 
 # `T402`：ABI 覆盖率矩阵（平台 × 符号 × real/impl/absent/stub）+ 棘轮。
 # 与 abi-symbols.sh 互补：那只查「声明有没有定义」，这只查「定义是不是谎报
 # 成功的中性桩」——T398 的 audio/IME 段错误就是从两层之间漏出去的。只读文本、
 # 三平台同值（Linux 侧读生成物的真实函数体，不读 gen 脚本的意图表）。
-run node scripts/abi-coverage.js
+gate_run abi-coverage node scripts/abi-coverage.js
 
 case "$HOST_OS" in
   windows)
     # 原生 Win32 后端的真窗口测试（§51 的 Backend #2，Windows 半，T75）：平台 C
     # 由 prebuild 在构建前自动现编（编不出来时 moon 那条命令自己就红了，stderr
     # 上有完整的构建日志）。
-    run moon test backends/native-windows
+    gate_run moon-test-native-windows moon test backends/native-windows
     # T233 第六刀：产品 exe 的符号账。mac 分支自第四刀起就有这一道，Windows 半当时
     # 只能在那台机器上手工挂 `/MAP` 跑一次（2026-11-14 销账），读数会过期。现在
     # `/MAP` 常驻在 `windowsNativeLinkFlags` 里，闸读同目录同基名的 map：脚手架入口
     # 必须为 0、`moonui_native_init` 必须在（防审计空转）。只**构建**画册不运行
     # （它要人手动关窗）。
     run moon build --target native examples/gallery-native
-    run bash scripts/product-symbol-audit.sh
+    gate_run product-symbol bash scripts/product-symbol-audit.sh
     echo "真窗口的测试已过。examples/ 下的真后端画册（gallery-native）只构建、不在这里跑："
     echo "它要真人动手、等你关窗口才退出，想验就手动 moon run examples/gallery-native。"
     ;;
@@ -253,18 +295,18 @@ case "$HOST_OS" in
     # 编译期分段与链接期回收必须成对；macOS 分支用 ld64 对真实 Linux adapter
     # 产物做 A/B（等价机制），放在 canvas 之后复用它拼好的私有 GTK4 运行时。
     # 放在真窗测试之前：这几道本机可跑的都秒级，先红的先报。
-    run bash scripts/mock-gtk-check.sh
-    run bash scripts/gtk4-sysroot-check.sh
-    run bash scripts/canvas-pixel-check.sh
-    run bash scripts/linux-gc-sections-check.sh
+    gate_run mock-gtk bash scripts/mock-gtk-check.sh
+    gate_run gtk4-sysroot bash scripts/gtk4-sysroot-check.sh
+    gate_run canvas-pixel bash scripts/canvas-pixel-check.sh
+    gate_run gc-sections bash scripts/linux-gc-sections-check.sh
 
     # 自绘文本编辑跨端后端（T392）：共享实现 `canvas-shared` 的 48 条判据。
     # 平台中立（只经 @native-common FFI，prebuild 按宿主链对应 adapter），
     # Linux/macos 两侧都跑——判据走注入（canvas_ime_compose/commit）不覆盖
     # 真键路由，无需真窗。
-    run moon test backends/canvas-shared
+    gate_run moon-test-canvas-shared moon test backends/canvas-shared
 
-    run moon test backends/native-macos
+    gate_run moon-test-native-macos moon test backends/native-macos
 
     # T233 第四刀：产品 exe 的符号账。上面几道都只证「开关在仓库里」「合成产物
     # 能摇」，证不了「真产品 exe 里测试脚手架真不在」。这里只**构建**画册（不跑，
@@ -273,13 +315,13 @@ case "$HOST_OS" in
     # 静态断言守。Windows 半自 `T233` 第六刀起也核这一条（Windows 分支里读 map，
     # `dumpbin /SYMBOLS` 在这份 exe 上零 COFF 符号）。
     run moon build --target native examples/gallery-native
-    run bash scripts/product-symbol-audit.sh
+    gate_run product-symbol bash scripts/product-symbol-audit.sh
     # T233 第五刀：vendored 解码器的声明/实现分离是**编译边界**上的性质。上面
     # 那道产品符号账只看得见「未定义符号为 0」，看不出实现被重新 include 回
     # adapter.o 这种等价变换（链接与符号账双双照绿）。这道闸读 .o 的符号表：
     # adapter.o 里的 stb_vorbis_* 必须是 U 且集合非空，另钉住 vendored 原件
     # sha256 与裁剪宏唯一来源。Windows / Linux 半本轮不编这个单元，不在这跑。
-    run bash scripts/vorbis-unit-check.sh
+    gate_run vorbis-unit bash scripts/vorbis-unit-check.sh
 
     echo "真窗口的测试已过。examples/ 下的真后端画册（gallery-native）不在这里跑："
     echo "它要真人点鼠标才退出，想验就手动 moon run examples/gallery-native。"
@@ -288,23 +330,24 @@ case "$HOST_OS" in
     # Linux 宿主：P9 的**外部真实输入**闸是唯一非要 XTEST 不可的一层，本地
     # 也能跑（没有 DISPLAY 时脚本自己 xvfb-run 重入）。缺 xdotool / 纯 Wayland
     # 时点名 SKIP，CI 环境下 SKIP 一律按 FAIL 处理。
-    run bash scripts/gtk-xinput-check.sh
+    gate_run gtk-xinput bash scripts/gtk-xinput-check.sh
     # T392 ①的另半：自绘输入法**真键路由**闸（filter→GtkIMContext→信号→镜像）。
     # 与 gtk-xinput 同层（真 X11 键经 XTEST 注入），但判据确定性（强制
     # GTK_IM_MODULE=gtk-im-context-simple，不依赖 fcitx/ibus 状态）。本机
     # niri Wayland 下键盘焦点是合成器决定、点击式抢焦点 flaky——check.sh 把整
     # 只 selftest 重试到 3 轮，全 SKIP 才按 SKIP 收尾（本地 exit 0，CI exit 1）。
-    run bash scripts/gtk-ime-check.sh
+    gate_run gtk-ime bash scripts/gtk-ime-check.sh
     # T233 第三刀：段回收闸。真 GNU ld 的 4 格 A/B + 仓库接线静态断言，
     # 不需要显示所以不包 xvfb；CI 下缺件 SKIP 一律 FAIL。
-    run bash scripts/linux-gc-sections-check.sh
+    gate_run gc-sections bash scripts/linux-gc-sections-check.sh
     # 自绘文本编辑跨端后端（T392）：共享实现 `canvas-shared` 的 48 条判据。
     # 平台中立，Linux 上链 GTK adapter，判据走注入不覆盖真键路由，无需真窗。
-    run moon test backends/canvas-shared
+    gate_run moon-test-canvas-shared moon test backends/canvas-shared
     echo "GTK4 后端的三道常规闸（mock 414 项 / 真头两档 / canvas 65 条）在 CI 的"
     echo "linux-backend-link job 里逐步跑，本机想全量验就依次跑那三份脚本；"
     echo "账记在 TODO.md T235（P0~P8 已落地、CI 三轮修红已收敛、P9 补外部输入）。"
     ;;
 esac
 
+gate_score_finish
 echo "=== 本地门禁通过 ==="
