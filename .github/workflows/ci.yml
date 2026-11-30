@@ -151,6 +151,12 @@ jobs:
         shell: bash
         run: bash scripts/abi-symbols.sh
 
+      # ABI 覆盖率矩阵 + 棘轮（T402）：平台 × 符号 × real/impl/absent/stub，
+      # 重点盯中性桩——return 0 长得像「成功」，T398 的段错误就从这漏出去。
+      - name: ABI coverage
+        shell: bash
+        run: node scripts/abi-coverage.js
+
       # ubuntu 这一格也要编 native 后端：`$GATE_PACKAGES` 里的 examples/* 全是
       # native 包（§4 每个例子一个可执行包），而 Linux 的 adapter 由 prebuild 现编，
       # 没有 GTK4 头时先报 `<gtk/gtk.h> 找不到`，随后 prebuild 放弃生成

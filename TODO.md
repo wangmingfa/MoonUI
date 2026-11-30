@@ -528,12 +528,13 @@
   **与既有决定冲突，动手前要先拍板**：`T143` 的「没做的」明写——「`@hostapi` 的 Host trait 是自绘画布框架的架构必然，我们是原生控件，测试对象就是那片 C，抄不得。离屏渲染 + 逐字节像素黄金样本属另一条线（**我们还没有自己的渲染器**）」。那条理由当时成立；此后自绘后端（Backend #3）已长成三端（`T392`/`T395`/`T398`），而像素判据确实成了 flake 的主要来源。所以本条是**有意推翻 `T143` 那句话**，不是漏看。取舍点必须写清：参考光栅器**不追求与三端真机逐像素一致**（那会退化成「抄一遍平台光栅化」），它守的是配方层的几何与语义——这条命令有没有被画、画在哪个矩形、颜色对不对。
   **依赖**：无，可独立先做「把 `canvas-common` 已有的几何断言从抓屏挪到参考光栅器」这一步。§48 的 25 步已走完，本条不在 §48 轴内。
 
-- [ ] `T402` **ABI 覆盖率报表：平台 × 符号 × 状态，配只降不升的棘轮（2026-11-26 记）。**
+- [x] `T402` **ABI 覆盖率报表：平台 × 符号 × 状态，配只降不升的棘轮（2026-11-26 记 / 2026-11-30 完成）。**
   **现状**：`backends/native-common/adapter.h` 的契约段已经把每个 `moonui_*` 按平台记成 real / impl / absent / 中性桩四种；`scripts/abi-symbols.sh` 只查**一个方向**——Core 的 `extern "c"` 在 adapter 里有没有定义（`T145` / `T196`），**不查桩有没有说谎**。
   `T398`（2026-11-26）正是这一层漏出去的：`adapter_native_gtk.c` 里 `canvas_ime_begin` 是中性桩，返回 0 被 MoonBit 侧当成「代理接管成功」，随后 `ime_pump` 读回空 bytes，`decode_lossy` 解空指针 **SIGSEGV**——本机直接段错误，而既有门禁**全绿**。`T382` 同族：Windows 半 9 个 `moonui_canvas_ime_*` 连桩都没有，靠人工发现。
   **外部参考**：tycho 的 `tools/coverage.py` 从 `vk.xml` 重算 API 覆盖率（813/813 命令、664/664 宿主可达），数字进 CI。
   **目标**：一份脚本产出的「平台 × 符号 × 状态」矩阵，四种状态各自计数，配只降不升的棘轮（直接复用 `scripts/detlint.baseline` 的 `rule<TAB>file<TAB>count` 形状即可）。**重点盯「中性桩」那一列**：它是四种状态里最危险的，因为它的返回值长得像真值。
   **判据/负控制**：注入一个「桩返回 0」的负控制，报表必须点名它不是真实现；工具链缺席时沿用 `abi-symbols.sh` 的既有纪律——明说「这一台没有可用工具链，一份都没核（不是通过）」，不能是一句干净的「通过」。
+  **落地（2026-11-30）**：`scripts/abi-coverage.js` 产出 305 个符号 × 三平台的矩阵，按**真实函数体**分四态（不读 gen 脚本的意图表——实测 `canvas_ime_begin` 在 ABSENT 表里但体是 `return 0;`，只读意图表会把谎报当诚实缺席漏掉）：real / impl（Linux 手写 `.inc`，不按生成物里的 MOCK 桩误判）/ absent（`-1`/`-2`/哨兵等**诚实失败**）/ stub（`return 0` / 空体 / 空 bytes 等**谎报成功**，后者正是 T398 段错误现场）。当前计数 mac 262/0/0/0、win 256/0/3/3、linux 56/156/31/19；基线 `scripts/abi-coverage.baseline` 的 `platform<TAB>status<TAB>count` 只降不升，涨一格即红。`--matrix` 逐符号打印，并常驻列出「意图表说 absent、函数体却是中性桩」的 10 条供复核。接进 `test-local.sh` 与 CI `core` job（ABI symbols 之后）。负控制把 Linux 的 `moonui_native_audio_load` 从 `return -3;` 改成 `return 0;`（T398 同形的谎报装上），stub 19→20、absent 31→30，棘轮立刻红；恢复后绿。工具链缺席对本脚本无影响——只读 C 文本，三平台同值，不假装核过二进制。
   **成本**：低。数据已经在 `adapter.h` 的契约注释与 `scripts/gen-native-linux-gtk.js` 的 REAL / IMPL_FILES / ABSENT 表里（它现在打印的 `real=67 impl=146` 那种账就是雏形）。**依赖**：`abi-symbols.sh` 已接进 `test-local.sh` 与 CI 的 `core` job，本条挂在它旁边。**§48**：轴外。
 
 - [x] `T403` **examples 保持纯净的门：零 `.c`、零 `native-stub`（2026-11-26 记 / 2026-11-30 完成）。**

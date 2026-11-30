@@ -202,6 +202,12 @@ esac
 # 但跳过会**明说**"一份都没核（不是通过）"——干净的"通过"会被读成两份都核过了。
 run bash scripts/abi-symbols.sh
 
+# `T402`：ABI 覆盖率矩阵（平台 × 符号 × real/impl/absent/stub）+ 棘轮。
+# 与 abi-symbols.sh 互补：那只查「声明有没有定义」，这只查「定义是不是谎报
+# 成功的中性桩」——T398 的 audio/IME 段错误就是从两层之间漏出去的。只读文本、
+# 三平台同值（Linux 侧读生成物的真实函数体，不读 gen 脚本的意图表）。
+run node scripts/abi-coverage.js
+
 case "$HOST_OS" in
   windows)
     # 原生 Win32 后端的真窗口测试（§51 的 Backend #2，Windows 半，T75）：平台 C
