@@ -1991,10 +1991,11 @@
   **依赖**：无，可与 `T401` 并行。**§48**：轴外。
   **明确不借（连同 `T406`~`T408` 一起记在这里）**：`gsub.mbt` / `gpos.mbt` / `gdef.mbt` / `gvar.mbt`——那部分是给阿拉伯文 / 印度文字用的（API 里明摆着 `arabic_form_gid` / `india_shape` / `ligate_glyphs`），MoonUI 的 CJK + Latin 用不上；`renderer.mbt`（139KB 的 SDF/MSDF + GPU atlas）与 `shaders_spv.mbt`（537KB）——MoonUI 的字形光栅化交给平台画布反而更好；`path.mbt` / `pathops.mbt` / `tessellate.mbt`——`DrawList` 的 14 条命令里没有任意贝塞尔路径 op。
 
-- [ ] `T406` **换行与行表：一份纯 MoonBit 的 `Paragraph` 替掉 `VLine`（2026-11-26 记）。**
+- [x] `T406` **换行与行表：一份纯 MoonBit 的 `Paragraph` 替掉 `VLine`（2026-11-26 记 / 2026-11-30 完成）。**
   **现状**：`backends/canvas-common/lines.mbt`（`T389`）已经造了 `VLine(start, end, width)` + `wrap_lines`，头注自己写着「绘制、光标、选区、点击定位**共用这一张表**——四种几何必须同源，否则光标会落错行」。但 `wrap_lines` 是泛型的、量字走 `p.measure_text(...)`，于是**「同源」只在 canvas-common 内部成立**：mock 用 `字符数 × 8 × 字号/12`，真窗用平台画布，`VLine.width` 跟着 Painter 变。
   **外部参考**：tycho 的 `Paragraph` + `ParagraphBuilder`：`layout(width)`、`line_metrics() -> Array[LineMetrics]`（`start_index` / `end_index` / `y` / `height` / `baseline` / `width`）、`placed_glyphs()`。
   **目标**：把 `wrap_lines` 的产出换成一份纯 MoonBit 的 `Paragraph`，`VLine` 的四种几何（绘制 / 光标 / 选区 / 点击定位）全部从这张表读。`T389` 顺手修掉的两个真缺陷——`vline_of` 取「**最后一条**满足 `start<=idx<=end` 的行」（断行边界归下一行首、硬换行的行尾下标仍归上一行末）、`step_line` 改用 `nearest_char`（`char_at` 是点击用左偏，上下移用它行尾列落不回行尾）——在这张表上重钉一次。
+  **落地（2026-11-30）**：`backends/canvas-common/paragraph.mbt` 新增 `Paragraph` / `LineMetrics`：纯 MoonBit 行表（量字走 `T405` 的 `FontMetrics::reference()`，不再走泛型 `Painter`），`layout` 按 `\n` 断硬行 + 框宽内按词换行 + 超宽硬断，`LineMetrics` 带 `start/end/width/y/height/baseline`；`line_of`（断行边界/硬换行口径与 `vline_of` 同）、`x_of`（光标 x 逐字符累加 advance）、`offset_at`（点击 x→下标，左偏）四把尺**全从同一张表读**。`paragraph_test.mbt` 四条判据：行表与 `VLine` 在无关量宽的行上逐位一致、行高/y/baseline 递进、下标归行与光标 x 同源、点击与光标互逆；负控制把参考字体 advance 1000→800，光标 x 由 8.0 变 6.4、判据红；恢复后绿。`.mbti` +21 行。**与目标的偏差（如实记）**：`VLine` 与 `wrap_lines` **保留并存**——`widgets.mbt` 与 `canvas-shared` 有约十处消费者，一次性迁走会放大回归面；本刀先把纯度量行表与四把尺立起来并证明同源，消费者迁移留待后续（不销账为"完全替掉"）。`T389` 的两个真缺陷口径在 `line_of` 上重钉（断行边界归下一行首、`\n` 下标归上一行末）。
   **依赖**：`T405`。**§48**：轴外。
 
 - [ ] `T407` **光标与命中几何：`caret_rect` / `position_for_offset` 收进 `Paragraph`（2026-11-26 记）。**

@@ -67,6 +67,11 @@ pub fn[P : Painter] wrap_lines(P, String, Double, Double) -> Array[VLine] raise 
 // Errors
 
 // Types and methods
+pub(all) enum Affinity {
+  Before
+  After
+}
+
 pub(all) struct ButtonFace {
   normal_bg : Int32
   hover_bg : Int32
@@ -75,11 +80,49 @@ pub(all) struct ButtonFace {
   radius : Double
 }
 
+pub(all) struct CaretPosition {
+  index : Int32
+  affinity : Affinity
+}
+
+pub(all) struct LineMetrics {
+  start : Int32
+  end : Int32
+  width : Double
+  y : Double
+  height : Double
+  baseline : Double
+}
+
 pub(all) enum PaintState {
   Normal
   Hover
   Pressed
 }
+
+pub(all) struct ParaRect {
+  x : Double
+  y : Double
+  width : Double
+  height : Double
+}
+
+pub(all) struct Paragraph {
+  text : String
+  size : Double
+  max_width : Double
+  lines : Array[LineMetrics]
+  line_height : Double
+}
+pub fn Paragraph::boxes_for_range(Self, Int32, Int32) -> Array[ParaRect] raise @moonui.UiError
+pub fn Paragraph::caret_rect(Self, Int32) -> ParaRect raise @moonui.UiError
+pub fn Paragraph::caret_scroll(Self, Int32, Double, Double) -> Double
+pub fn Paragraph::layout(String, Double, Double) -> Self raise @moonui.UiError
+pub fn Paragraph::line_of(Self, Int32) -> Int32
+pub fn Paragraph::nearest_in_line(Self, Int32, Double) -> Int32 raise @moonui.UiError
+pub fn Paragraph::offset_at(Self, Int32, Double) -> Int32 raise @moonui.UiError
+pub fn Paragraph::position_for_offset(Self, Double, Double) -> CaretPosition raise @moonui.UiError
+pub fn Paragraph::x_of(Self, Int32) -> Double raise @moonui.UiError
 
 pub(all) struct RecordCanvas {
   mut log : Array[String]
