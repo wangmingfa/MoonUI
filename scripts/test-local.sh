@@ -262,6 +262,10 @@ case "$HOST_OS" in
     # 必须为 0、`moonui_native_init` 必须在（防审计空转）。只**构建**画册不运行
     # （它要人手动关窗）。
     run moon build --target native examples/gallery-native
+    # snow-shot 的几何判据（八向手柄 / 平移 / 视口夹取 / Enter 存整屏）全是纯计算，
+    # 不建窗、不要屏幕录制授权，但包是 `-native` 的 exec，必须显式 `--target native`
+    # （core 清单按后缀把它排除了，见 ci-packages.sh）。
+    gate_run snow-shot-core moon test --target native examples/snow-shot-native
     run moon build --target native examples/snow-shot-native
     gate_run product-symbol bash scripts/product-symbol-audit.sh
     echo "真窗口的测试已过。examples/ 下的真后端画册（gallery-native）只构建、不在这里跑："
@@ -316,6 +320,10 @@ case "$HOST_OS" in
     # 静态断言守。Windows 半自 `T233` 第六刀起也核这一条（Windows 分支里读 map，
     # `dumpbin /SYMBOLS` 在这份 exe 上零 COFF 符号）。
     run moon build --target native examples/gallery-native
+    # snow-shot 的几何判据（八向手柄 / 平移 / 视口夹取 / Enter 存整屏）全是纯计算，
+    # 不建窗、不要屏幕录制授权，但包是 `-native` 的 exec，必须显式 `--target native`
+    # （core 清单按后缀把它排除了，见 ci-packages.sh）。
+    gate_run snow-shot-core moon test --target native examples/snow-shot-native
     run moon build --target native examples/snow-shot-native
     gate_run product-symbol bash scripts/product-symbol-audit.sh
     # T233 第五刀：vendored 解码器的声明/实现分离是**编译边界**上的性质。上面

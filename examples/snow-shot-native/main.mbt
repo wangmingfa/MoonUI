@@ -1,24 +1,204 @@
 ///|
-/// `snow-shot-native`：三端截图工具的第一期（区域选择 + 保存 PNG）。
+/// `snow-shot-native`：三端截图工具（区域选择 / 八向调整 / 保存 PNG）。
 ///
 /// 分工：抓屏与窗口层级是框架 ABI（`backends/native-common`），本 example
 /// 保持纯 MoonBit——`examples/` 纯净门禁止 `.c` / `.m` 与 `native-stub`。
 ///
-/// 交互：启动即抓一张全屏快照铺在覆盖窗上；拖拽选区域，`Enter` 保存到桌面，
-/// `Esc` 退出。保存时先把覆盖窗藏起来、等一拍让 compositor 撤掉，再按选区
-/// 物理像素重抓一次——这样落盘的是干净的原图，不会截到自己的暗化层与边框。
+/// 交互：启动即抓一张全屏快照铺在覆盖窗上；拖拽框选，松手后可拖八个手柄
+/// 调整、拖选区内部平移；`Enter` 保存（**没选区时存整屏**），`Esc` 退出。
+/// 保存时先把覆盖窗藏起来、等一拍让 compositor 撤掉，再按选区物理像素重抓
+/// 一次——这样落盘的是干净的原图，不会截到自己的暗化层与边框。
+///
+/// 几何全在 `geom.mbt`（纯计算、带判据）；本文件只管事件与绘制。
+
+///|
+/// 拖拽的五种状态。payload 都是"按下那一刻的快照"，移动时按它重算——
+/// 不累计增量（累计式在 clamp 边界上会漂移：贴边拖一下就再也回不来）。
+enum Drag {
+  Idle
+  /// 框选中：起点（逻辑坐标）。
+  Drawing(Double, Double)
+  /// 平移中：按下点与矩形左上角的偏移 + 按下时的尺寸。
+  Moving(Double, Double, Double, Double)
+  /// 调整中：拖的是哪个手柄 + 按下时的矩形。
+  Adjusting(Handle, Rect)
+  /// 画标注中：起点（逻辑坐标）。与 `Drawing` 分开是因为松手后做的事完全
+  /// 不同——框选要落选区，画标注要进历史。
+  Annotating(Double, Double)
+}
 
 ///|
 struct Shot {
-  mut ax : Double
-  mut ay : Double
-  mut bx : Double
-  mut by : Double
-  mut dragging : Bool
+  mut rect : Rect
+  mut drag : Drag
   mut has_region : Bool
   mut saved : Bool
+  /// 当前工具（`Select` = 框选/调整，其余 = 画标注）。
+  mut tool : Tool
+  /// 已提交的标注 + 撤销/重做栈。
+  hist : History
+  /// 正在画的那一条（松手才进历史）；`None` = 没在画。
+  mut pending : Annot?
+  /// 画笔/高亮的采样点。与 `pending` 分开存是因为每来一个鼠标点都要往里
+  /// push，而 `Annot` 是不可变的（每次都要重建）。
+  mut pen_pts : Array[(Double, Double)]
+  /// 光标位置（逻辑坐标）；`None` = 光标不在窗内，不画放大镜。
+  mut cursor : (Double, Double)?
+  /// 启动时抓到的整屏 PNG 解出来的画布（取色用）；解码失败时为 `None`。
+  img : @native-common.Canvas?
+  /// 画布尺寸（PNG 的物理像素宽高）。
+  iw : Int32
+  ih : Int32
+  scale : Double
   image : Bytes
   mut status : String
+}
+
+///|
+/// PNG IHDR 里的大端 32 位。只用于读宽高，不做校验——宽高在 16..23 字节，
+/// 高位不会是 1，所以有符号 Int 也够用。
+fn be32(b : Bytes, at : Int32) -> Int32 {
+  (b[at].to_int() << 24) |
+  (b[at + 1].to_int() << 16) |
+  (b[at + 2].to_int() << 8) |
+  b[at + 3].to_int()
+}
+
+///|
+/// 把抓到的 PNG 解进一张画布，供逐像素取样。
+///
+/// 走的是既有 canvas ABI（不新增 C 口）；解码失败（空 bytes / 尺寸不合法）
+/// 返回 `None`，放大镜自动不画——取色是附加能力，不该拖垮截图本身。
+fn decode_png(png : Bytes) -> @native-common.Canvas? {
+  if png.length() < 24 {
+    return None
+  }
+  let w = be32(png, 16)
+  let h = be32(png, 20)
+  if w <= 0 || h <= 0 {
+    return None
+  }
+  let c = @native-common.canvas_create() catch { _ => return None }
+  @native-common.canvas_begin_frame(c, w, h) catch {
+    _ => return None
+  }
+  @native-common.canvas_draw_image(c, png, 0, 0, w, h) catch {
+    _ => return None
+  }
+  @native-common.canvas_end_frame(c) catch {
+    _ => return None
+  }
+  Some(c)
+}
+
+///|
+/// 取逻辑坐标处那一个像素的颜色（`0xRRGGBB`，失败 -1）。
+///
+/// 两步换算都不能省：逻辑 → 物理（乘 scale），PNG 行 → 画布行（上下翻转，
+/// 见 `canvas_row_for_png` 的注释）。少第二步就会取到屏幕上对称位置的颜色。
+fn sample_color(
+  img : @native-common.Canvas,
+  iw : Int32,
+  ih : Int32,
+  lx : Double,
+  ly : Double,
+  scale : Double,
+) -> Int32 {
+  let px = (lx * scale).to_int()
+  let py = (ly * scale).to_int()
+  if px < 0 || py < 0 || px >= iw || py >= ih {
+    return -1
+  }
+  @native-common.canvas_read_pixel(img, px, canvas_row_for_png(py, ih)) catch {
+    _ => -1
+  }
+}
+
+///|
+/// 解析 `x,y`（演示开关用）。解析不出来就当没设，不报错——取证开关不该
+/// 让正常启动失败。
+fn parse_point(v : String) -> (Double, Double)? {
+  let parts = v.split(",").collect()
+  if parts.length() != 2 {
+    return None
+  }
+  let x = (@string.from_str(parts[0][:]) : Double) catch { _ => return None }
+  let y = (@string.from_str(parts[1][:]) : Double) catch { _ => return None }
+  Some((x, y))
+}
+
+///|
+fn color_hex(px : Int32) -> String {
+  @moonui.Color::rgb((px >> 16) & 255, (px >> 8) & 255, px & 255).to_hex()
+}
+
+///|
+/// 放大镜：光标周围 13×13 逻辑点、每点 10pt 的方块，中心格红框标出，下方
+/// 跟一行 HEX。
+///
+/// 每帧读 169 个像素（一次 C 调用一个），但只在鼠标移动或有改动的帧跑，且
+/// 不需要重抓屏幕——像素来自启动时那张图，所以"取色"是零副作用的。
+fn draw_loupe(
+  dl : @moonui.DrawList,
+  env : @moonui.PaintEnv,
+  st : Shot,
+  img : @native-common.Canvas,
+  cx : Double,
+  cy : Double,
+) -> Unit {
+  let n = 13
+  let half = n / 2
+  let cell = 10.0
+  let box = n.to_double() * cell
+  let (ox, oy) = magnifier_origin(cx, cy, box, env.size.width, env.size.height)
+  let mut j = 0
+  while j < n {
+    let mut i = 0
+    while i < n {
+      let c = sample_color(
+        img,
+        st.iw,
+        st.ih,
+        cx + (i - half).to_double(),
+        cy + (j - half).to_double(),
+        st.scale,
+      )
+      // 取样失败画成底色而不是跳过：跳一格会留下洞，看起来像绘制 bug。
+      let rgb = if c < 0 { 0x203040 } else { c }
+      dl.fill_rect(
+        ox + i.to_double() * cell,
+        oy + j.to_double() * cell,
+        cell,
+        cell,
+        rgb~,
+      )
+      i = i + 1
+    }
+    j = j + 1
+  }
+  dl.stroke_rect(ox, oy, box, box, width=1.5, rgb=0x4C9AFF)
+  dl.stroke_rect(
+    ox + half.to_double() * cell,
+    oy + half.to_double() * cell,
+    cell,
+    cell,
+    width=1.5,
+    rgb=0xFF3B30,
+  )
+  let center = sample_color(img, st.iw, st.ih, cx, cy, st.scale)
+  let hex = if center < 0 { "#??????" } else { color_hex(center) }
+  let label = "\{hex}    C 复制"
+  let (tw, _) = env.measure_text(label, 12.0, true)
+  dl.fill_rect(
+    ox,
+    oy + box + 6.0,
+    maxf(tw + 14.0, box),
+    22.0,
+    radius=4.0,
+    rgb=0x1B2431,
+    alpha=235,
+  )
+  dl.text(label, ox + 7.0, oy + box + 10.0, size=12.0, bold=true, rgb=0xE8F0FC)
 }
 
 ///|
@@ -51,16 +231,163 @@ fn clampf(v : Double, lo : Double, hi : Double) -> Double {
 }
 
 ///|
+fn dragging(d : Drag) -> Bool {
+  match d {
+    Drag::Idle => false
+    _ => true
+  }
+}
+
+///|
+fn is_corner(h : Handle) -> Bool {
+  match h {
+    Handle::NW | Handle::NE | Handle::SE | Handle::SW => true
+    _ => false
+  }
+}
+
+///|
+/// 标注颜色。高亮固定琥珀色（半透明叠在深色/浅色背景上都还看得见），其余
+/// 用红色——截图标注的第一诉求是"一眼看到重点"。
+fn annot_color(t : Tool) -> Int32 {
+  match t {
+    Tool::Highlighter => 0xFFE14D
+    _ => 0xFF3B30
+  }
+}
+
+///|
+/// 线宽。高亮要粗（它是"划过一片区域"，不是画线），其余 3pt——1pt 在 Retina
+/// 的整屏截图里细到几乎看不见。
+fn annot_width(t : Tool) -> Double {
+  match t {
+    Tool::Highlighter => 16.0
+    Tool::Pen => 3.0
+    _ => 3.0
+  }
+}
+
+///|
+/// 画一条标注。六种工具各自的图元：
+/// - 矩形 `stroke_rect`；
+/// - 椭圆 `fill_polygon` 吃"外圈 + 内圈"的环形（一条命令、无接缝）；
+/// - 箭头 = 线 + 一个三角形尖；
+/// - 直线 `line`；
+/// - 画笔逐段 `line`（不透明，重叠看不出来）；
+/// - 高亮一整条带子 `fill_polygon` + `alpha`（半透明，必须一次填充，否则
+///   拐点叠两层会变深）。
+fn draw_annot(dl : @moonui.DrawList, a : Annot) -> Unit {
+  match a.kind {
+    Tool::Rect =>
+      dl.stroke_rect(
+        a.x0,
+        a.y0,
+        a.x1 - a.x0,
+        a.y1 - a.y0,
+        width=a.width,
+        rgb=a.rgb,
+      )
+    Tool::Ellipse => {
+      let ring = ellipse_ring(a.x0, a.y0, a.x1, a.y1, a.width, 72)
+      dl.fill_polygon(ring, rgb=a.rgb)
+    }
+    Tool::Arrow =>
+      if a.pts.length() >= 2 {
+        let (ax, ay) = a.pts[0]
+        let (bx, by) = a.pts[1]
+        dl.line(ax, ay, bx, by, width=a.width, rgb=a.rgb)
+        let head = arrow_head(ax, ay, bx, by, a.width)
+        dl.fill_polygon(head, rgb=a.rgb)
+      }
+    Tool::Line =>
+      if a.pts.length() >= 2 {
+        let (ax, ay) = a.pts[0]
+        let (bx, by) = a.pts[1]
+        dl.line(ax, ay, bx, by, width=a.width, rgb=a.rgb)
+      }
+    Tool::Pen => {
+      let mut i = 0
+      while i + 1 < a.pts.length() {
+        let (x0, y0) = a.pts[i]
+        let (x1, y1) = a.pts[i + 1]
+        dl.line(x0, y0, x1, y1, width=a.width, rgb=a.rgb)
+        i = i + 1
+      }
+    }
+    Tool::Highlighter => {
+      let band = ribbon(a.pts, a.width / 2.0)
+      dl.fill_polygon(band, rgb=a.rgb, alpha=88)
+    }
+    Tool::Select => ()
+  }
+}
+
+///|
+/// 工具条：底部居中一排格子，当前工具高亮。
+///
+/// 位置来自 `toolbar_layout`（与 `toolbar_hit` 同一份算法，判据保证两边
+/// 一致），这里只负责画。
+fn draw_toolbar(
+  dl : @moonui.DrawList,
+  env : @moonui.PaintEnv,
+  st : Shot,
+) -> Unit {
+  let vw = env.size.width
+  let vh = env.size.height
+  let cells = toolbar_layout(vw, vh)
+  let tools : Array[Tool] = [
+    Tool::Select,
+    Tool::Rect,
+    Tool::Ellipse,
+    Tool::Arrow,
+    Tool::Line,
+    Tool::Pen,
+    Tool::Highlighter,
+  ]
+  let (fx, fy, _, fh) = cells[0]
+  let (lx, _, lw, _) = cells[cells.length() - 1]
+  dl.fill_rect(
+    fx - 8.0,
+    fy - 8.0,
+    lx + lw - fx + 16.0,
+    fh + 16.0,
+    radius=12.0,
+    rgb=0x11161F,
+    alpha=225,
+  )
+  let mut i = 0
+  while i < cells.length() {
+    let (cx, cy, cw, ch) = cells[i]
+    let t = tools[i]
+    let active = t == st.tool
+    if active {
+      dl.fill_rect(cx, cy, cw, ch, radius=8.0, rgb=0x2B6CB0)
+    }
+    let label = t.label()
+    let (tw, th) = env.measure_text(label, 12.0, true)
+    dl.text(
+      label,
+      cx + (cw - tw) / 2.0,
+      cy + (ch - th) / 2.0 + 1.0,
+      size=12.0,
+      bold=true,
+      rgb=if active { 0xFFFFFF } else { 0xB8C4D6 },
+    )
+    i = i + 1
+  }
+}
+
+///|
 fn paint(dl : @moonui.DrawList, env : @moonui.PaintEnv, st : Shot) -> Unit {
   let w = env.size.width
   let h = env.size.height
   // 底图由下层原生 Image 控件铺（方向交给平台，不用 `DrawList::image`——
   // 那条在 mac 上按 T410 契约是 y 反的，拿来铺正立桌面会倒置）。
-  let x0 = minf(st.ax, st.bx)
-  let y0 = minf(st.ay, st.by)
-  let rw = maxf(1.0, maxf(st.ax, st.bx) - x0)
-  let rh = maxf(1.0, maxf(st.ay, st.by) - y0)
-  if st.has_region || st.dragging {
+  let x0 = st.rect.x0
+  let y0 = st.rect.y0
+  let rw = st.rect.width()
+  let rh = st.rect.height()
+  if st.has_region || dragging(st.drag) {
     // 选区外压暗；选区保持透明，让下层 Image 原亮度透出来。
     let dim = 0x0B0D12
     dl.fill_rect(0.0, 0.0, w, y0, rgb=dim, alpha=150)
@@ -74,33 +401,92 @@ fn paint(dl : @moonui.DrawList, env : @moonui.PaintEnv, st : Shot) -> Unit {
     let by = if y0 > 28.0 { y0 - 26.0 } else { y0 + 8.0 }
     dl.fill_rect(bx, by, tw + 14.0, 22.0, radius=5.0, rgb=0x1B2431, alpha=225)
     dl.text(label, bx + 7.0, by + 4.0, size=12.0, bold=true, rgb=0xE8F0FC)
+    // 八个手柄：4 角 + 4 边中点。小选区（任一边 < 24pt）只画 4 角——边长
+    // 撑不下三个手柄时会叠成一坨，看起来像坏了；四角在 `hit` 里本来就优先，
+    // 少画几个不影响能拖到的那几个。
+    if st.has_region {
+      let compact = rw < 24.0 || rh < 24.0
+      let handles = all_handles()
+      let s = 7.0
+      let mut i = 0
+      while i < handles.length() {
+        let hd = handles[i]
+        if compact == false || is_corner(hd) {
+          let (hx, hy) = st.rect.handle_point(hd)
+          dl.fill_rect(
+            hx - s / 2.0,
+            hy - s / 2.0,
+            s,
+            s,
+            radius=1.0,
+            rgb=0xFFFFFF,
+          )
+          dl.stroke_rect(
+            hx - s / 2.0,
+            hy - s / 2.0,
+            s,
+            s,
+            width=1.0,
+            rgb=0x4C9AFF,
+          )
+        }
+        i = i + 1
+      }
+    }
   } else {
     dl.fill_rect(0.0, 0.0, w, h, rgb=0x0B0D12, alpha=110)
   }
+  // 标注层：画在暗化层与手柄**之上**——否则画在选区里的东西会被暗化层压暗，
+  // 看不见（暗化是 alpha 150 的黑，盖过去颜色就浊了）。
+  let mut i = 0
+  let items = st.hist.items()
+  while i < items.length() {
+    draw_annot(dl, items[i])
+    i = i + 1
+  }
+  match st.pending {
+    Some(a) => draw_annot(dl, a)
+    None => ()
+  }
+  // 放大镜：拖拽中不画（正忙着框选，盖住光标反而碍事）；像素来自启动时
+  // 那张图，不需要重抓屏幕。
+  if !dragging(st.drag) {
+    match st.cursor {
+      Some((cx, cy)) =>
+        match st.img {
+          Some(img) => draw_loupe(dl, env, st, img, cx, cy)
+          None => ()
+        }
+      None => ()
+    }
+  }
   let bar_h = 40.0
   dl.fill_rect(0.0, 0.0, w, bar_h, rgb=0x11161F, alpha=235)
-  dl.text(
-    "Snow Shot · MoonUI    拖拽选择区域    Enter 保存    Esc 退出",
-    16.0,
-    12.0,
-    size=13.0,
-    bold=true,
-    rgb=0xE8F0FC,
-  )
+  let hint = if st.tool.is_annot() {
+    "Snow Shot · MoonUI    \{st.tool.label()}：在选区内拖拽绘制    ⌘Z 撤销    V/Esc 回到选择"
+  } else if st.has_region {
+    "Snow Shot · MoonUI    拖角/边调整 · 拖内部平移    R/E/A/L/P/H 画标注    ⌘Z 撤销    Enter 保存"
+  } else {
+    "Snow Shot · MoonUI    拖拽框选    Enter 保存整屏（或双击选整屏）    Esc 退出"
+  }
+  dl.text(hint, 16.0, 12.0, size=13.0, bold=true, rgb=0xE8F0FC)
   if st.status.length() > 0 {
     let (tw, _) = env.measure_text(st.status, 12.0, false)
     dl.text(st.status, maxf(16.0, w - tw - 16.0), 13.0, size=12.0, rgb=0x9FE6B8)
   }
   if st.saved {
     dl.fill_rect(0.0, h - 44.0, w, 44.0, rgb=0x14301F, alpha=240)
-    dl.text(
-      "已保存，窗口即将关闭",
-      16.0,
-      h - 30.0,
-      size=13.0,
-      bold=true,
-      rgb=0x9FE6B8,
-    )
+    let done = if st.hist.count() > 0 {
+      "已保存（原图，标注未烧入），窗口即将关闭"
+    } else {
+      "已保存，窗口即将关闭"
+    }
+    dl.text(done, 16.0, h - 30.0, size=13.0, bold=true, rgb=0x9FE6B8)
+  }
+  // 工具条最后画：它要压住标注与放大镜（点工具条时不该被自己的画挡住）。
+  // 保存提示条那 44pt 与工具条重叠时把工具条让开，避免两个面板叠在一起。
+  if !st.saved {
+    draw_toolbar(dl, env, st)
   }
 }
 
@@ -145,14 +531,34 @@ fn main raise {
   let lw = pw.to_double() / scale
   let lh = ph.to_double() / scale
   let png = @native-common.native_screen_capture(0, 0, pw, ph)
+  // 演示 / 取证：`SNOW_SHOT_DEMO_CURSOR=x,y` 把光标位置钉住，方便截图看
+  // 放大镜与取色读数（本机注入不了鼠标事件）。
+  let demo_cursor = match @env.get_env_var("SNOW_SHOT_DEMO_CURSOR") {
+    Some(v) => parse_point(v)
+    None => None
+  }
   let shot = Shot::{
-    ax: 0.0,
-    ay: 0.0,
-    bx: 0.0,
-    by: 0.0,
-    dragging: false,
+    rect: Rect::new(0.0, 0.0, 0.0, 0.0),
+    drag: Drag::Idle,
     has_region: false,
     saved: false,
+    tool: Tool::Select,
+    hist: History::new(),
+    pending: None,
+    pen_pts: [],
+    cursor: demo_cursor,
+    img: decode_png(png),
+    iw: if png.length() >= 24 {
+      be32(png, 16)
+    } else {
+      0
+    },
+    ih: if png.length() >= 24 {
+      be32(png, 20)
+    } else {
+      0
+    },
+    scale,
     image: png,
     status: if png.length() == 0 {
       "抓屏失败：检查屏幕录制授权"
@@ -199,14 +605,109 @@ fn main raise {
     _ => ()
   }
   let ticker = @moonui.Ticker()
-  let save_now = fn() raise @moonui.UiError {
-    if !shot.has_region {
-      return
+  // 演示 / 取证开关：设 `SNOW_SHOT_DEMO_REGION=1` 时启动就摆一个居中选区，
+  // 不用人手拖也能看到暗化层、八个手柄与尺寸角标（真跑截图取证用；正常启动
+  // 不设这个变量，行为不受影响）。
+  if @env.get_env_var("SNOW_SHOT_DEMO_REGION") is Some(_) {
+    let rw = lw * 0.4
+    let rh = lh * 0.4
+    shot.rect = Rect::new(
+      (lw - rw) / 2.0,
+      (lh - rh) / 2.0,
+      (lw + rw) / 2.0,
+      (lh + rh) / 2.0,
+    )
+    shot.has_region = true
+    shot.status = "演示选区（拖角/边调整，拖内部移动）"
+  }
+  // 演示 / 取证开关：设 `SNOW_SHOT_DEMO_ANNOT=1` 时往选区里塞六条标注
+  // （每种工具各一条）。本机注入不了鼠标（没有辅助功能授权），"点工具条 →
+  // 拖一笔"这条链路没法用模拟输入验；把成品直接摆上去，至少能截图核对外观。
+  // **它验不了交互**——按下/拖动/松手的分支只由判据与手验覆盖。
+  if @env.get_env_var("SNOW_SHOT_DEMO_ANNOT") is Some(_) && shot.has_region {
+    let rx = shot.rect.x0
+    let ry = shot.rect.y0
+    let rw = shot.rect.width()
+    let rh = shot.rect.height()
+    shot.hist.push(
+      Annot::shape(
+        Tool::Rect,
+        rx + rw * 0.06,
+        ry + rh * 0.12,
+        rx + rw * 0.34,
+        ry + rh * 0.40,
+        0xFF3B30,
+        3.0,
+      ),
+    )
+    shot.hist.push(
+      Annot::shape(
+        Tool::Ellipse,
+        rx + rw * 0.40,
+        ry + rh * 0.12,
+        rx + rw * 0.66,
+        ry + rh * 0.40,
+        0xFF3B30,
+        3.0,
+      ),
+    )
+    shot.hist.push(
+      Annot::shape(
+        Tool::Arrow,
+        rx + rw * 0.10,
+        ry + rh * 0.78,
+        rx + rw * 0.46,
+        ry + rh * 0.56,
+        0xFF3B30,
+        3.0,
+      ),
+    )
+    shot.hist.push(
+      Annot::shape(
+        Tool::Line,
+        rx + rw * 0.54,
+        ry + rh * 0.56,
+        rx + rw * 0.90,
+        ry + rh * 0.78,
+        0xFF3B30,
+        3.0,
+      ),
+    )
+    let pen : Array[(Double, Double)] = []
+    let mut i = 0
+    while i <= 40 {
+      let t = i.to_double() / 40.0
+      pen.push(
+        (
+          rx + rw * (0.10 + t * 0.30),
+          ry + rh * (0.50 - 0.06 * @math.sin(t * 6.28)),
+        ),
+      )
+      i = i + 1
     }
-    let x0 = minf(shot.ax, shot.bx) * scale
-    let y0 = minf(shot.ay, shot.by) * scale
-    let rw = maxf(1.0, maxf(shot.ax, shot.bx) - minf(shot.ax, shot.bx)) * scale
-    let rh = maxf(1.0, maxf(shot.ay, shot.by) - minf(shot.ay, shot.by)) * scale
+    shot.hist.push(Annot::stroke(Tool::Pen, dedupe(pen, 1.0), 0xFF3B30, 3.0))
+    let hl : Array[(Double, Double)] = []
+    let mut j = 0
+    while j <= 8 {
+      hl.push(
+        (
+          rx + rw * (0.58 + j.to_double() * 0.04),
+          ry + rh * (0.62 + j.to_double() * 0.005),
+        ),
+      )
+      j = j + 1
+    }
+    shot.hist.push(Annot::stroke(Tool::Highlighter, hl, 0xFFE14D, 16.0))
+    shot.status = "演示标注：6 条（矩形/椭圆/箭头/直线/画笔/高亮）"
+  }
+  let save_now = fn() raise @moonui.UiError {
+    // 没选区就等于"存整屏"：决策在 `save_target`（纯函数，带判据），这里
+    // 只拿结果。上游 snow-shot 也是这个口径（Enter 一步到位）。
+    let target = save_target(shot.has_region, shot.rect, lw, lh)
+    let x0 = target.x0 * scale
+    let y0 = target.y0 * scale
+    let rw = maxf(1.0, target.width()) * scale
+    let rh = maxf(1.0, target.height()) * scale
     win.hide()
     let wait_start = @native-common.native_time_ms()
     let _ = app.post_animation(ticker, 60, fn(
@@ -228,14 +729,26 @@ fn main raise {
           _ => shot.status = "保存失败（路径不可写）"
         }
         if shot.status.length() == 0 {
-          shot.status = "已保存：\{path}"
+          // 标注**还没烧进图里**：保存走的是"藏窗后重抓屏幕"，画在覆盖窗上的
+          // 标注不在那张图里。这里必须说清楚——否则用户看到"已保存"却发现
+          // 图上的圈没了一半，会以为是保存坏了。烧入要先把画布像素导回 PNG
+          // （见 `TODO.md` 阶段 2 最后一条）。
+          shot.status = if shot.hist.count() > 0 {
+            "已保存（标注未烧入，见 TODO）：\{path}"
+          } else {
+            "已保存：\{path}"
+          }
           shot.saved = true
-          println("saved \{pwd}×\{phd} -> \{path}")
+          println("saved \{pwd}×\{phd} annots=\{shot.hist.count()} -> \{path}")
         }
       }
       win.show()
       face.repaint()
       let _ = app.post_animation(ticker, 900, fn(_f) {
+        match shot.img {
+          Some(c) => @native-common.canvas_destroy(c) catch { _ => () }
+          None => ()
+        }
         app.quit()
         false
       })
@@ -244,43 +757,238 @@ fn main raise {
   }
   let _ = face.on_any(fn(ev) -> Unit raise @moonui.UiError {
     match ev {
-      @moonui.MouseDown(_, @moonui.Left, p, _) => {
-        shot.ax = p.x
-        shot.ay = p.y
-        shot.bx = p.x
-        shot.by = p.y
-        shot.dragging = true
-        shot.has_region = false
-        shot.saved = false
-        shot.status = ""
+      @moonui.MouseDown(_, @moonui.Left, p, _) =>
+        // 工具条优先：命中就切工具，不落进画布逻辑（否则点工具条会顺便
+        // 把选区清掉、开始一个新框选，看起来像"点一下就丢选区"）。
+        match toolbar_hit(lw, lh, p.x, p.y) {
+          Some(t) => {
+            shot.tool = t
+            shot.drag = Drag::Idle
+            shot.pending = None
+            shot.status = "工具：\{t.label()}（\{t.hotkey().to_upper()}）"
+            shot.saved = false
+            face.repaint()
+          }
+          None =>
+            if shot.tool.is_annot() {
+              // 没有选区就不给画：标注画在暗化层上会被压暗，而且保存的是原图，
+              // 用户会以为画上了却没存进去。提示比默默吃掉点击好。
+              if !shot.has_region {
+                shot.status = "先框选区域再标注"
+              } else {
+                let px = clampf(p.x, 0.0, lw)
+                let py = clampf(p.y, 0.0, lh)
+                shot.drag = Drag::Annotating(px, py)
+                shot.pen_pts = [(px, py)]
+                shot.pending = Some(
+                  Annot::shape(
+                    shot.tool,
+                    px,
+                    py,
+                    px,
+                    py,
+                    annot_color(shot.tool),
+                    annot_width(shot.tool),
+                  ),
+                )
+                shot.status = ""
+              }
+              shot.saved = false
+              face.repaint()
+            } else {
+              // 命中热区 7pt：手柄方块 7pt 宽 + 手抖余量。放大到 10 会让 20×20
+              // 的小选区整块变成热区，永远判不到 Body（也就永远平移不了）。
+              let tol = 7.0
+              let mut started = false
+              if shot.has_region {
+                match shot.rect.hit(p.x, p.y, tol) {
+                  Hit::Body => {
+                    shot.drag = Drag::Moving(
+                      p.x - shot.rect.x0,
+                      p.y - shot.rect.y0,
+                      shot.rect.width(),
+                      shot.rect.height(),
+                    )
+                    started = true
+                  }
+                  Hit::Edge(hd) => {
+                    shot.drag = Drag::Adjusting(hd, shot.rect)
+                    started = true
+                  }
+                  Hit::Miss => ()
+                }
+              }
+              if !started {
+                shot.drag = Drag::Drawing(p.x, p.y)
+                shot.rect = Rect::new(p.x, p.y, p.x, p.y)
+                shot.has_region = false
+              }
+              shot.saved = false
+              shot.status = ""
+              face.repaint()
+            }
+        }
+      @moonui.MouseMove(_, p) =>
+        match shot.drag {
+          Drag::Drawing(x0, y0) => {
+            shot.rect = Rect::new(
+              x0,
+              y0,
+              clampf(p.x, 0.0, lw),
+              clampf(p.y, 0.0, lh),
+            )
+            face.repaint()
+          }
+          Drag::Moving(dx, dy, w, h) => {
+            // 平移保尺寸，整块推进视口（`clamp_inside` 而不是逐坐标夹取：
+            // 后者会把矩形压在边上压扁）。
+            shot.rect = Rect::new(
+              p.x - dx,
+              p.y - dy,
+              p.x - dx + w,
+              p.y - dy + h,
+            ).clamp_inside(lw, lh)
+            face.repaint()
+          }
+          Drag::Adjusting(hd, start) => {
+            let px = clampf(p.x, 0.0, lw)
+            let py = clampf(p.y, 0.0, lh)
+            shot.rect = start.resize(hd, px, py)
+            face.repaint()
+          }
+          Drag::Annotating(x0, y0) => {
+            let px = clampf(p.x, 0.0, lw)
+            let py = clampf(p.y, 0.0, lh)
+            if shot.tool == Tool::Pen || shot.tool == Tool::Highlighter {
+              // 采样去重放在这里（而不是只在提交时做）是为了让预览也不出现
+              // 零长度线段——鼠标停住时后端仍持续报同一个坐标。
+              let (lx, ly) = shot.pen_pts[shot.pen_pts.length() - 1]
+              let dx = px - lx
+              let dy = py - ly
+              if (dx * dx + dy * dy).sqrt() >= 1.5 {
+                shot.pen_pts.push((px, py))
+              }
+              shot.pending = Some(
+                Annot::stroke(
+                  shot.tool,
+                  shot.pen_pts,
+                  annot_color(shot.tool),
+                  annot_width(shot.tool),
+                ),
+              )
+            } else {
+              // 两点式：起点来自按下时那一刻（`x0,y0`），不累计增量。
+              shot.pending = Some(
+                Annot::shape(
+                  shot.tool,
+                  x0,
+                  y0,
+                  px,
+                  py,
+                  annot_color(shot.tool),
+                  annot_width(shot.tool),
+                ),
+              )
+            }
+            face.repaint()
+          }
+          Drag::Idle => {
+            shot.cursor = Some((p.x, p.y))
+            face.repaint()
+          }
+        }
+      @moonui.MouseLeave(_) => {
+        shot.cursor = None
         face.repaint()
       }
-      @moonui.MouseMove(_, p) =>
-        if shot.dragging {
-          shot.bx = clampf(p.x, 0.0, lw)
-          shot.by = clampf(p.y, 0.0, lh)
-          face.repaint()
-        }
       @moonui.MouseUp(_, @moonui.Left, p, _) =>
-        if shot.dragging {
-          shot.bx = clampf(p.x, 0.0, lw)
-          shot.by = clampf(p.y, 0.0, lh)
-          shot.dragging = false
-          let w = maxf(shot.ax, shot.bx) - minf(shot.ax, shot.bx)
-          let h = maxf(shot.ay, shot.by) - minf(shot.ay, shot.by)
-          if w >= 4.0 && h >= 4.0 {
-            shot.has_region = true
-            let pwd = (w * scale).to_int()
-            let phd = (h * scale).to_int()
-            shot.status = "选区 \{pwd} × \{phd}（物理像素）"
-          } else {
-            shot.has_region = false
-            shot.status = "选区太小，重新拖一次"
+        match shot.drag {
+          Drag::Drawing(x0, y0) => {
+            // 用起点重建而不是往 `Handle::SE` 上塞当前点：从右下往左上拖时
+            // 归一后的 `x1` 才是起点，按 SE 改会把矩形压成零宽。
+            shot.rect = Rect::new(
+              x0,
+              y0,
+              clampf(p.x, 0.0, lw),
+              clampf(p.y, 0.0, lh),
+            )
+            shot.drag = Drag::Idle
+            let w = shot.rect.width()
+            let h = shot.rect.height()
+            if w >= 4.0 && h >= 4.0 {
+              shot.has_region = true
+              let pwd = (w * scale).to_int()
+              let phd = (h * scale).to_int()
+              shot.status = "选区 \{pwd} × \{phd}（物理像素）"
+            } else {
+              shot.has_region = false
+              shot.status = "选区太小，重新拖一次"
+            }
+            face.repaint()
           }
-          face.repaint()
+          Drag::Adjusting(_, start) => {
+            // 拖到几乎零尺寸就退回松手前的形状：留一个 0×0 的"选区"既没法
+            // 保存也没法再拖动，等于把选区弄丢了。
+            if shot.rect.width() < 4.0 || shot.rect.height() < 4.0 {
+              shot.rect = start
+              shot.status = "太小，已退回原选区"
+            }
+            shot.drag = Drag::Idle
+            face.repaint()
+          }
+          Drag::Moving(_, _, _, _) => {
+            shot.drag = Drag::Idle
+            face.repaint()
+          }
+          Drag::Annotating(x0, y0) => {
+            let px = clampf(p.x, 0.0, lw)
+            let py = clampf(p.y, 0.0, lh)
+            let a = if shot.tool == Tool::Pen || shot.tool == Tool::Highlighter {
+              // 提交时再 `dedupe` 一次并**拷成新数组**：`pending` 里存的是
+              // `shot.pen_pts` 本身，直接把同一个数组交给历史，下一笔 push
+              // 进去会把已提交的标注也改长。
+              Annot::stroke(
+                shot.tool,
+                dedupe(shot.pen_pts, 1.5),
+                annot_color(shot.tool),
+                annot_width(shot.tool),
+              )
+            } else {
+              Annot::shape(
+                shot.tool,
+                x0,
+                y0,
+                px,
+                py,
+                annot_color(shot.tool),
+                annot_width(shot.tool),
+              )
+            }
+            if a.is_meaningful() {
+              shot.hist.push(a)
+              shot.status = "已加 \{shot.tool.label()}（撤销 ⌘Z / Ctrl+Z）"
+            } else {
+              shot.status = "太短，没记入"
+            }
+            shot.pending = None
+            shot.pen_pts = []
+            shot.drag = Drag::Idle
+            face.repaint()
+          }
+          Drag::Idle => ()
         }
+      @moonui.DoubleClick(_) => {
+        shot.rect = Rect::new(0.0, 0.0, lw, lh)
+        shot.drag = Drag::Idle
+        shot.has_region = true
+        shot.status = "已选整屏"
+        face.repaint()
+      }
       @moonui.KeyDown(_, kp) => {
         let k = kp.key
+        // ⌘ / Ctrl 都认：mac 用 ⌘Z，Windows/Linux 用 Ctrl+Z；截图上没人愿意
+        // 为这个记两套。
+        let mod = kp.meta || kp.ctrl
         if k == "Enter" || k == "Return" {
           save_now() catch {
             _ => {
@@ -288,8 +996,78 @@ fn main raise {
               face.repaint()
             }
           }
+        } else if mod && (k == "z" || k == "Z") {
+          // Shift+⌘Z 是重做（mac 与 Windows 的老习惯），Ctrl+Y 也收——两种
+          // 都有人用，收两个比让用户猜便宜。
+          let ok = if kp.shift { shot.hist.redo() } else { shot.hist.undo() }
+          shot.status = if ok {
+            "当前 \{shot.hist.count()} 条标注"
+          } else if kp.shift {
+            "没有可重做的"
+          } else {
+            "没有可撤销的"
+          }
+          face.repaint()
+        } else if mod && (k == "y" || k == "Y") {
+          let ok = shot.hist.redo()
+          shot.status = if ok {
+            "当前 \{shot.hist.count()} 条标注"
+          } else {
+            "没有可重做的"
+          }
+          face.repaint()
+        } else if mod == false && (k == "c" || k == "C") {
+          // 取色复制：值来自启动时那张图（同 `draw_loupe` 的取样），所以复制的
+          // 就是放大镜中心格显示的那个颜色，不会因为多抓一次屏而漂。
+          match shot.cursor {
+            Some((cx, cy)) =>
+              match shot.img {
+                Some(img) => {
+                  let c = sample_color(
+                    img,
+                    shot.iw,
+                    shot.ih,
+                    cx,
+                    cy,
+                    shot.scale,
+                  )
+                  if c >= 0 {
+                    let hex = color_hex(c)
+                    app.set_clipboard_text(hex) catch {
+                      _ => shot.status = "剪贴板写入失败"
+                    }
+                    shot.status = "已复制 \{hex}"
+                  }
+                }
+                None => ()
+              }
+            None => ()
+          }
+          face.repaint()
         } else if k == "Escape" {
-          app.quit()
+          // 先退标注工具（画到一半想退出当前工具是最常见的误按），再退出。
+          if shot.tool.is_annot() {
+            shot.tool = Tool::Select
+            shot.pending = None
+            shot.drag = Drag::Idle
+            shot.status = "回到选择工具"
+            face.repaint()
+          } else {
+            app.quit()
+          }
+        } else if k == " " || k == "Space" {
+          // 空格也退出工具：与上游一致，且不依赖 Esc 被系统截走与否。
+          if shot.tool.is_annot() {
+            shot.tool = Tool::Select
+            shot.status = "回到选择工具"
+            face.repaint()
+          }
+        } else if mod == false && tool_by_key(k) is Some(t) {
+          shot.tool = t
+          shot.pending = None
+          shot.drag = Drag::Idle
+          shot.status = "工具：\{t.label()}（\{t.hotkey().to_upper()}）"
+          face.repaint()
         }
       }
       @moonui.MouseDown(_, @moonui.Right, _, _) => app.quit()
@@ -297,6 +1075,30 @@ fn main raise {
     }
   })
   win.show()
+  // 无人值守自动保存：设 `SNOW_SHOT_AUTOSAVE_MS=<毫秒>` 到点就走完整条
+  // "藏窗 → 等 180ms → 按选区重抓 → 落盘"的链路。
+  //
+  // 为什么需要这条：mac 上注入按键要辅助功能授权（本机没有，实测
+  // `osascript ... key code 36` 直接 -10004 权限违例），所以"按 Enter 存图"
+  // 这条最常用的路径没法用模拟键盘验；而它恰恰包含"没选区 = 整屏"与"藏窗
+  // 之后重抓"两个容易写错的地方。给一个定时器走同一条函数，就把整条链路
+  // 变成了可脚本化的判据（配合 `SNOW_SHOT_DEMO_REGION` 还能验局部保存）。
+  let autosave_ms = match @env.get_env_var("SNOW_SHOT_AUTOSAVE_MS") {
+    Some(v) => (@string.from_str(v[:]) : Int32) catch { _ => 0 }
+    None => 0
+  }
+  if autosave_ms > 0 {
+    let autosave_start = @native-common.native_time_ms()
+    let _ = app.post_animation(ticker, 100, fn(
+      _f,
+    ) -> Bool raise @moonui.UiError {
+      if @native-common.native_time_ms() - autosave_start < autosave_ms {
+        return true
+      }
+      save_now()
+      false
+    })
+  }
   // 无人值守冒烟：设 `SNOW_SHOT_SMOKE_MS=<毫秒>` 后到点打印抓屏结果并退出，
   // 给"抓屏 ABI 真能出图"留一条可脚本化的判据（不会落盘、不碰鼠标）。
   let smoke_ms = match @env.get_env_var("SNOW_SHOT_SMOKE_MS") {
@@ -310,8 +1112,12 @@ fn main raise {
       if @native-common.native_time_ms() - smoke_start < smoke_ms {
         return true
       }
+      let loupe = match shot.img {
+        Some(_) => "ok"
+        None => "none"
+      }
       println(
-        "SMOKE png_bytes=\{shot.image.length()} screen=\{pw}x\{ph} scale=\{scale}",
+        "SMOKE png_bytes=\{shot.image.length()} screen=\{pw}x\{ph} scale=\{scale} img=\{shot.iw}x\{shot.ih} loupe=\{loupe}",
       )
       match @env.get_env_var("SNOW_SHOT_DUMP") {
         Some(path) =>
@@ -327,8 +1133,32 @@ fn main raise {
       false
     })
   }
+  // 离屏取证：设 `SNOW_SHOT_SNAP_DIR=<目录>` 到点把**自己这只窗**按视图树
+  // 重绘成 PNG（`moonui_native_snapshot_all`，开发用 ABI）。
+  //
+  // 为什么需要它：真截图（`screencapture`）要求屏幕在用户桌面且解锁，锁屏时
+  // 整屏只有登录窗——本轮取证就撞上过这个，界面看不见不等于画错了。离屏
+  // 快照走 `cacheDisplayInRect:`，不需要窗口真的上屏，也就不受锁屏影响；它
+  // 拍到的是**本进程的视图树**（含我们的 DrawList 与标注），正好能核对绘制。
+  // 代价：拍不到屏幕上的其它窗口（那部分只有底图里那张启动快照）。
+  let snap_dir = @env.get_env_var("SNOW_SHOT_SNAP_DIR")
+  match snap_dir {
+    Some(dir) => {
+      let snap_start = @native-common.native_time_ms()
+      let _ = app.post_animation(ticker, 100, fn(_f) -> Bool {
+        if @native-common.native_time_ms() - snap_start < 900 {
+          return true
+        }
+        let n = @native-common.native_snapshot_all(dir)
+        println("SNAP \{n} 张 -> \{dir}")
+        app.quit()
+        false
+      })
+    }
+    None => ()
+  }
   println(
-    "Snow Shot 已开窗：拖拽选区，Enter 保存，Esc 退出（\{pw}×\{ph} 物理像素）",
+    "Snow Shot 已开窗：拖拽框选（松手后可拖手柄调整/拖内部平移），Enter 保存，Esc 退出（\{pw}×\{ph} 物理像素）",
   )
   app.run()
 }

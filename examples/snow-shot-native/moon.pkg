@@ -4,6 +4,7 @@ import {
   "wangmingfa/MoonUI/backends/native-common",
   "moonbitlang/core/env",
   "moonbitlang/core/string",
+  "moonbitlang/core/math",
 }
 
 pkgtype(kind: "executable")

@@ -1,12 +1,114 @@
 // Generated using `moon info`, DON'T EDIT IT
 package "wangmingfa/MoonUI/examples/snow-shot-native"
 
+import {
+  "moonbitlang/core/debug",
+}
+
 // Values
+pub fn all_handles() -> Array[Handle]
+
+pub fn arrow_head(Double, Double, Double, Double, Double) -> Array[(Double, Double)]
+
+pub fn canvas_row_for_png(Int32, Int32) -> Int32
+
+pub fn dedupe(Array[(Double, Double)], Double) -> Array[(Double, Double)]
+
+pub fn ellipse_ring(Double, Double, Double, Double, Double, Int32) -> Array[(Double, Double)]
+
+pub fn magnifier_origin(Double, Double, Double, Double, Double) -> (Double, Double)
+
+pub fn ribbon(Array[(Double, Double)], Double) -> Array[(Double, Double)]
+
+pub fn save_target(Bool, Rect, Double, Double) -> Rect
+
+pub fn tool_by_key(String) -> Tool?
+
+pub fn toolbar_hit(Double, Double, Double, Double) -> Tool?
+
+pub fn toolbar_layout(Double, Double) -> Array[(Double, Double, Double, Double)]
 
 // Errors
 
 // Types and methods
+pub struct Annot {
+  kind : Tool
+  rgb : Int32
+  width : Double
+  x0 : Double
+  y0 : Double
+  x1 : Double
+  y1 : Double
+  pts : Array[(Double, Double)]
+}
+pub fn Annot::is_meaningful(Self) -> Bool
+pub fn Annot::shape(Tool, Double, Double, Double, Double, Int32, Double) -> Self
+pub fn Annot::stroke(Tool, Array[(Double, Double)], Int32, Double) -> Self
+
+type Drag
+
+#derive(Eq)
+pub enum Handle {
+  NW
+  N
+  NE
+  E
+  SE
+  S
+  SW
+  W
+}
+
+pub struct History {
+  done : Array[Annot]
+  mut undone : Array[Annot]
+}
+pub fn History::can_redo(Self) -> Bool
+pub fn History::can_undo(Self) -> Bool
+pub fn History::count(Self) -> Int32
+pub fn History::items(Self) -> Array[Annot]
+pub fn History::new() -> Self
+pub fn History::push(Self, Annot) -> Unit
+pub fn History::redo(Self) -> Bool
+pub fn History::undo(Self) -> Bool
+
+pub enum Hit {
+  Miss
+  Body
+  Edge(Handle)
+}
+
+pub struct Rect {
+  x0 : Double
+  y0 : Double
+  x1 : Double
+  y1 : Double
+}
+pub fn Rect::clamp_inside(Self, Double, Double) -> Self
+pub fn Rect::contains(Self, Double, Double) -> Bool
+pub fn Rect::handle_point(Self, Handle) -> (Double, Double)
+pub fn Rect::height(Self) -> Double
+pub fn Rect::hit(Self, Double, Double, Double) -> Hit
+pub fn Rect::new(Double, Double, Double, Double) -> Self
+pub fn Rect::resize(Self, Handle, Double, Double) -> Self
+pub fn Rect::translated(Self, Double, Double) -> Self
+pub fn Rect::width(Self) -> Double
+
 type Shot
+
+#derive(Eq, @debug.Debug)
+pub enum Tool {
+  Select
+  Rect
+  Ellipse
+  Arrow
+  Line
+  Pen
+  Highlighter
+}
+pub fn Tool::hotkey(Self) -> String
+pub fn Tool::is_annot(Self) -> Bool
+pub fn Tool::label(Self) -> String
 
 // Type aliases
 
