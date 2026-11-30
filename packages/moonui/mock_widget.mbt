@@ -573,19 +573,18 @@ pub impl Backend for MockBackend with fn draw_custom(self, h, dl : DrawList) -> 
 }
 
 ///|
-/// 文本度量（`T101` 的绘制回调要用）：mock 按"每字符 8 × 字号/12"给确定性
-/// 尺寸（与 `mock_intrinsic` 同一条启发式，§18），绝不依赖字体系统——否则
-/// 快照会随机器漂。粗体宽 1.25 倍，同 `mock_intrinsic`。
+/// 文本度量（`T101` 的绘制回调要用）：`T405` 起走**真字体表**——内置参考
+/// 字体的 `advance=1000/unitsPerEm=1500`（= 2/3 em）、`ascent=2000`
+/// （= 4/3 em），与旧「每字符 8 × 字号/12、行高 16 × 字号/12」逐位同值，
+/// 但不再是估算：量宽来自 TTF 的 head/hhea/hmtx 三表，纯 MoonBit、不读盘、
+/// 不依赖机器装了什么字体。粗体仍按 1.25 倍（与 `mock_intrinsic` 同口径）。
 pub impl Backend for MockBackend with fn measure_text(_self, text, size, bold) -> (
   Double,
   Double,
 ) raise UiError {
-  let scale = size / 12.0
-  let w = text.length().to_double() *
-    8.0 *
-    scale *
-    (if bold { 1.25 } else { 1.0 })
-  (w, 16.0 * scale)
+  let font = FontMetrics::reference()
+  let w = font.text_width(text, size) * (if bold { 1.25 } else { 1.0 })
+  (w, font.line_height(size))
 }
 
 ///|

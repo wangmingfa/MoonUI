@@ -555,6 +555,20 @@ pub fn FontFallbackChain::check_text(Self, String, String) -> Array[FontFace] ra
 pub fn FontFallbackChain::face_for(Self, Int32) -> FontFace?
 pub fn FontFallbackChain::new(FontFace, Array[FontFace]) -> Self
 
+pub struct FontMetrics {
+  name : String
+  units_per_em : Int32
+  advance_em : Double
+  ascent_em : Double
+  descent_em : Double
+  has_glyph_table : Bool
+}
+pub fn FontMetrics::advance(Self, Int32, Double) -> Double
+pub fn FontMetrics::from_ttf_bytes(Bytes, String) -> Self raise UiError
+pub fn FontMetrics::line_height(Self, Double) -> Double
+pub fn FontMetrics::reference() -> Self raise UiError
+pub fn FontMetrics::text_width(Self, String, Double) -> Double
+
 #derive(Eq, @debug.Debug)
 pub(all) enum FontWeight {
   Regular
