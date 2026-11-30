@@ -51,12 +51,14 @@ struct Shot {
   ih : Int32
   scale : Double
   /// 窗口盖住的那块屏幕的 PNG（显示 / 放大镜取色用，与内容坐标 1:1）。
+  /// `T435` 起窗口是无边框整屏窗，所以它就是整屏那张。
   image : Bytes
   /// 整屏 PNG（`T432`）：没选框时原样落盘，这样菜单栏与 Dock 也在文件里。
-  /// 有选框时用 `image` 烧入——两者在重叠区是同一批像素。
+  /// `T435` 之后与 `image` 是同一批像素，留这个字段当"落盘走整屏"的读数。
   full : Bytes
-  /// 内容坐标 → 屏幕坐标的偏移（物理像素）：窗口只能摆在可见区里，内容
-  /// (0,0) 对应屏幕 `(off_x, off_y)`。存整屏与回落重抓都要加它。
+  /// 内容坐标 → 屏幕坐标的偏移（物理像素）。`T435` 起窗口铺满整块屏，内容
+  /// 原点就是屏幕原点，恒 `(0, 0)`；字段留着是因为换算点不止一处（取色、
+  /// 回落重抓），删掉反而要满文件改常量。
   off_x : Int32
   off_y : Int32
   /// 这一次落盘是不是**烧入**路径（`T430`）：状态栏与底栏文案要据它说话，
@@ -810,29 +812,27 @@ fn main raise {
   // 一起抓。用 `screen_work_area` 会两边各裁一条，存出来的图缺菜单栏和 Dock
   // ——用户人工体验时报的就是这个。
   let (sw, sh) = @native-common.native_screen_bounds()
-  // 覆盖窗只能摆在**可见区**里（带标题栏的窗口上不去，`set_position` 给负 y
-  // 会被 AppKit 夹回可见区顶边），所以窗口内容坐标比屏幕坐标低一条：
-  // `(off_x, off_y)` 就是这条偏移（mac 上是菜单栏高度）。少了它，存出来的
-  // 选区会整块上移一条——用户框住的东西和存下来的错位。
+  // 覆盖窗是**无边框**的（`T435`），整块屏都是它的：窗口与底图都按整屏走，
+  // 内容坐标 == 屏幕坐标（`off` 恒 0）。这条是 `T432` 那半边账的收尾——带
+  // 标题栏的窗会被 AppKit 夹进可见区：本机请求整屏高 2880 只给到 2654，客户区
+  // 更只剩 2598（还要减标题栏），菜单栏与 Dock 那两条永远盖不住。
+  //
+  // 摆位仍按可见区左上量（ABI 坐标契约没变）：要窗顶压到屏幕顶，y 给
+  // `-off_y`；`off_y` 就是菜单栏那条（本机 50 物理像素）。x 同理，左边有
+  // Dock 时工作区原点不在 0。
   let (off_x, off_y) = @native-common.native_screen_work_area_origin()
   // 抓屏必须发生在建窗之前：窗口一旦落地（哪怕还没 show），有的平台会把它
   // 画进合成层，快照里就多出一只自己的窗。scale 用进程 DPI 算，不依赖窗口。
   let dpi = @native-common.native_system_dpi().to_double()
   let scale = if dpi < 96.0 { 1.0 } else { dpi / 96.0 }
-  // 覆盖窗能盖住的范围就是**工作区**：带标题栏的窗口既上不去菜单栏，也伸不进
-  // Dock 那块（`set_size` 会被 AppKit 夹回可见区；本机实测要 2830 只给到 2654，
-  // 内容比图小就会被 Image 控件等比缩小、两侧留黑边）。所以窗口面板按工作区
-  // 尺寸走，只有"整屏落盘"那张图用 bounds。
-  let (ww, wh) = @native-common.native_screen_work_area()
-  let pw = maxi(1, ww)
-  let ph = maxi(1, wh)
+  let pw = maxi(1, sw)
+  let ph = maxi(1, sh)
   let lw = pw.to_double() / scale
   let lh = ph.to_double() / scale
-  // 两张图，各管一头：
-  // ① `png`（显示用）= **窗口真正盖住的那块屏幕**，与内容坐标 1:1 对齐，
-  //    放大镜取色也从它读；② `png_full`（落盘用）= 整屏，没选框时原样存。
-  let mut png = @native-common.native_screen_capture(off_x, off_y, pw, ph)
-  let mut png_full = @native-common.native_screen_capture(0, 0, sw, sh)
+  // 一张图两个身份：显示底图与"没选框时原样落盘"的整屏图现在是同一块像素
+  // （窗口盖住的就是整屏）。`png_full` 留名是给落盘那条分支一个明确的读数。
+  let mut png = @native-common.native_screen_capture(0, 0, pw, ph)
+  let mut png_full = png
   // 取证开关：`MOON_SHOT_FORCE_NO_CAPTURE=1` 把抓到的图丢掉，走"没有底图"那条
   // 分支。本机有屏幕录制授权，真跑不出失败态；不做成可复现的，改完这段提示就
   // 只能靠别人在别的机器上截一张图来验。
@@ -876,8 +876,8 @@ fn main raise {
     scale,
     image: png,
     full: png_full,
-    off_x,
-    off_y,
+    off_x: 0,
+    off_y: 0,
     baked: false,
     edit: None,
     status: if png.length() == 0 {
@@ -907,14 +907,21 @@ fn main raise {
   }
   let win = app.create_window("Moon Shot", @moonui.LogicalSize(lw, lh))
   win.set_title("Moon Shot")
-  // 沉浸式：内容铺满、系统标题栏透明。截图覆盖窗在全屏尺寸下没有可见边框；
-  // 真正的无边框窗（无阴影/无圆角）要另立 ABI，见 TODO。
-  win.set_titlebar_style(@moonui.TitlebarStyle::Immersive) catch {
+  // 无边框（`T435`）：**先**换风格，再摆尺寸与位置——换风格之前，任何"整屏"
+  // 请求都会被 AppKit 压回工作区（见上面那段注）。mac 侧顺带放开
+  // `canBecomeKeyWindow`：无边框窗默认接不住键盘，Enter 保存 / Esc 退出 /
+  // 文字工具的输入法会全哑。
+  @native-common.native_window_set_frameless(win.handle(), true) catch {
     _ => ()
   }
   win.set_size(@moonui.LogicalSize(lw, lh))
-  // 试验：把窗顶推到屏幕顶（mac 菜单栏 24pt），看能不能压住菜单栏。
-  win.set_position(@moonui.LogicalPoint(0.0, -24.0))
+  // 整屏钉到屏幕原点：y 给 `-off_y` 才压得住菜单栏那条（x 同理，左边有 Dock
+  // 时工作区原点不在 0）。**位置可以为负**——Core 那条换算以前把负数夹成 0，
+  // 于是 `(0, -off_y)` 静默变成 `(0, 0)`、上边总差一条菜单栏（`T432` 那次
+  // "试验"就是这么失败的；`T435` 修在 `NativeBackend::set_window_position`）。
+  win.set_position(
+    @moonui.LogicalPoint(-off_x.to_double() / scale, -off_y.to_double() / scale),
+  )
   let root = @moonui.Widget::stack(b, [bg, face])
   root.set_expand(true) catch {
     _ => ()

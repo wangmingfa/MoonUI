@@ -429,6 +429,11 @@ typedef struct {
    * 摘的是 GWL_STYLE 的 WS_CAPTION（见 moonui_native_window_set_titlebar_style），
    * 缩放的 WS_THICKFRAME 留着——窗还得能拉边。 */
   int immersive;
+  /* 无边框（`T435`）：1 = WS_POPUP 无标题栏那一档（外框 == 客户区、没有
+   * DWM 阴影）。进这一档之前的 GWL_STYLE 记在 `frameless_prev_style`，
+   * 退回去时按它装回——与全屏那档同一套"存旧风格"的写法。 */
+  int frameless;
+  LONG frameless_prev_style;
   /* 自绘标题条的拖动带高（物理像素，自窗口外框上缘算起；0 = 没设过）。
    * Core 只知道顶条多高（每只窗不一样），C 侧据此在 WM_NCHITTEST 里报
    * HTCAPTION，窗才拖得动。 */
@@ -3997,6 +4002,15 @@ static void moonui_native_outer_size(HWND hwnd,
     *out_h = height;
     return;
   }
+  /* 无边框（`T435`）：WS_POPUP 且没有 caption / thickframe，外框 == 客户区。
+   * 交给 AdjustWindowRectEx 也会算成等号，但那条读的是"当下风格"，而调用方
+   * 常常是"先 set_frameless 再 set_size"——两次之间风格已经变了，这里显式
+   * 按档位短路，账不依赖读回来的风格位。 */
+  if (e != 0 && e->frameless) {
+    *out_w = width;
+    *out_h = height;
+    return;
+  }
   r.left = 0;
   r.top = 0;
   r.right = width;
@@ -4522,6 +4536,91 @@ int moonui_native_window_titlebar_style(moonui_ptr w) {
     return 0;
   }
   return 1 | 2 | 4;
+}
+
+/* `T435`：窗口无边框（声明与三端口径见 adapter.h）。Win32 的落法是换成
+ * WS_POPUP 并把 WS_OVERLAPPEDWINDOW 那一组整组摘掉：caption / thickframe /
+ * sysmenu / min-max box 一去，非客户区就归零（外框 == 客户区），DWM 也就没有
+ * 可画阴影的那圈框——所以这里不需要另调 DwmExtendFrameIntoClientArea。
+ *
+ * 幂等：`e->frameless` 是档位账，重复设同一档直接返回，不白走一趟
+ * FRAMECHANGED（那一下要重算非客户区、整窗重画）。 */
+void moonui_native_window_set_frameless(moonui_ptr w, int frameless) {
+  MoonuiWindowMenu *e;
+  HWND hwnd;
+  LONG style;
+  RECT wr;
+  int want;
+  TRACE("window_set_frameless");
+  hwnd = moonui_native_hwnd(w);
+  e = moonui_native_menu_entry_of(hwnd);
+  if (e == 0) {
+    return;
+  }
+  want = frameless != 0 ? 1 : 0;
+  if (e->frameless == want) {
+    return;
+  }
+  e->frameless = want;
+  GetWindowRect(hwnd, &wr);
+  style = GetWindowLongW(hwnd, GWL_STYLE);
+  if (want) {
+    /* 菜单条先摘：WS_POPUP 下没有非客户区放它（与沉浸式那档同一条理由）。 */
+    if (e->bar != 0) {
+      SetMenu(hwnd, 0);
+      DestroyMenu(e->bar);
+      e->bar = 0;
+      e->menu_pad = 0;
+    }
+    e->frameless_prev_style = style;
+    style = (style | WS_POPUP) &
+            ~(WS_OVERLAPPEDWINDOW | WS_CAPTION | WS_THICKFRAME);
+  } else {
+    /* 退回去：只按"建窗时的那份风格"装回，不硬写 WS_OVERLAPPEDWINDOW——
+     * 调用方可能本来就摘过某几位。没记过账（0）才退回标准那一组。 */
+    style = e->frameless_prev_style != 0 ? e->frameless_prev_style
+                                         : moonui_native_window_style();
+  }
+  SetWindowLongW(hwnd, GWL_STYLE, style);
+  /* 外框原地不动、只让风格生效：位置/尺寸由调用方随后的 set_position /
+   * set_size 说了算（无边框下两者是等价的 1:1，不再有边框补偿）。 */
+  SetWindowPos(hwnd, 0, wr.left, wr.top, wr.right - wr.left,
+               wr.bottom - wr.top,
+               SWP_NOACTIVATE | SWP_NOZORDER | SWP_FRAMECHANGED);
+  if (!want) {
+    /* 装回标准标题栏：顶上那条菜单照存下来的树现建一棵（与沉浸式同形）。 */
+    moonui_native_menu_refresh(e, 0);
+  }
+}
+
+int moonui_native_window_frameless(moonui_ptr w) {
+  HWND hwnd;
+  LONG style;
+  RECT wr;
+  RECT cr;
+  int bits = 0;
+  TRACE("window_frameless");
+  hwnd = moonui_native_hwnd(w);
+  if (hwnd == 0 || moonui_native_menu_entry_of(hwnd) == 0) {
+    return -1;
+  }
+  style = GetWindowLongW(hwnd, GWL_STYLE);
+  if ((style & WS_POPUP) != 0 && (style & WS_CAPTION) == 0) {
+    bits |= 1;
+  }
+  GetWindowRect(hwnd, &wr);
+  GetClientRect(hwnd, &cr);
+  /* bit1 与 bit2 在 Win32 上是同一个判据：没有非客户区（外框 == 客户区）就
+   * 没有 DWM 阴影可画。读的是窗口管理器当下给的矩形，不是本文件记的账。 */
+  if (wr.right - wr.left == cr.right - cr.left &&
+      wr.bottom - wr.top == cr.bottom - cr.top) {
+    bits |= 2 | 4;
+  }
+  /* bit3：能被激活（WS_POPUP 且没带 WS_EX_NOACTIVATE）。 */
+  if ((GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_NOACTIVATE) == 0) {
+    bits |= 8;
+  }
+  return bits;
 }
 
 void moonui_native_window_set_drag_band(moonui_ptr w, int height) {
@@ -9067,6 +9166,8 @@ static void moonui_native_menu_register(HWND hwnd) {
   e->fullscreen = 0;
   e->fs_style = 0;
   e->immersive = 0;
+  e->frameless = 0;
+  e->frameless_prev_style = 0;
   e->drag_h = 0;
   e->corner_radius_pm = -1;
   memset(&e->fs_prev, 0, sizeof(e->fs_prev));
@@ -9090,6 +9191,8 @@ static void moonui_native_menu_unregister(HWND hwnd) {
   e->fullscreen = 0;
   e->fs_style = 0;
   e->immersive = 0;
+  e->frameless = 0;
+  e->frameless_prev_style = 0;
   e->drag_h = 0;
   free(e->focus_chain);
   e->focus_chain = 0;

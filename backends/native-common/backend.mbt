@@ -1197,8 +1197,17 @@ pub impl @moonui.Backend for NativeBackend with fn set_window_position(
   origin,
 ) -> Unit raise @moonui.UiError {
   self.check_initialized()
-  let p = scale_of_window(h).to_physical_point(origin)
-  native_window_set_position(h, p.x, p.y)
+  // 这里**不能**用 `Scale::to_physical_point`：那条是"命中判定"的口径
+  // （`round_to_int` 把负数夹成 0），而窗口位置可以是负的——`T435` 的覆盖窗
+  // 要给负 y 才压得住菜单栏，多屏原点也可能是负值。夹掉的后果极隐蔽：
+  // `set_position(0, -24)` 静默变成 `(0, 0)`，setter 不报错、读回也"一致"，
+  // 表现只是"覆盖窗上面少一条"（`T432` 那次"试验"就是这么失败的）。
+  let s = scale_of_window(h).normalized()
+  native_window_set_position(
+    h,
+    (origin.x * s.x).round().to_int(),
+    (origin.y * s.y).round().to_int(),
+  )
 }
 
 ///|

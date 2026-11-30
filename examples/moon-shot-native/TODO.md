@@ -15,7 +15,8 @@ X11 明确不做，诚实缺席）。
 导出 PNG，example：标注烧入）、`T431`（抓屏失败态的整屏说明，替掉"一片灰"）、
 `T432`（人工体验的四条反馈：整屏范围 / 小键盘 Enter / 时间戳文件名 / 改名）、
 `T433`（序号 + 马赛克，含新 ABI `canvas_read_region`）、
-`T434`（文字工具：接画布 IME 代理 + `window_ime_*` 句柄版封装）。
+`T434`（文字工具：接画布 IME 代理 + `window_ime_*` 句柄版封装），
+`T435`（窗口无边框 ABI：三端 + Core 负坐标修复；覆盖窗改真无边框整屏）。
 后续条目取新号，别复用。
 
 ---
@@ -72,7 +73,7 @@ X11 明确不做，诚实缺席）。
   `examples/moon-shot-native/moon.pkg`、`main.mbt`、`pkg.generated.mbti`、`TODO.md`。
   **证据**：`moon build --target native examples/moon-shot-native`（CI 三个 job 与
   `scripts/test-local.sh` 都加了这道"只连不跑"的闸）。
-- [x] **覆盖窗（第一期口径）**
+- [x] **覆盖窗（第一期口径，`T435` 起改真无边框，见阶段 2.6）**
   全屏尺寸 + `TitlebarStyle::Immersive` + 屏保级层级。**不是**真正的无边框窗
   （无圆角/无阴影仍走系统那一套），真无边框要另立 ABI（`widget_set_frameless` 是"摘
   编辑框自带边"，不是窗口无边框——踩过，直接 panic）。
@@ -280,8 +281,9 @@ X11 明确不做，诚实缺席）。
   "没选框时原样落盘"**；有选框时从窗口那张图裁（重叠区像素相同）。
   窗口内容坐标比屏幕坐标低 `off_y`（本机 50px），选区换算、回落重抓都要加它——
   漏了会整块上移一个菜单栏。
-  **已知边界**：覆盖窗盖不住菜单栏与 Dock 那两条（它们保持原样、不变暗）。真无边框
-  覆盖窗要另立 window frameless ABI，见阶段 4。
+  **已知边界（`T435` 已解）**：当时覆盖窗盖不住菜单栏与 Dock 那两条（保持原样、
+  不变暗）。`T435` 落了 window frameless ABI 之后覆盖窗已是真无边框整屏窗，两条都
+  盖住了——见阶段 2.6。
   **证据**：真跑 `view=5120x2654 content=5120x2654 off=0,50`（内容与图等大，不缩放）；
   整屏落盘 5120×2880，顶部裁条能看到系统菜单栏、底部能看到 Dock；选区蓝边在屏幕
   y=846，= 内容 796 + off 50，两者对齐。
@@ -304,6 +306,46 @@ X11 明确不做，诚实缺席）。
   `TODO.md`（仓库根）里 `T425`~`T431` 的历史条目仍写旧名——那是当时的目录与命令，
   改了会失真。
 
+## 阶段 2.6：真无边框覆盖窗（`T435`）
+
+- [x] **框架 ABI：`moonui_native_window_set_frameless(w, on)` + 读回四位
+  `moonui_native_window_frameless(w)`**
+  setter 切 `NSWindowStyleMaskBorderless`（mac）/ `WS_POPUP`（Windows）/ 
+  `gtk_window_set_decorated(false)`（Linux）；getter 读回四个一位：1 无标题栏、
+  2 无阴影、4 客户区铺满整窗、8 能成为 keyWindow——**最后一位是刻意补的**：
+  无边框窗默认接不住键盘，不补这位，Enter 保存 / Esc 退出 / 文字工具输入法会
+  全哑，而且判据以外的路径全看不出来。mac 侧 `canBecomeKeyWindow` 按
+  `accepts_key` 放行（复用 `T116` 的那块）。
+  **证据**：`T435` 真窗判据（见下）+ 三条负控制全红：setter 空操作 →
+  `2598 != 2880`；`accepts_key` 反写 → `7 != 15`；Core 换回旧换算 →
+  `0 != -50`。
+- [x] **根因修复：`NativeBackend::set_window_position` 把负数夹成 0**
+  `T432` 那次"把窗顶推到屏幕顶"失败的真根因不在 AppKit（AppKit 对无边框窗
+  不夹），在 Core：`Scale::to_physical_point` 是命中判定的口径、把负坐标夹成 0，
+  而 `set_window_position` 借用了它 → `set_position(0, -off_y)` 静默变
+  `(0, 0)`，窗口上边永远差一条菜单栏。只测 C 层这条 bug 照样绿（C 收 -50 就
+  落 -50），所以 `T435` 判据里专设第④段走一遍 **Core**。修法：换算不再借
+  命中判定那条，负数原样落。
+  **证据**：负控制三红（`0 != -50`）→ 还原修法绿（`y=-50`）；真跑
+  `MOON_SHOT_DEBUG_POS` 读回 `abi=(0,-50)`。
+- [x] **覆盖窗改真无边框整屏**
+  窗口尺寸直接用 `screen_bounds`（不再是工作区）、位置 `(0, -off_y)`、
+  `set_frameless(true)`；`png`（显示用）与 `png_full`（落盘用）从此是同一批
+  像素，`off_x/off_y` 恒 `(0,0)`（字段留着：取色、回落重抓的换算点不止一处）。
+  摆位仍放 `show()` **之后**——order-front 那一刻有边框窗会被夹回可见区，
+  无边框窗同样晚摆更稳。
+  **证据**：真跑整屏截图逐条带量化（亮像素 >120 占比）：菜单栏带（y 0..50）
+  从基线 28.7% 掉到 5.7%（被暗化层压住）、Dock 带（y 2704..2880）从 25.8% 掉到
+  0.7%；冒烟读数 `content=5120x2880`（不再是 2598）。
+- [x] **真窗判据 `T435`（mac `native_test.mbt`，101 → 102 条）**
+  四段：① 有边框时整屏请求真的被夹（宽给到、高给不到，`bits=8`——顺带证明
+  getter 不是写死的 15）；② 无边框后同一请求原样落（内容 == 整屏、位置 ==
+  `(0, -off_y)`）；③ 读回四位 == 15；④ 同一条"整屏摆位"走一遍 Core，负 y
+  原样落。断言都在 `b.terminate()` 之后（`T425` 的纪律：不留整屏大窗挡后面
+  的真窗测试）。
+  **证据**：`moon test backends/native-macos` 全绿；`scripts/abi-coverage.js
+  --update` 后三端 real 计数 272（mac）/ 266（win）/ 67+171（linux real+impl）。
+
 ## 阶段 3：输出与贴图
 
 - [x] **保存 PNG（第一期口径；`T430` 起走烧入）**
@@ -318,7 +360,8 @@ X11 明确不做，诚实缺席）。
   Windows `CF_DIB`（PNG→DIB）、Linux GTK4 `gtk_clipboard_set_texture`。
 - [ ] **贴图置顶（pin）**
   独立无边框置顶窗显示截图；拖动、缩放、关闭；多张贴图管理。层级已有
-  `window_set_level`，缺的是"无边框 + 无阴影"的窗口形态。
+  `window_set_level`；"无边框 + 无阴影"的窗口形态 `T435` 已落
+  （`window_set_frameless` + 读回四位），缺的只剩贴图窗本身的交互。
 - [ ] **拖拽输出**
   把结果图拖到其他应用（`on_file_drop` 是入向；出向要新 ABI）。
 

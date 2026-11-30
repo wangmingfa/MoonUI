@@ -6769,3 +6769,78 @@ test "原生后端：抓屏 ABI 抓到刚上屏的窗，内容不缩水（T425�
     assert_true(edge_miss > 0)
   }
 }
+
+///|
+/// `T435`：窗口无边框（`moonui_native_window_set_frameless`）的真窗判据。
+///
+/// 为什么非得到真窗不可：这条 ABI 的产品价值是"整块屏都归窗口"——菜单栏与
+/// Dock 也盖得住。而**夹紧是 AppKit 干的**（带标题栏的窗，`setContentSize`
+/// 会把整屏请求压回可见区），MoonBit 侧 Core 的 clamp 一位都不差，纯计算判据
+/// 永远绿。所以这里直接对着 ABI 说三句话：
+///
+/// ① 有边框时整屏请求**真的被夹**：宽给到、高给不到（本机 2880 只给 1327，
+///    再减标题栏只剩 1299）。这一段同时是 ② ③ 的负控制——谁把
+///    `set_frameless` 改回空操作，② ③ 立刻红，而 ① 照旧绿，说明红的是"档
+///    没生效"、不是环境变了。
+/// ② 无边框之后同一个请求原样落地：内容尺寸 == 整屏、位置 == (0, -off_y)
+///    （y 从可见区上边量，负值 = 压到菜单栏上面那条）。两条合起来就是
+///    "窗口真正覆盖了整块屏"的几何证明。
+/// ③ 读回四位 == 15：无标题栏 / 无阴影 / 客户区铺满整窗 / 能成为 keyWindow。
+///    最后那位钉的是"无边框窗默认接不住键盘"那个坑——不补这一位，Enter 保存、
+///    Esc 退出、文字工具的输入法会全哑，而且判据以外的路径全看不出来。
+///
+/// 与 `T425` 同一条纪律：断言都在 `b.terminate()` **之后**才做。这扇窗是普通
+/// 层级、又会被调到整屏大，留在屏上会挡住后面那些真窗测试的输入区。
+test "原生后端：无边框窗能铺满整屏（T435）" {
+  let b = open_backend_for_testing(200)
+  b.init()
+  let app = @moonui.App(b)
+  let win = app.create_window(
+    "MoonUI 无边框 T435",
+    @moonui.LogicalSize(240.0, 180.0),
+  )
+  win.show()
+  let _ = app.step()
+  let h = win.handle()
+  let (sw, sh) = @native-common.native_screen_bounds()
+  let (_, oy) = @native-common.native_screen_work_area_origin()
+  // ① 有边框：同样的整屏请求，系统夹回可见区。
+  @native-common.native_window_set_content_size(h, sw, sh)
+  @native-common.native_window_set_position(h, 0, -oy)
+  let (cw0, ch0) = @native-common.native_window_content_size(h)
+  let bits0 = @native-common.native_window_frameless(h)
+  // ② 开无边框后，同一个请求原样落。
+  @native-common.native_window_set_frameless(h, true)
+  @native-common.native_window_set_content_size(h, sw, sh)
+  @native-common.native_window_set_position(h, 0, -oy)
+  let (cw1, ch1) = @native-common.native_window_content_size(h)
+  let (px1, py1) = @native-common.native_window_position(h)
+  let bits1 = @native-common.native_window_frameless(h)
+  // ④ 同一条"整屏摆位"再走一遍 **Core**：负 y 必须原样落。这一段盯的是
+  //    `T435` 的真根因——`Scale::to_physical_point` 是命中判定的口径，把负数
+  //    夹成 0；`NativeBackend::set_window_position` 以前用它，于是
+  //    `set_position(0, -off_y)` 静默变 `(0, 0)`，窗口上边永远差一条菜单栏。
+  //    只测 C 层的话这条 bug 照样绿（C 收 -50 就落 -50）。
+  let scale = @native-common.native_window_dpi(h).to_double() / 96.0
+  win.set_position(@moonui.LogicalPoint(0.0, -oy.to_double() / scale))
+  let (_, cy_core) = @native-common.native_window_position(h)
+  b.terminate()
+  assert_eq(@native-common.native_live_handles(), 0)
+  println(
+    "T435 有边框 内容 \{cw0}×\{ch0} bits=\{bits0} / 无边框 内容 \{cw1}×\{ch1} 位 (\{px1},\{py1}) bits=\{bits1} / Core 摆位 y=\{cy_core}（整屏 \{sw}×\{sh}，y 应为 \{-oy}）",
+  )
+  // ① 有边框这张确实被夹：宽给到、高给不到。读回 8 = 只有"能成为 keyWindow"
+  //    那一位（有标题栏 / 有阴影 / 客户区没有铺满）——顺带证明 getter 不是写死的 15。
+  assert_eq(cw0, sw)
+  assert_true(ch0 < sh)
+  assert_eq(bits0, 8)
+  // ② 无边框之后原样落：这正是"盖住菜单栏与 Dock"的几何。
+  assert_eq(cw1, sw)
+  assert_eq(ch1, sh)
+  assert_eq(px1, 0)
+  assert_eq(py1, -oy)
+  // ③ 四位齐全。
+  assert_eq(bits1, 15)
+  // ④ Core 那条换算没有把负 y 夹成 0。
+  assert_eq(cy_core, -oy)
+}

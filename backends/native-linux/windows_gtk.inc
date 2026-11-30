@@ -320,6 +320,30 @@ int moonui_native_window_titlebar_style(moonui_ptr w) {
   return 0;
 }
 
+/* 窗口无边框（`T435`）：摘掉 GTK 的 CSD（标题栏 / 装饰 / 阴影）。这是 GTK4
+ * 里唯一"客户端说了算"的那一层。Wayland 下**位置**仍不归客户端（协议没有
+ * 入口，见上面 set_position），要把窗铺满整块输出得走 fullscreen——那一步
+ * 由调用方自己决定，这条 ABI 不替它做（否则贴图那种小窗也会被铺满）。 */
+void moonui_native_window_set_frameless(moonui_ptr w, int frameless) {
+  GtkWidget *win = moonui_p66_win(w);
+  if (win == NULL) return;
+  gtk_window_set_decorated(GTK_WINDOW(win), frameless ? FALSE : TRUE);
+}
+
+/* 读回无边框四位（adapter.h 有完整口径）。GTK4 没有读 CSD 阴影的公开入口：
+ * 没有装饰就没有阴影，bit1 按 bit0 同值报告（是同一个因）；客户区铺满整窗
+ * 也归同一个开关——decorated=FALSE 时 GtkWindow 不再给内容让出标题栏。
+ * bit3（能成为 keyWindow）恒 1：GTK 的窗本来就能被激活。 */
+int moonui_native_window_frameless(moonui_ptr w) {
+  int bits = 0;
+  GtkWidget *win = moonui_p66_win(w);
+  if (win == NULL) return -1;
+  if (!gtk_window_get_decorated(GTK_WINDOW(win))) bits |= 1;
+  if (bits & 1) bits |= 2 | 4;
+  bits |= 8;
+  return bits;
+}
+
 /* 自绘顶条的拖动带高度。那是 Win32 的 WM_NCHITTEST / mac 的
  * movableByWindowBackground 概念；GTK4 的窗口拖动由合成器按 CSD 决定，
  * 空操作。 */

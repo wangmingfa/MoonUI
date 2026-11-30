@@ -160,6 +160,12 @@ extern "c" fn c_screen_capture(
 extern "c" fn c_window_set_level(w : Int64, level : Int32) -> Unit = "moonui_native_window_set_level"
 
 ///|
+extern "c" fn c_window_set_frameless(w : Int64, frameless : Int32) -> Unit = "moonui_native_window_set_frameless"
+
+///|
+extern "c" fn c_window_frameless(w : Int64) -> Int32 = "moonui_native_window_frameless"
+
+///|
 extern "c" fn c_window_dpi(w : Int64) -> Int32 = "moonui_native_window_dpi"
 
 ///|
@@ -1072,6 +1078,34 @@ pub fn native_window_set_level(
   level : Int32,
 ) -> Unit raise @moonui.UiError {
   c_window_set_level(handles.resolve(h).0, level)
+}
+
+///|
+/// 窗口无边框（`T435`）：摘掉系统标题栏 / 红绿灯 / 缩放边 / 阴影，并且让窗口
+/// **不再被系统夹在可见区里**（这是它跟 `TitlebarStyle::Immersive` 的关键差别：
+/// 那条只是内容铺满，`set_size(整屏)` 照样会被 AppKit 压回工作区）。
+///
+/// 不替你摆位：仍用 `set_size` / `set_position`，坐标契约不变（y 从可见区上边
+/// 量，要压住菜单栏就给负 y）。mac 侧顺带放开 `canBecomeKeyWindow`——无边框窗
+/// 默认接不住键盘，Enter / Esc / 输入法会全哑。
+///
+/// Linux/Wayland：只摘 CSD 装饰；Wayland 协议不提供客户端摆位，要铺满整块输出
+/// 得走 fullscreen，调用方自己决定。
+pub fn native_window_set_frameless(
+  h : @moonui.NativeHandle,
+  frameless : Bool,
+) -> Unit raise @moonui.UiError {
+  c_window_set_frameless(handles.resolve(h).0, bool_to_c(frameless))
+}
+
+///|
+/// 读回无边框四位（给判据用）：bit0 = 没有系统标题栏、bit1 = 没有阴影、
+/// bit2 = 客户区铺满整窗、bit3 = 能成为 keyWindow。`== 15` 是跨平台判据；
+/// `-1` = 找不到窗口。
+pub fn native_window_frameless(
+  h : @moonui.NativeHandle,
+) -> Int32 raise @moonui.UiError {
+  c_window_frameless(handles.resolve(h).0)
 }
 
 ///|

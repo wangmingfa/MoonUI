@@ -191,6 +191,10 @@ void gtk_widget_grab_focus(GtkWidget *w);
 /* `T359` ① 焦点写口（focus_gtk.inc）：按窗口当前是否激活决定要不要先
  * gtk_window_present。假头构建只编语法，不跑这一档。 */
 int gtk_window_is_active(GtkWindow *w);
+/* `T435` 窗口无边框：真 API 在 gtkwindow.h（GTK4 4.0 起就在）。假头只声明
+ * 形状，不跑这一档。 */
+void gtk_window_set_decorated(GtkWindow *w, gboolean setting);
+gboolean gtk_window_get_decorated(GtkWindow *w);
 
 GtkWidget *gtk_fixed_new(void);
 void gtk_fixed_put(GtkFixed *f, GtkWidget *w, double x, double y);

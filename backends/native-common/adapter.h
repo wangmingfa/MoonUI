@@ -163,6 +163,33 @@ void moonui_native_window_set_titlebar_style(moonui_ptr w, int immersive);
  * Windows 半：沉浸式 = 摘掉了 WS_CAPTION（客户区铺满整窗），三条同样都置位，
  * 所以跨平台的判据是"`== 7`"，不按平台分叉。 */
 int moonui_native_window_titlebar_style(moonui_ptr w);
+/* 窗口无边框（`T435`）：frameless != 0 = 摘掉系统边框（标题栏 / 红绿灯 /
+ * 缩放边 / 窗口阴影），0 = 装回建窗时那份风格。
+ *
+ * 与 `set_titlebar_style` 不是一回事：那条只是"内容铺满 + 标题栏透明"，窗仍
+ * 带系统外框，**系统仍把窗口夹在可见区里**——本机实测：带标题栏的窗请求整屏
+ * 高度 1440pt，`setContentSize` 只给到 1327（工作区高），客户区更只有 1299；
+ * 换成无边框之后同一句请求原样给到 1440，`constrainFrameRect` 也放行
+ * （探针 /tmp/frameless_probe.m，2026-11-30）。截图覆盖窗要盖住菜单栏与 Dock
+ * 就必须走这条。
+ *
+ * mac：styleMask 换 Borderless、hasShadow=NO，并放开 `canBecomeKeyWindow`
+ * （无边框窗默认不能成为 keyWindow，Enter / Esc / 输入法会全哑）。Windows：
+ * 换成 WS_POPUP 并摘掉 WS_OVERLAPPEDWINDOW 那一组（外框尺寸随之 == 客户区）。
+ * Linux/GTK4：`gtk_window_set_decorated(FALSE)`；Wayland 下**摆位**仍不归
+ * 客户端（协议没有入口），要盖住 panel 得走 fullscreen，见 TODO。
+ *
+ * 三端都**不**替你摆位：位置/尺寸仍走 set_content_size / set_position，坐标
+ * 契约不变（y 从可见区上边量，要压住菜单栏就给负 y）。幂等：已经是目标档时
+ * 只补该档必须成立的那几位（阴影 / 键盘），不重排窗口。找不到窗口是空操作。 */
+void moonui_native_window_set_frameless(moonui_ptr w, int frameless);
+/* 读回打包成位（给真窗口判据用）：bit0 = 窗上没有系统标题栏、bit1 = 没有
+ * 窗口阴影、bit2 = 客户区铺满整窗（内容尺寸 == 外框尺寸）、bit3 = 能成为
+ * keyWindow（接得住键盘）。四条全置位 = 真无边框；`== 15` 是跨平台判据。
+ * Windows / GTK 半没有读"阴影"的公开入口，bit1 按"外框 == 客户区"报告
+ * （没有非客户区就没有 DWM/CSD 阴影，是同一个因）；bit3 恒 1（两侧的窗本来
+ * 就能被激活）。找不到窗口回 -1。 */
+int moonui_native_window_frameless(moonui_ptr w);
 /* 自绘顶条的拖动带（`T116` 的 Windows 半）：窗口外框上缘往下 height 个物理
  * 像素的竖条算"标题栏"，`WM_NCHITTEST` 在那里回 HTCAPTION，窗才拖得动。
  * height <= 0 = 没有拖动带（浮在桌面上的歌词条那种）。mac 半不拿带高画任何

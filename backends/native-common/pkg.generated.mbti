@@ -469,6 +469,8 @@ pub fn native_window_drag_band(@moonui.NativeHandle) -> Int32 raise @moonui.UiEr
 
 pub fn native_window_drag_step(@moonui.NativeHandle, Int32, Int32) -> Unit raise @moonui.UiError
 
+pub fn native_window_frameless(@moonui.NativeHandle) -> Int32 raise @moonui.UiError
+
 pub fn native_window_hide(@moonui.NativeHandle) -> Unit raise @moonui.UiError
 
 pub fn native_window_in_live_resize(@moonui.NativeHandle) -> Bool raise @moonui.UiError
@@ -502,6 +504,8 @@ pub fn native_window_set_content_size(@moonui.NativeHandle, Int32, Int32) -> Uni
 pub fn native_window_set_corner_radius(@moonui.NativeHandle, Int32) -> Unit raise @moonui.UiError
 
 pub fn native_window_set_drag_band(@moonui.NativeHandle, Int32) -> Unit raise @moonui.UiError
+
+pub fn native_window_set_frameless(@moonui.NativeHandle, Bool) -> Unit raise @moonui.UiError
 
 pub fn native_window_set_fullscreen(@moonui.NativeHandle, Bool) -> Unit raise @moonui.UiError
 

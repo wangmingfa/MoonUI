@@ -499,6 +499,11 @@ static MoonuiDispatcher *moonui_native_dispatcher = nil;
  * 只有 `moonui_native_popup_window_new` 建出来的浮层置这一位，普通顶层窗照旧走
  * AppKit 默认。 */
 @property(nonatomic, assign) BOOL accepts_key;
+/* `T435`：进无边框之前那份 styleMask 与阴影开关。无边框是**可逆**的档，
+ * `set_frameless(0)` 按这份账装回去，而不是硬写回 Titled 那一组——主控窗可能
+ * 本来就设过 resizable=NO。 */
+@property(nonatomic, assign) NSUInteger frameless_prev_mask;
+@property(nonatomic, assign) BOOL frameless_prev_shadow;
 /* 按当下客户区高对账 movableByWindowBackground。设带与设尺寸谁先谁后都有
  * （cm_adopt_window 是先带后摆位），所以两头都得对一遍。 */
 - (void)syncMovableByBackground;
@@ -658,6 +663,8 @@ static void moonui_native_move_poll_start(void) {
     self.drag_band = 0;
     self.corner_radius = -1;
     self.accepts_key = NO;
+    self.frameless_prev_mask = 0;
+    self.frameless_prev_shadow = YES;
   }
   return self;
 }
@@ -2026,6 +2033,95 @@ int moonui_native_window_titlebar_style(moonui_ptr w) {
     }
     if (win.titleVisibility == NSWindowTitleHidden) {
       bits |= 4;
+    }
+  }
+  return bits;
+}
+
+/* `T435`：窗口无边框。见 adapter.h 的段注（为什么要它 / 三端怎么落）。
+ *
+ * 关键的一步不是"换 styleMask"，而是换完之后**左上角不动**：位置契约的锚点
+ * 是窗口左上（`apply_origin` / `pack_frame` 都按它换算），标题栏那 28pt 一去，
+ * 窗高就少一截；照旧按左下角摆，整只窗会往上跳一条，调用方随后 set_size 时
+ * 看起来就像"位置怎么自己变了"。
+ *
+ * 可逆：进来之前把 styleMask 与阴影记在窗上，退出时按这份账装回去，不是硬写
+ * 回 Titled 那一组（主控窗可能本来就设过 resizable=NO）。 */
+void moonui_native_window_set_frameless(moonui_ptr w, int frameless) {
+  TRACE("window_set_frameless");
+  @autoreleasepool {
+    NSWindow *win = moonui_native_nswindow(w);
+    MoonuiWindow *mw;
+    BOOL want;
+    BOOL borderless;
+    if (win == nil) {
+      return;
+    }
+    want = frameless != 0;
+    borderless = (win.styleMask & NSWindowStyleMaskTitled) == 0;
+    mw = [win isKindOfClass:[MoonuiWindow class]] ? (MoonuiWindow *)win : nil;
+    if (want) {
+      if (!borderless) {
+        NSRect f = [win frame];
+        CGFloat top = NSMaxY(f);
+        if (mw != nil) {
+          mw.frameless_prev_mask = win.styleMask;
+          mw.frameless_prev_shadow = win.hasShadow;
+        }
+        win.styleMask = NSWindowStyleMaskBorderless;
+        /* 换风格会重算内容区（标题栏一去客户区就长高），左上角钉住不动。 */
+        [win setFrameOrigin:NSMakePoint(f.origin.x, top - [win frame].size.height)];
+      }
+      [win setHasShadow:NO];
+    } else {
+      if (borderless) {
+        NSRect f = [win frame];
+        CGFloat top = NSMaxY(f);
+        NSUInteger restore = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                             NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
+        if (mw != nil && mw.frameless_prev_mask != 0) {
+          restore = mw.frameless_prev_mask;
+        }
+        win.styleMask = restore;
+        [win setFrameOrigin:NSMakePoint(f.origin.x, top - [win frame].size.height)];
+      }
+      [win setHasShadow:(mw != nil ? mw.frameless_prev_shadow : YES)];
+    }
+    /* 这一档必须成立的那一位，两个方向都收口（幂等档也走这里，别处改过也能
+     * 补回来）：无边框窗默认 `canBecomeKeyWindow` = NO，而截图覆盖窗要接
+     * Enter/Esc 与输入法，必须放开——与 `T359` 浮层同一条理由。 */
+    if (mw != nil) {
+      mw.accepts_key = want;
+    }
+  }
+}
+
+int moonui_native_window_frameless(moonui_ptr w) {
+  int bits = 0;
+  TRACE("window_frameless");
+  @autoreleasepool {
+    NSWindow *win = moonui_native_nswindow(w);
+    if (win == nil) {
+      return -1;
+    }
+    if ((win.styleMask & NSWindowStyleMaskTitled) == 0) {
+      bits |= 1;
+    }
+    if (!win.hasShadow) {
+      bits |= 2;
+    }
+    /* 内容尺寸 == 外框尺寸：无标题栏的窗才是这样，读的是 AppKit 当下的几何，
+     * 不是本函数自己记的账。 */
+    {
+      NSRect f = [win frame];
+      NSRect c = [win contentRectForFrameRect:f];
+      if (fabs(c.size.width - f.size.width) < 0.5 &&
+          fabs(c.size.height - f.size.height) < 0.5) {
+        bits |= 4;
+      }
+    }
+    if ([win canBecomeKeyWindow]) {
+      bits |= 8;
     }
   }
   return bits;
