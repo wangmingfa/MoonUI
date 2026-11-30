@@ -2,6 +2,7 @@
 package "wangmingfa/MoonUI/backends/canvas-common"
 
 import {
+  "moonbitlang/core/debug",
   "wangmingfa/MoonUI/packages/moonui",
 }
 
@@ -67,6 +68,7 @@ pub fn[P : Painter] wrap_lines(P, String, Double, Double) -> Array[VLine] raise 
 // Errors
 
 // Types and methods
+#derive(Eq, @debug.Debug)
 pub(all) enum Affinity {
   Before
   After

@@ -207,6 +207,7 @@ pub(all) struct CaretPosition {
 }
 
 ///|
+#derive(Debug, Eq)
 pub(all) enum Affinity {
   Before
   After

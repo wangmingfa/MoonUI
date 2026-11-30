@@ -1998,10 +1998,11 @@
   **落地（2026-11-30）**：`backends/canvas-common/paragraph.mbt` 新增 `Paragraph` / `LineMetrics`：纯 MoonBit 行表（量字走 `T405` 的 `FontMetrics::reference()`，不再走泛型 `Painter`），`layout` 按 `\n` 断硬行 + 框宽内按词换行 + 超宽硬断，`LineMetrics` 带 `start/end/width/y/height/baseline`；`line_of`（断行边界/硬换行口径与 `vline_of` 同）、`x_of`（光标 x 逐字符累加 advance）、`offset_at`（点击 x→下标，左偏）四把尺**全从同一张表读**。`paragraph_test.mbt` 四条判据：行表与 `VLine` 在无关量宽的行上逐位一致、行高/y/baseline 递进、下标归行与光标 x 同源、点击与光标互逆；负控制把参考字体 advance 1000→800，光标 x 由 8.0 变 6.4、判据红；恢复后绿。`.mbti` +21 行。**与目标的偏差（如实记）**：`VLine` 与 `wrap_lines` **保留并存**——`widgets.mbt` 与 `canvas-shared` 有约十处消费者，一次性迁走会放大回归面；本刀先把纯度量行表与四把尺立起来并证明同源，消费者迁移留待后续（不销账为"完全替掉"）。`T389` 的两个真缺陷口径在 `line_of` 上重钉（断行边界归下一行首、`\n` 下标归上一行末）。
   **依赖**：`T405`。**§48**：轴外。
 
-- [ ] `T407` **光标与命中几何：`caret_rect` / `position_for_offset` 收进 `Paragraph`（2026-11-26 记）。**
+- [x] `T407` **光标与命中几何：`caret_rect` / `position_for_offset` 收进 `Paragraph`（2026-11-26 记 / 2026-11-30 完成）。**
   **现状**：`T387`~`T395` 这一串刀（选区 / 剪贴板 / 点击定位 / 拖选 / IME 推回代理选区）都在 `canvas-common` 里手写了三把尺——`char_at`（点击用左偏）、`nearest_char`（上下移）、`caret_scroll`（仅 `MultilineEntry`），而 `T389` 的「顺手修掉两个真缺陷」正是其中两把各偏一格。
   **外部参考**：tycho 的 `Paragraph::get_caret_rect(TextPosition) -> Rect`、`get_position_for_offset(Point) -> TextPosition`（`TextPosition` 带 `affinity` 区分行首/行尾同点两侧）、`get_boxes_for_range(start, end) -> Array[Rect]`（选区框，含跨行）。
   **目标**：这三口收进 `T406` 的 `Paragraph`，`mouse.mbt` 的点击定位与拖选、`keys.mbt` 的 Home/End/↑/↓、`paint_selection` 的选区绘制**全部从它读**。附带收益：`T393`/`T394`/`T395` 那批 IME 选区判据（`for_testing(ime_proxy=true)` 下跨行拖选后 `canvas_ime_commit_in_window("X")` 必须替换整段、而不是插在旧插入点）才有稳定的几何基准——现在它们依赖 `CwRec.sel/caret` 与 `ime_sync_sel` 手工对齐，几何一变就得跟着改。
+  **落地（2026-11-30）**：`backends/canvas-common/paragraph.mbt` 在 `T406` 行表上补齐四把尺：`caret_rect`（光标矩形：x 逐字符推进、y/height 取行表）、`position_for_offset`（点击命中：按 y 找行、按 x 左偏定位，`Affinity` 区分行首/行尾同点两侧）、`boxes_for_range`（选区框：单行一段、跨行逐段）与 `nearest_in_line` / `caret_scroll`（上下移平局取右、滚动只补最小量）。`paragraph_geometry_test.mbt` 四条判据分别钉住矩形推进、命中 affinity、跨行选区与滚动；负控制把参考字体 advance 1000→800，`caret_rect` 与 `boxes_for_range` 两列同时红，恢复后 4/4 绿。`.mbti` +24 行。**如实差距**：与 `T406` 同一条边界——`canvas-shared/geo.mbt` 的点击/上下移/滚动与 `widgets.mbt` 的 `paint_selection` 仍走 `VLine` + 平台 `Painter` 度量，未一次性迁到纯 `FontMetrics` 的 `Paragraph`；本刀先把四把尺与同源判据立在 `Paragraph` 上，迁移待消费者逐条切换后再销掉 `VLine`。
   **依赖**：`T406`。**§48**：轴外。
 
 - [x] `T408` **字形回退：`has_glyph` + 回退链，把豆腐块从「跑一遍渲染才发现」变成排版期就能报（2026-11-26 记 / 2026-11-30 完成）。**
