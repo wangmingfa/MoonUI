@@ -4843,9 +4843,15 @@ int32_t moonui_native_scroll_has_vertical_scroller(moonui_ptr scroll) {
   return [s hasVerticalScroller] ? 1 : 0;
 }
 
-/* T413：常驻滚动条轨道。width > 0 = 切到"占位式"样式并开纵向滚动条：视口的
- * 文档区跟着收窄 width（点），内容不再被滚动条盖住——这就是网页版那条始终在的
- * 滚动条。width == 0 退回 overlay（不预留轨道）。
+/* T413：常驻滚动条轨道。width > 0 = 切到"占位式"样式并开**对应轴**的滚动条：
+ * 视口的文档区跟着收窄 width（点），内容不再被滚动条盖住——这就是网页版那条
+ * 始终在的滚动条。width == 0 退回 overlay（不预留轨道）。
+ *
+ * axis 跟 ffi 侧 `native_scroll_set_gutter` 的编码对齐（Vertical=0 / Horizontal=1，
+ * 与 moonui_native_scroll_set_content 里的 0/1 判读同口径）：Core 按 Scroll 自己的
+ * axis 传（`Widget::push_scroll_gutter`），不是写死的。原先这里忽略 axis、恒开纵向
+ * ——横向滚动要轨道时会把纵向那条亮起来（潜伏 bug），顺带把 axis 变成死参数、
+ * 让 -Wunused-parameter 每次构建都刷一行。
  *
  * 和 moonui_native_scroll_set_content 里那套"内容装得下就不开"不冲突：那条管的是
  * 滚动行为，这条管的是"轨道在不在这"，两者是独立开关。 */
@@ -4856,7 +4862,11 @@ void moonui_native_scroll_set_gutter(moonui_ptr scroll, int axis, int width) {
   }
   if (width > 0) {
     [s setScrollerStyle:NSScrollerStyleLegacy];
-    [s setHasVerticalScroller:YES];
+    if (axis == 1) {
+      [s setHasHorizontalScroller:YES];
+    } else {
+      [s setHasVerticalScroller:YES];
+    }
   } else {
     [s setScrollerStyle:NSScrollerStyleOverlay];
   }
@@ -12885,9 +12895,8 @@ int moonui_canvas_draw_text_runs(moonui_ptr canvas, const char *runs_blob,
                                  ((uint32_t)p[off + 2] << 16) |
                                  ((uint32_t)p[off + 3] << 24));
       off += 4;
-      int32_t kern = (int32_t)((uint32_t)p[off] | ((uint32_t)p[off + 1] << 8) |
-                               ((uint32_t)p[off + 2] << 16) |
-                               ((uint32_t)p[off + 3] << 24));
+      /* 字距槽在 Metal 半用不上（本分支头注记的原因），但它仍占 blob 里 4 字节——
+       * 只推进游标，别把字距解析留在没人消费的地方。 */
       off += 4;
       int64_t m = moonui_canvas_measure_text(tp, text_len, font_permille, weight);
       if (m < 0) { continue; }
