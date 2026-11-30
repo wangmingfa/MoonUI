@@ -304,6 +304,8 @@ pub(all) enum CloseAction {
   Hide
 }
 
+type CmapSegment
+
 #derive(Eq, @debug.Debug)
 pub(all) struct Color {
   r : Int32
@@ -537,6 +539,21 @@ pub(all) enum Fit {
   ScaleDown
 }
 pub fn Fit::code(Self) -> Int32
+
+pub struct FontFace {
+  name : String
+  segments : Array[CmapSegment]
+  bytes : Bytes
+}
+pub fn FontFace::from_ttf_bytes(Bytes, String) -> Self raise UiError
+pub fn FontFace::has_glyph(Self, Int32) -> Bool
+
+pub struct FontFallbackChain {
+  faces : Array[FontFace]
+}
+pub fn FontFallbackChain::check_text(Self, String, String) -> Array[FontFace] raise UiError
+pub fn FontFallbackChain::face_for(Self, Int32) -> FontFace?
+pub fn FontFallbackChain::new(FontFace, Array[FontFace]) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) enum FontWeight {

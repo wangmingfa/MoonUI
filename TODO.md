@@ -2000,10 +2000,11 @@
   **目标**：这三口收进 `T406` 的 `Paragraph`，`mouse.mbt` 的点击定位与拖选、`keys.mbt` 的 Home/End/↑/↓、`paint_selection` 的选区绘制**全部从它读**。附带收益：`T393`/`T394`/`T395` 那批 IME 选区判据（`for_testing(ime_proxy=true)` 下跨行拖选后 `canvas_ime_commit_in_window("X")` 必须替换整段、而不是插在旧插入点）才有稳定的几何基准——现在它们依赖 `CwRec.sel/caret` 与 `ime_sync_sel` 手工对齐，几何一变就得跟着改。
   **依赖**：`T406`。**§48**：轴外。
 
-- [ ] `T408` **字形回退：`has_glyph` + 回退链，把豆腐块从「跑一遍渲染才发现」变成排版期就能报（2026-11-26 记）。**
+- [x] `T408` **字形回退：`has_glyph` + 回退链，把豆腐块从「跑一遍渲染才发现」变成排版期就能报（2026-11-26 记 / 2026-11-30 完成）。**
   **现状**：`T325`（2026-11-19）的图标残缺是 `⟳`(U+27F3) 在 Microsoft YaHei UI 里**没有字形**（`GetGlyphIndicesW` 回 65535），GDI 的字体链接也找不到带它的字；当时把 `⟳ ↻ ↺ ⟲ ⭮ ↶ ↷ ⤺ ⤻` 一族**全部真渲染出来、全是豆腐块**（同批里 `▶ ♪ ♡ ⇄` 有真字形），只能靠实机渲染逐个试出来再改成纯文字「重扫」。今天没有任何排版期通道能提前说「这个字符画不出来」。
   **外部参考**：tycho 的 `FontFace::has_glyph(Int32) -> Bool` + `FontFallbackChain::new(FontFace, fallbacks?)` + `face_for(codepoint)`。
   **目标**：最小形状——排版期对每个码点问 `has_glyph`，没有就问回退链下一族；回退链耗尽就报出来（`UiError` 或 `Trace`），而不是交给平台画布自己决定画一个方块。
+  **落地（2026-11-30）**：`packages/moonui/font.mbt` 新增 `FontFace` / `FontFallbackChain`（纯 MoonBit，零 C 零 FFI，进 wasm 门）：`from_ttf_bytes` 解析 TTF `cmap` format 4（Windows Unicode BMP 3/1 优先，兼容 Unicode 0/3），`has_glyph` 按段查 glyph id（0 = `.notdef` 即没有），`face_for` 按声明序问回退链，`check_text` 逐码点报 `Unsupported` 且点名 `U+XXXX` 与上下文。`font_test.mbt` 四条判据用两份最小 TTF 夹具（主字体 A..Z/▶，回退字体只有 ⟳）：段内/段外/`.notdef`、回退次序、缺字报错点名、坏 TTF 显式报错。负控制把回退字体的 glyph delta 改成让 ⟳ 落 `.notdef`，`face_for` 与 `check_text` 立刻红；恢复后绿。全门禁 rc=0（wasm 818/818、856/856、48/48，native-macos 100/100），`.mbti` 新增 17 行公开接口。`T405`~`T407` 未动，本刀确实独立。
   **依赖**：无——**这一刀不依赖 `T405`~`T407`，可以单独先做**，它是 `T325` 最便宜的补丁。**§48**：轴外。
 
 - [x] `T409` **OpenTodo 网页演示（demo.open-todo.app）的像素级复刻件：`examples/todo-native`（2026-11-26 记 / 2026-11-27 完成）**。
