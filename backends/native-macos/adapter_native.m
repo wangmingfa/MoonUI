@@ -3347,6 +3347,12 @@ moonui_ptr moonui_native_widget_new(int kind, const char *text, int text_len) {
         [field setBordered:YES];
         [field setBezelStyle:NSTextFieldSquareBezel];
         [field setStringValue:t];
+        /* 单行编辑框：cell 缺省按"可换行"档画，占位/文本在框内顶对齐——网页的
+         * `<input>` 占位是竖居中的。钉死单行档让 NSTextFieldCell 把文字垂直居中
+         * （T414，快速添加条占位比参考高 3.75 CSS 的根因）。 */
+        [[field cell] setUsesSingleLineMode:YES];
+        [[field cell] setWraps:NO];
+        [[field cell] setScrollable:YES];
         v = field;
         break;
       }
@@ -12692,16 +12698,20 @@ int moonui_canvas_fill_polygon(moonui_ptr canvas, moonui_ptr points, int n,
 
 /* 度量与绘制共用的 attrs（MRC：返回的 dict 是 autoreleased，配池用）。 */
 static NSDictionary *moonui_canvas_text_attrs(int font_permille, int weight,
-                                              int64_t rgb, BOOL with_color) {
+                                              int64_t rgb, BOOL with_color,
+                                              int kern_permille) {
   NSFont *font = moonui_canvas_font(font_permille, weight);
+  NSMutableDictionary *attrs = [NSMutableDictionary dictionary];
+  attrs[NSFontAttributeName] = font;
   if (with_color) {
-    NSColor *color = moonui_native_srgb_color(rgb);
-    return @{
-      NSFontAttributeName: font,
-      NSForegroundColorAttributeName: color,
-    };
+    attrs[NSForegroundColorAttributeName] = moonui_native_srgb_color(rgb);
   }
-  return @{ NSFontAttributeName: font };
+  /* T414：带字距（letter-spacing）。`NSKernAttributeName` 单位是 pt（= CSS px），
+   * 负值逐字收紧推进宽度。kern_permille=0 时**不加键**，与既有路径逐位一致。 */
+  if (kern_permille != 0) {
+    attrs[NSKernAttributeName] = @((double)kern_permille / 1000.0);
+  }
+  return attrs;
 }
 
 int64_t moonui_canvas_measure_text(const char *utf8, int len,
@@ -12721,7 +12731,33 @@ int64_t moonui_canvas_measure_text(const char *utf8, int len,
     }
     as = [[NSAttributedString alloc] initWithString:s
                                          attributes:moonui_canvas_text_attrs(
-                                             font_permille, weight, 0, NO)];
+                                             font_permille, weight, 0, NO, 0)];
+    sz = [as size];
+    return ((int64_t)(NSInteger)(sz.width + 0.5) << 32) |
+           (int64_t)(NSInteger)(sz.height + 0.5);
+  }
+}
+
+int64_t moonui_canvas_measure_text_kern(const char *utf8, int len,
+                                        int font_permille, int weight,
+                                        int kern_permille) {
+  NSString *s;
+  NSAttributedString *as;
+  NSSize sz;
+  TRACE("canvas_measure_text_kern");
+  if (utf8 == 0 || len <= 0) {
+    return -1;
+  }
+  @autoreleasepool {
+    s = [[NSString alloc] initWithBytes:utf8 length:(NSUInteger)len
+                               encoding:NSUTF8StringEncoding];
+    if (s == nil) {
+      return -1;
+    }
+    as = [[NSAttributedString alloc] initWithString:s
+                                         attributes:moonui_canvas_text_attrs(
+                                             font_permille, weight, 0, NO,
+                                             kern_permille)];
     sz = [as size];
     return ((int64_t)(NSInteger)(sz.width + 0.5) << 32) |
            (int64_t)(NSInteger)(sz.height + 0.5);
@@ -12756,7 +12792,8 @@ int moonui_canvas_draw_text(moonui_ptr canvas, const char *utf8, int len,
     }
     as = [[NSAttributedString alloc] initWithString:s
                                          attributes:moonui_canvas_text_attrs(
-                                             font_permille, weight, rgb, YES)];
+                                             font_permille, weight, rgb, YES,
+                                             0)];
     ns_ctx = [NSGraphicsContext graphicsContextWithCGContext:c->ctx flipped:YES];
     if (ns_ctx == nil) {
       return -1;
@@ -12765,6 +12802,142 @@ int moonui_canvas_draw_text(moonui_ptr canvas, const char *utf8, int len,
     [NSGraphicsContext setCurrentContext:ns_ctx];
     [as drawWithRect:NSMakeRect((CGFloat)x, (CGFloat)y, (CGFloat)c->w, (CGFloat)c->h)
              options:NSStringDrawingUsesLineFragmentOrigin];
+    [NSGraphicsContext setCurrentContext:prev];
+  }
+  return 0;
+}
+
+int moonui_canvas_draw_text_kern(moonui_ptr canvas, const char *utf8, int len,
+                                 int x, int y, int font_permille, int weight,
+                                 int64_t rgb, int kern_permille) {
+  MoonuiCanvas *c = moonui_canvas_of(canvas);
+  NSString *s;
+  NSAttributedString *as;
+  NSGraphicsContext *ns_ctx;
+  NSGraphicsContext *prev;
+  TRACE("canvas_draw_text_kern");
+  if (c == 0 || utf8 == 0 || len <= 0) {
+    return -1;
+  }
+  if (c->backend == MOONUI_RENDER_METAL) {
+    return moonui_canvas_draw_text_metal(c, utf8, len, x, y, font_permille,
+                                         weight, rgb);
+  }
+  if (c->ctx == nil) {
+    return -1;
+  }
+  @autoreleasepool {
+    s = [[NSString alloc] initWithBytes:utf8 length:(NSUInteger)len
+                               encoding:NSUTF8StringEncoding];
+    if (s == nil) {
+      return -1;
+    }
+    as = [[NSAttributedString alloc] initWithString:s
+                                         attributes:moonui_canvas_text_attrs(
+                                             font_permille, weight, rgb, YES,
+                                             kern_permille)];
+    ns_ctx = [NSGraphicsContext graphicsContextWithCGContext:c->ctx flipped:YES];
+    if (ns_ctx == nil) {
+      return -1;
+    }
+    prev = [NSGraphicsContext currentContext];
+    [NSGraphicsContext setCurrentContext:ns_ctx];
+    [as drawWithRect:NSMakeRect((CGFloat)x, (CGFloat)y, (CGFloat)c->w, (CGFloat)c->h)
+             options:NSStringDrawingUsesLineFragmentOrigin];
+    [NSGraphicsContext setCurrentContext:prev];
+  }
+  return 0;
+}
+/* T416：多 run 连续排字。runs_blob 打包（每 run：int32 text_len(L) + text_len
+ * 字节 UTF-8 + int64 rgb(L) + int32 weight(L) + int32 kern_permille(L)）。
+ * 建成一段 NSMutableAttributedString 整行 drawWithRect——行内 CJK 顿号全宽、
+ * run 间自然推进（浏览器连续流的 AppKit 对应）。Metal 后端无多 run 字距槽，
+ * 退化用逐 run 回退路径（见 T416 注记；快照走 CG，不进这条）。 */
+int moonui_canvas_draw_text_runs(moonui_ptr canvas, const char *runs_blob,
+                                 int blob_len, int x, int y, int font_permille) {
+  MoonuiCanvas *c = moonui_canvas_of(canvas);
+  const unsigned char *p = (const unsigned char *)runs_blob;
+  int off = 0;
+  if (c == 0 || runs_blob == 0 || blob_len <= 0) {
+    return -1;
+  }
+  if (c->backend == MOONUI_RENDER_METAL) {
+    /* Metal 无多 run 字距槽：退化为逐 run 量宽、累计 x 画（行首顿号仍会压，
+     * 已知限制；快照/默认走 CG 不经过这里）。 */
+    int xoff = 0;
+    while (off + 4 <= blob_len) {
+      int32_t text_len = (int32_t)((uint32_t)p[off] | ((uint32_t)p[off + 1] << 8) |
+                                   ((uint32_t)p[off + 2] << 16) |
+                                   ((uint32_t)p[off + 3] << 24));
+      off += 4;
+      if (off + text_len + 8 + 4 + 4 > blob_len) { break; }
+      const char *tp = (const char *)(p + off);
+      off += text_len;
+      int64_t rgb = (int64_t)((uint64_t)p[off] | ((uint64_t)p[off + 1] << 8) |
+                              ((uint64_t)p[off + 2] << 16) |
+                              ((uint64_t)p[off + 3] << 24) |
+                              ((uint64_t)p[off + 4] << 32) |
+                              ((uint64_t)p[off + 5] << 40) |
+                              ((uint64_t)p[off + 6] << 48) |
+                              ((uint64_t)p[off + 7] << 56));
+      off += 8;
+      int32_t weight = (int32_t)((uint32_t)p[off] | ((uint32_t)p[off + 1] << 8) |
+                                 ((uint32_t)p[off + 2] << 16) |
+                                 ((uint32_t)p[off + 3] << 24));
+      off += 4;
+      int32_t kern = (int32_t)((uint32_t)p[off] | ((uint32_t)p[off + 1] << 8) |
+                               ((uint32_t)p[off + 2] << 16) |
+                               ((uint32_t)p[off + 3] << 24));
+      off += 4;
+      int64_t m = moonui_canvas_measure_text(tp, text_len, font_permille, weight);
+      if (m < 0) { continue; }
+      moonui_canvas_draw_text_metal(c, tp, text_len, x + xoff, y, font_permille,
+                                    weight, rgb);
+      xoff += (int)(m >> 32);
+    }
+    return 0;
+  }
+  if (c->ctx == nil) {
+    return -1;
+  }
+  @autoreleasepool {
+    NSMutableAttributedString *line = [[NSMutableAttributedString alloc] init];
+    while (off + 4 <= blob_len) {
+      int32_t text_len = (int32_t)((uint32_t)p[off] | ((uint32_t)p[off + 1] << 8) |
+                                   ((uint32_t)p[off + 2] << 16) |
+                                   ((uint32_t)p[off + 3] << 24));
+      off += 4;
+      if (off + text_len + 8 + 4 + 4 > blob_len) { break; }
+      NSString *s = [[NSString alloc] initWithBytes:(p + off) length:(NSUInteger)text_len
+                                           encoding:NSUTF8StringEncoding];
+      off += text_len;
+      int64_t rgb = (int64_t)((uint64_t)p[off] | ((uint64_t)p[off + 1] << 8) |
+                              ((uint64_t)p[off + 2] << 16) |
+                              ((uint64_t)p[off + 3] << 24) |
+                              ((uint64_t)p[off + 4] << 32) |
+                              ((uint64_t)p[off + 5] << 40) |
+                              ((uint64_t)p[off + 6] << 48) |
+                              ((uint64_t)p[off + 7] << 56));
+      off += 8;
+      int32_t weight = (int32_t)((uint32_t)p[off] | ((uint32_t)p[off + 1] << 8) |
+                                 ((uint32_t)p[off + 2] << 16) |
+                                 ((uint32_t)p[off + 3] << 24));
+      off += 4;
+      int32_t kern = (int32_t)((uint32_t)p[off] | ((uint32_t)p[off + 1] << 8) |
+                               ((uint32_t)p[off + 2] << 16) |
+                               ((uint32_t)p[off + 3] << 24));
+      off += 4;
+      if (s == nil) { continue; }
+      NSAttributedString *as = [[NSAttributedString alloc] initWithString:s
+        attributes:moonui_canvas_text_attrs(font_permille, weight, rgb, YES, kern)];
+      [line appendAttributedString:as];
+    }
+    NSGraphicsContext *ns_ctx = [NSGraphicsContext graphicsContextWithCGContext:c->ctx flipped:YES];
+    if (ns_ctx == nil) { return -1; }
+    NSGraphicsContext *prev = [NSGraphicsContext currentContext];
+    [NSGraphicsContext setCurrentContext:ns_ctx];
+    [line drawWithRect:NSMakeRect((CGFloat)x, (CGFloat)y, (CGFloat)c->w, (CGFloat)c->h)
+                options:NSStringDrawingUsesLineFragmentOrigin];
     [NSGraphicsContext setCurrentContext:prev];
   }
   return 0;

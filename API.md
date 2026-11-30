@@ -51,8 +51,8 @@ MoonUI 是 MoonBit 的 GUI 框架。本文件是**对外公开 API 的完整中�
 ## 1. 导入与别名
 
 ```moonbit
-import { "username/MoonUI/packages/moonui" }          // 默认别名 @moonui
-import { "username/MoonUI/packages/moonui-app" }       // 默认别名 @moonui-app
+import { "wangmingfa/MoonUI/packages/moonui" }          // 默认别名 @moonui
+import { "wangmingfa/MoonUI/packages/moonui-app" }       // 默认别名 @moonui-app
 ```
 
 - `@moonui` 是主包（`packages/moonui`）的默认别名，本文件所有 `Widget::xxx`、`App::xxx` 都住在它下面。
@@ -995,7 +995,7 @@ pub fn DrawList::translate(Self, dx, dy) -> Unit
 `packages/widgets`（`T107`）是建在 §6.7 之上的控件包，**只 import Core、不碰任何后端**——所以同一份配方在原生后端、自绘后端、mock 上都成立。包里的控件各自持有一份可变状态，`set_*` 改完立刻 `repaint()`（不需要你手动重画）。
 
 ```moonbit
-import { "username/MoonUI/packages/widgets" }
+import { "wangmingfa/MoonUI/packages/widgets" }
 
 // 环形进度：0..1，中心自动显示百分比（label="" 时）
 let ring = @widgets.ProgressRing(b, 0.42, size=96.0, thickness=8.0)

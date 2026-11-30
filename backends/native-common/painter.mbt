@@ -231,6 +231,82 @@ pub impl @canvas-common.Painter for CanvasPainter with fn text(
 }
 
 ///|
+pub impl @canvas-common.Painter for CanvasPainter with fn text_tabular(
+  self,
+  text,
+  x,
+  y,
+  size,
+  bold,
+  rgb,
+) -> Unit raise @moonui.UiError {
+  // 等宽数字（`T419`）：按 @canvas-common.tabular_runs 分段逐段画——数字段的
+  // 推进按 "0" 的宽拉齐，非数字段照自己的自然宽。段内仍是一整段交给平台排，
+  // 不把中文与拉丁的字距拆到平台之外（规则见 tabular.mbt 的段注）。
+  let phys = size * self.scale
+  let (zero_w, _) = canvas_measure_text("0", phys, bold~)
+  let mut cx = x
+  for run in @canvas-common.tabular_runs(text) {
+    let seg = run.0
+    canvas_draw_text(
+      self.canvas,
+      seg,
+      self.px(cx),
+      self.px(y),
+      phys,
+      bold~,
+      rgb~,
+    )
+    let (seg_w, _) = canvas_measure_text(seg, phys, bold~)
+    // 推进是物理量，除回逻辑再继续累
+    cx = cx +
+      @canvas-common.tabular_run_advance(run, zero_w, seg_w) / self.scale
+  }
+}
+
+///|
+pub impl @canvas-common.Painter for CanvasPainter with fn text_kern(
+  self,
+  text,
+  x,
+  y,
+  size,
+  bold,
+  rgb,
+  kern,
+) -> Unit raise @moonui.UiError {
+  canvas_draw_text_kern(
+    self.canvas,
+    text,
+    self.px(x),
+    self.px(y),
+    size * self.scale,
+    kern * self.scale,
+    bold~,
+    rgb~,
+  )
+}
+
+///|
+pub impl @canvas-common.Painter for CanvasPainter with fn text_runs(
+  self,
+  runs,
+  x,
+  y,
+  size,
+) -> Unit raise @moonui.UiError {
+  // kern 与 `text_kern` 同口径：CSS px → 物理 px（乘 scale）再进 ABI。
+  let scaled = runs.map(fn(r) { (r.0, r.1, r.2, r.3 * self.scale) })
+  canvas_draw_text_runs(
+    self.canvas,
+    scaled,
+    self.px(x),
+    self.px(y),
+    size * self.scale,
+  )
+}
+
+///|
 pub impl @canvas-common.Painter for CanvasPainter with fn measure_text(
   self,
   text,
@@ -239,6 +315,17 @@ pub impl @canvas-common.Painter for CanvasPainter with fn measure_text(
 ) -> (Double, Double) raise @moonui.UiError {
   let (w, h) = canvas_measure_text(text, size * self.scale, bold~)
   // 物理量除回逻辑，配方的账本仍是逻辑像素
+  (w / self.scale, h / self.scale)
+}
+
+///|
+pub impl @canvas-common.Painter for CanvasPainter with fn measure_text_tabular(
+  self,
+  text,
+  size,
+  bold,
+) -> (Double, Double) raise @moonui.UiError {
+  let (w, h) = canvas_measure_text_tabular(text, size * self.scale, bold~)
   (w / self.scale, h / self.scale)
 }
 

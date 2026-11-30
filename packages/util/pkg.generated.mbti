@@ -1,5 +1,5 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "username/MoonUI/packages/util"
+package "wangmingfa/MoonUI/packages/util"
 
 // Values
 pub fn is_all_digits(String) -> Bool

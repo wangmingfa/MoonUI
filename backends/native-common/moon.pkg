@@ -1,10 +1,10 @@
 import {
-  "username/MoonUI/packages/moonui",
-  "username/MoonUI/backends/canvas-common",
-  "username/MoonUI/backends/native-abi",
+  "wangmingfa/MoonUI/packages/moonui",
+  "wangmingfa/MoonUI/backends/canvas-common",
+  "wangmingfa/MoonUI/backends/native-abi",
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/buffer",
-  "username/MoonUI/packages/platform-services",
+  "wangmingfa/MoonUI/packages/platform-services",
 }
 
 warnings = "-unused_package"

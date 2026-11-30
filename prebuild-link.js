@@ -800,7 +800,7 @@ if (osName === "macos" || osName === "windows" || osName === "linux") {
       flags = [flags, "-lm", "-Wl,--gc-sections"].filter(Boolean).join(" ")
     }
     linkConfigs.push({
-      package: "username/MoonUI/backends/native-common",
+      package: "wangmingfa/MoonUI/backends/native-common",
       // 顺序是**契约**，不是风格：adapter 静态库必须排在它依赖的系统库之前。
       // GNU ld 单遍扫描，`-lgtk-4` 若排在 adapter 前面，扫描到它时还没有任何
       // 未定义符号指向它，它的符号就不进解析表（Ubuntu 默认还带 --as-needed，

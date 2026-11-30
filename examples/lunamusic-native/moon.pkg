@@ -1,7 +1,7 @@
 import {
-  "username/MoonUI/packages/moonui-app",
-  "username/MoonUI/examples/lunamusic-shell",
-  "username/MoonUI/examples/lunamusic-host",
+  "wangmingfa/MoonUI/packages/moonui-app",
+  "wangmingfa/MoonUI/examples/lunamusic-shell",
+  "wangmingfa/MoonUI/examples/lunamusic-host",
 }
 
 pkgtype(kind: "executable")

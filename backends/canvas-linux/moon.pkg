@@ -1,5 +1,5 @@
 import {
-  "username/MoonUI/backends/canvas-shared",
+  "wangmingfa/MoonUI/backends/canvas-shared",
 }
 
 warnings = "-unused_package"

@@ -1,6 +1,6 @@
 import {
-  "username/MoonUI/examples/lunamusic",
-  "username/MoonUI/backends/native-common",
+  "wangmingfa/MoonUI/examples/lunamusic",
+  "wangmingfa/MoonUI/backends/native-common",
 }
 
 // T253：lunamusic 的 native 边缘包——共享装配壳（../lunamusic-shell）不再

@@ -1,9 +1,9 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "username/MoonUI/backends/native-abi"
+package "wangmingfa/MoonUI/backends/native-abi"
 
 import {
   "moonbitlang/core/debug",
-  "username/MoonUI/packages/moonui",
+  "wangmingfa/MoonUI/packages/moonui",
 }
 
 // Values

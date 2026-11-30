@@ -1,8 +1,8 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "username/MoonUI/packages/platform-services"
+package "wangmingfa/MoonUI/packages/platform-services"
 
 import {
-  "username/MoonUI/packages/moonui",
+  "wangmingfa/MoonUI/packages/moonui",
 }
 
 // Values

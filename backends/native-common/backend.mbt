@@ -1991,6 +1991,17 @@ pub impl @moonui.Backend for NativeBackend with fn measure_text(
 }
 
 ///|
+pub impl @moonui.Backend for NativeBackend with fn measure_text_tabular(
+  self,
+  text,
+  size,
+  bold,
+) -> (Double, Double) raise @moonui.UiError {
+  self.check_initialized()
+  canvas_measure_text_tabular(text, size, bold~)
+}
+
+///|
 /// §14：控件的 NSView 直接挂进窗口的 contentView，原生容器布局不参与。
 /// 这里只管挂接，矩形由 `set_widget_bounds` 在 Core 布局算完后单独给。
 pub impl @moonui.Backend for NativeBackend with fn attach_widget(

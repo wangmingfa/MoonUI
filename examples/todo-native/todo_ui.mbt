@@ -175,6 +175,41 @@ fn[B : @moonui.Backend] ico_click(
 }
 
 ///|
+/// T423：一枚可点的自绘面（`ico_click` 的面板版本——整块可点，不是图标）。
+fn[B : @moonui.Backend] ico_click_face(
+  b : B,
+  w : Double,
+  h : Double,
+  paint : (@moonui.DrawList, @moonui.PaintEnv) -> Unit,
+  f : () -> Unit raise @moonui.UiError,
+) -> @moonui.Widget[B] raise @moonui.UiError {
+  let wg = face(b, w, h, paint)
+  let _ = wg.on_click(fn() raise @moonui.UiError { f() })
+  wg
+}
+
+///|
+/// T423：一枚可点的弱字标签（侧栏「个人」工作区名）。悬停给一点浅底。
+fn[B : @moonui.Backend] ghost_click_label(
+  b : B,
+  s : String,
+  c : Int32,
+  size : Double,
+  f : () -> Unit raise @moonui.UiError,
+) -> @moonui.Widget[B] raise @moonui.UiError {
+  let l = @moonui.Widget::label(b, s).foreground(cx(c)).font_size(size)
+  let p = @moonui.Widget::padding(
+    b,
+    @moonui.EdgeInsets::symmetric(1.0, 3.0),
+    @moonui.Widget::row(b, 0.0, [l]).cross_align(@moonui.CrossAlign::Center),
+  )
+  let _ = p.set_style(Some(@moonui.style(radius=Some(4.0))))
+  let _ = p.set_hover_style(Some(@moonui.style(background=Some(cx(0xF1F3F5)))))
+  let _ = p.on_click(fn() raise @moonui.UiError { f() })
+  p
+}
+
+///|
 /// 圆角 + 底色的行块（侧栏条目 / 任务行 / 分组头），可带悬停底色。
 fn[B : @moonui.Backend] padrow(
   b : B,
@@ -275,11 +310,13 @@ fn[B : @moonui.Backend] fbtn(
 }
 
 ///|
-/// 一枚小链接（分组头右侧的"全部移至今天 / 重新安排…"）。
-fn[B : @moonui.Backend] ghostlink(
+/// T414：可点的幽灵链接（分组头「全部移至今天」/「重新安排…」、侧栏「全部」）。
+/// 与 `ghostlink` 同一副皮，多挂一个点击回调。
+fn[B : @moonui.Backend] ghostlink_click(
   b : B,
   s : String,
   c : Int32,
+  f : () -> Unit raise @moonui.UiError,
 ) -> @moonui.Widget[B] raise @moonui.UiError {
   let l = @moonui.Widget::label(b, s)
     .foreground(cx(c))
@@ -292,6 +329,31 @@ fn[B : @moonui.Backend] ghostlink(
   )
   let _ = p.set_style(Some(@moonui.style(radius=Some(7.0))))
   let _ = p.set_hover_style(Some(@moonui.style(background=Some(cx(0xF1F3F5)))))
+  let _ = p.on_click(fn() raise @moonui.UiError { f() })
+  p
+}
+
+///|
+/// T423：侧栏组头的一枚小幽灵钮（「全部项目」「在侧边栏中查找」「新建标签」…）。
+/// 12 号弱字 + 小内缩，压在 22px 组头行里不顶高。
+fn[B : @moonui.Backend] head_btn(
+  b : B,
+  s : String,
+  c : Int32,
+  f : () -> Unit raise @moonui.UiError,
+) -> @moonui.Widget[B] raise @moonui.UiError {
+  let l = @moonui.Widget::label(b, s)
+    .foreground(cx(c))
+    .font_size(12.0)
+    .font_weight(@moonui.FontWeight::Medium)
+  let p = @moonui.Widget::padding(
+    b,
+    @moonui.EdgeInsets::symmetric(2.0, 7.0),
+    @moonui.Widget::row(b, 0.0, [l]).cross_align(@moonui.CrossAlign::Center),
+  )
+  let _ = p.set_style(Some(@moonui.style(radius=Some(5.0))))
+  let _ = p.set_hover_style(Some(@moonui.style(background=Some(cx(0xF1F3F5)))))
+  let _ = p.on_click(fn() raise @moonui.UiError { f() })
   p
 }
 
@@ -301,20 +363,29 @@ pub fn[B : @moonui.Backend] banner(
   b : B,
   p : Palette,
   w : Double,
+  on_more : () -> Unit raise @moonui.UiError,
+  on_help : () -> Unit raise @moonui.UiError,
+  on_close : () -> Unit raise @moonui.UiError,
 ) -> @moonui.Widget[B] raise @moonui.UiError {
   let msg = @moonui.Widget::label(
       b, "演示：私人沙盒，闲置 2 小时后自动删除。请勿存储任何个人隐私内容。",
     )
     .foreground(cx(p.info_text))
     .font_size(13.0)
-  // 右端：了解更多（主色）+ 帮助 + 关闭
+  // 右端：了解更多（主色）+ 帮助 + 关闭。T414：三处都接了——原先只是画着。
   let more = @moonui.Widget::label(b, "了解更多")
     .foreground(cx(p.accent))
     .font_size(13.0)
     .font_weight(@moonui.FontWeight::Medium)
-  let help = ico(b, "help", 16.0, 0.0, 0.0, 16.0, p.muted)
-  let close = ico(b, "close", 16.0, 0.0, 0.0, 16.0, p.muted)
-  let r = @moonui.Widget::row(b, 8.0, [msg, gap(b), more, help, close]).cross_align(
+  let more_p = @moonui.Widget::panel(b, more)
+  let _ = more_p.set_style(Some(@moonui.style(radius=Some(4.0))))
+  let _ = more_p.set_hover_style(
+    Some(@moonui.style(background=Some(cx(0xDCE7FE)))),
+  )
+  let _ = more_p.on_click(fn() raise @moonui.UiError { on_more() })
+  let help = ico_click(b, "help", 16.0, 0.0, 0.0, 16.0, p.muted, on_help)
+  let close = ico_click(b, "close", 16.0, 0.0, 0.0, 16.0, p.muted, on_close)
+  let r = @moonui.Widget::row(b, 8.0, [msg, gap(b), more_p, help, close]).cross_align(
     @moonui.CrossAlign::Center,
   )
   let body = @moonui.Widget::padding(
@@ -338,7 +409,14 @@ pub fn[B : @moonui.Backend] sidebar(
   h : Double,
   dests : Array[Dest],
   groups : Array[SideGroup],
+  st : SideState,
   on_pick : (String) -> Unit raise @moonui.UiError,
+  on_mode : (String) -> Unit raise @moonui.UiError,
+  on_more : () -> Unit raise @moonui.UiError,
+  on_all : () -> Unit raise @moonui.UiError,
+  on_add : () -> Unit raise @moonui.UiError,
+  on_feedback : () -> Unit raise @moonui.UiError,
+  on_row_menu : (String) -> Unit raise @moonui.UiError,
 ) -> @moonui.Widget[B] raise @moonui.UiError {
   let w = 256.0
   let rw = 232.0 // 行宽（左右各留 12px）
@@ -357,21 +435,28 @@ pub fn[B : @moonui.Backend] sidebar(
         Some(210.0),
         None,
         @moonui.Widget::row(b, 8.0, [
-          face(b, 20.0, 20.0, fn(dl, env) {
-            // T412：徽章底是 sunken（参考量得 (242,243,245)），不是纯白——原先铺 surface
-            // 白，量出来是一枚比参考亮得多的小方块。
-            dl.fill_rect(0.5, 0.5, 19.0, 19.0, radius=5.0, rgb=p.sunken)
-            outline(dl, env, 5.0, p.border)
-            let (tw, _th) = env.measure_text("个", 13.0, false)
-            dl.text("个", (20.0 - tw) / 2.0, 3.0, size=13.0, rgb=p.strong)
-          }),
-          @moonui.Widget::label(b, "个人")
-          .foreground(cx(p.strong))
-          .font_size(13.0)
-          .font_weight(@moonui.FontWeight::Medium),
+          // T423：「工作区：个人」原先整块死着（点了没反应）；现在徽章 + 名字
+          // 都可点——唤提醒条当"工作区切换"回执（复刻件没有多工作区）。
+          ico_click_face(
+            b,
+            20.0,
+            20.0,
+            fn(dl, env) {
+              // T412：徽章底是 sunken（参考量得 (242,243,245)），不是纯白——原先铺 surface
+              // 白，量出来是一枚比参考亮得多的小方块。
+              dl.fill_rect(0.5, 0.5, 19.0, 19.0, radius=5.0, rgb=p.sunken)
+              outline(dl, env, 5.0, p.border)
+              let (tw, _th) = env.measure_text("个", 13.0, false)
+              dl.text("个", (20.0 - tw) / 2.0, 3.0, size=13.0, rgb=p.strong)
+            },
+            on_feedback,
+          ),
+          ghost_click_label(b, "个人", p.strong, 13.0, on_feedback),
           gap(b),
-          ico(b, "chevron_down", 16.0, 0.0, 0.0, 16.0, p.faint),
-          ico(b, "search", 16.0, 0.0, 0.0, 16.0, p.muted),
+          // T414：空间切换行的下拉箭头与搜索原先只是画着；现在箭头开"更多"档、
+          // 搜索把光标送进快速添加条（复刻件没有独立搜索浮层，先给回执）。
+          ico_click(b, "chevron_down", 16.0, 0.0, 0.0, 16.0, p.faint, on_more),
+          ico_click(b, "search", 16.0, 0.0, 0.0, 16.0, p.muted, on_add),
         ]).cross_align(@moonui.CrossAlign::Center),
       ),
     ),
@@ -383,6 +468,7 @@ pub fn[B : @moonui.Backend] sidebar(
   let seg = fn(
     name : String,
     on : Bool,
+    key : String,
   ) -> @moonui.Widget[B] raise @moonui.UiError {
     let l = @moonui.Widget::label(b, name)
       .foreground(cx(if on { p.strong } else { p.muted }))
@@ -402,11 +488,13 @@ pub fn[B : @moonui.Backend] sidebar(
         ),
       ),
     )
+    // T414：分段控件原先写死（任务恒真、笔记恒假）；现在按 `st.mode` 走，点它切换。
+    let _ = pl.on_click(fn() raise @moonui.UiError { on_mode(key) })
     @moonui.Widget::sized(b, Some(113.0), Some(24.0), pl)
   }
   let tabs = @moonui.Widget::row(b, 0.0, [
-    seg("任务", true),
-    seg("笔记", false),
+    seg("任务", st.mode == "tasks", "tasks"),
+    seg("笔记", st.mode == "notes", "notes"),
   ]).cross_align(@moonui.CrossAlign::Center)
   // T412：分段框实测外沿 y178..238（30 CSS，含上下各 1px 描边），内腔 28 CSS、
   // 白色活跃滑块 24 CSS（y184..231）。原先按 32/26/3 铺，整框高 4 CSS、滑块高 2。
@@ -415,28 +503,28 @@ pub fn[B : @moonui.Backend] sidebar(
   // T412：分段框底与"添加任务"行之间只留 4（pitch 实测 78 设备行 = 39 CSS，
   // 分段框 30 + 列间距 2 + 4 = 36，再加添加行的半高 16 落到 52… 逐段顶到参考）。
   kids.push(blank(b, rw, 4.0))
-  // —— 添加任务入口
-  kids.push(
-    padrow(
-      b,
-      rw,
-      32.0,
-      p.canvas,
-      7.0,
-      @moonui.Widget::row(b, 8.0, [
-        face(b, 20.0, 20.0, fn(dl, _env) {
-          dl.fill_rect(2.0, 2.0, 16.0, 16.0, radius=8.0, rgb=p.accent)
-          dl.line(10.0, 6.0, 10.0, 14.0, rgb=0xFFFFFF, width=1.6)
-          dl.line(6.0, 10.0, 14.0, 10.0, rgb=0xFFFFFF, width=1.6)
-        }),
-        @moonui.Widget::label(b, "添加任务")
-        .foreground(cx(p.muted))
-        .font_size(13.0),
-        gap(b),
-      ]).cross_align(@moonui.CrossAlign::Center),
-      hover=Some(p.hover),
-    ),
+  // —— 添加任务入口（T414：点它 = 把光标送进快速添加条，网页那一档）
+  let add_row = padrow(
+    b,
+    rw,
+    32.0,
+    p.canvas,
+    7.0,
+    @moonui.Widget::row(b, 8.0, [
+      face(b, 20.0, 20.0, fn(dl, _env) {
+        dl.fill_rect(2.0, 2.0, 16.0, 16.0, radius=8.0, rgb=p.accent)
+        dl.line(10.0, 6.0, 10.0, 14.0, rgb=0xFFFFFF, width=1.6)
+        dl.line(6.0, 10.0, 14.0, 10.0, rgb=0xFFFFFF, width=1.6)
+      }),
+      @moonui.Widget::label(b, "添加任务")
+      .foreground(cx(p.muted))
+      .font_size(13.0),
+      gap(b),
+    ]).cross_align(@moonui.CrossAlign::Center),
+    hover=Some(p.hover),
   )
+  let _ = add_row.on_click(fn() raise @moonui.UiError { on_add() })
+  kids.push(add_row)
   // —— 目的地条目
   let row_of = fn(
     d : Dest,
@@ -553,7 +641,35 @@ pub fn[B : @moonui.Backend] sidebar(
         })
       None => gap(b)
     }
-    let wgt = @moonui.Widget::row(b, 8.0, [lead, lbl, shared, gap(b), tail]).cross_align(
+    // T423：整行可点导航收到**导航区**（图标 + 名字）上；行尾「⋯」是独立子件，不与
+    // 导航区双触发（框架没有 stop-propagation，可点子件放进整行可点里会双触发
+    // 导航+菜单——这是 T414 后一直留着的侧栏行尾「⋯」缺口，现按"导航区 / 菜单钮"
+    // 拆开）。收藏夹 / 项目行带「⋯」，悬停才出现（网页 `group-hover` 同一档）。
+    let has_menu = is_col || is_proj
+    // 导航区 = 图标 + 名字 + 共享 + 条目数（收藏夹的计数也在导航区；项目的 tail 是
+    // expand spacer、让导航区撑满、把「⋯」推到右端）。
+    let nav = @moonui.Widget::row(b, 8.0, [lead, lbl, shared, tail]).cross_align(
+      @moonui.CrossAlign::Center,
+    )
+    let _ = nav.on_bubble(
+      fn(ev) {
+        match ev {
+          @moonui.Click(_, _) => true
+          _ => false
+        }
+      },
+      fn(_) raise @moonui.UiError { on_pick(d.key) },
+    )
+    let dots = if has_menu {
+      let dd = ico_click(b, "dots", 20.0, 2.0, 2.0, 16.0, p.faint, fn() raise @moonui.UiError {
+        on_row_menu(d.key)
+      })
+      let _ = dd.set_visible(false)
+      dd
+    } else {
+      gap(b)
+    }
+    let wgt = @moonui.Widget::row(b, 8.0, [nav, gap(b), dots]).cross_align(
       @moonui.CrossAlign::Center,
     )
     let wrow = padrow(
@@ -569,14 +685,22 @@ pub fn[B : @moonui.Backend] sidebar(
       @moonui.Widget::padding(b, @moonui.EdgeInsets::symmetric(0.0, 8.0), wgt),
       hover=Some(p.hover),
     )
+    // T423：悬停进出翻「⋯」显隐（导航区 / 菜单钮拆开后，行本身的 Click 已交回 nav）。
     let _ = wrow.on_bubble(
       fn(ev) {
         match ev {
-          @moonui.Click(_, _) => true
+          @moonui.MouseEnter(_) => true
+          @moonui.MouseLeave(_) => true
           _ => false
         }
       },
-      fn(_) raise @moonui.UiError { on_pick(d.key) },
+      fn(ev) raise @moonui.UiError {
+        match ev {
+          @moonui.MouseEnter(_) => if has_menu { dots.set_visible(true) }
+          @moonui.MouseLeave(_) => dots.set_visible(false)
+          _ => ()
+        }
+      },
     )
     wrow
   }
@@ -587,7 +711,21 @@ pub fn[B : @moonui.Backend] sidebar(
     let show_count = g.name != "项目"
     let hk : Array[@moonui.Widget[B]] = []
     if chev {
-      hk.push(ico(b, "chevron_down", 12.0, 1.0, 1.0, 10.0, p.faint))
+      // T414：组头的 chevron / 「全部」原先只是画着；现在都走"全部"那一档（收/展）。
+      let ch = ico_click(
+        b,
+        "chevron_down",
+        12.0,
+        1.0,
+        1.0,
+        10.0,
+        p.faint,
+        on_all,
+      )
+      let _ = ch.set_hover_style(
+        Some(@moonui.style(background=Some(cx(p.sunken)), radius=Some(4.0))),
+      )
+      hk.push(ch)
     }
     hk.push(
       @moonui.Widget::label(b, g.name)
@@ -603,8 +741,22 @@ pub fn[B : @moonui.Backend] sidebar(
       )
     }
     hk.push(gap(b))
+    // T423：网页组头还有一组动作钮——项目：全部项目 / 在侧边栏中查找 /
+    // 添加或折叠项目；标签：全部标签（≈「全部」链接）+ 新建标签；视图：全部视图
+    // （≈「全部」链接）。全部接真实档：「全部项目/全部标签/全部视图」走「全部」
+    // 收/展（`on_all`），其余唤提醒条当回执（`on_feedback`）。原先组头只有
+    // chevron + 名字，右侧全空（点了没反应）。
+    match g.name {
+      "项目" => {
+        hk.push(head_btn(b, "全部项目", p.muted, on_all))
+        hk.push(head_btn(b, "在侧边栏中查找", p.muted, on_feedback))
+        hk.push(head_btn(b, "添加或折叠项目", p.muted, on_all))
+      }
+      "标签" => hk.push(head_btn(b, "新建标签", p.muted, on_feedback))
+      _ => ()
+    }
     match g.link {
-      Some(ln) => hk.push(ghostlink(b, ln, p.muted))
+      Some(ln) => hk.push(ghostlink_click(b, ln, p.muted, on_all))
       None => hk.push(gap(b))
     }
     @moonui.Widget::row(b, 6.0, hk).cross_align(@moonui.CrossAlign::Center)
@@ -614,26 +766,35 @@ pub fn[B : @moonui.Backend] sidebar(
   for i in 0..<min(4, n) {
     kids.push(row_of(dests[i], 32.0))
   }
-  // —— "更多" 折叠行（日历 与 收藏夹 之间）
-  kids.push(
-    padrow(
-      b,
-      rw,
-      32.0,
-      p.canvas,
-      7.0,
-      @moonui.Widget::row(b, 8.0, [
-        face(b, 20.0, 20.0, fn(dl, _env) {
-          glyph(dl, "chevron_right", 2.0, 2.0, 16.0, p.faint)
-        }),
-        @moonui.Widget::label(b, "更多")
-        .foreground(cx(p.muted))
-        .font_size(13.0),
-        gap(b),
-      ]).cross_align(@moonui.CrossAlign::Center),
-      hover=Some(p.hover),
-    ),
+  // —— "更多" 折叠行（日历 与 收藏夹 之间）。T414：原先只是画着，点它开"更多"档。
+  let more_row = padrow(
+    b,
+    rw,
+    32.0,
+    p.canvas,
+    7.0,
+    @moonui.Widget::row(b, 8.0, [
+      face(b, 20.0, 20.0, fn(dl, _env) {
+        glyph(
+          dl,
+          if st.more_on {
+            "chevron_down"
+          } else {
+            "chevron_right"
+          },
+          2.0,
+          2.0,
+          16.0,
+          p.faint,
+        )
+      }),
+      @moonui.Widget::label(b, "更多").foreground(cx(p.muted)).font_size(13.0),
+      gap(b),
+    ]).cross_align(@moonui.CrossAlign::Center),
+    hover=Some(p.hover),
   )
+  let _ = more_row.on_click(fn() raise @moonui.UiError { on_more() })
+  kids.push(more_row)
   // —— 分组（收藏夹 / 项目）：先画前两组。Work 行是唯一 dim 行（紧凑），挪到下方
   // 全宽区（与全宽分隔线叠画），这里跳过。
   let ngroups = groups.length()
@@ -653,12 +814,15 @@ pub fn[B : @moonui.Backend] sidebar(
     // T412：组头与首个条目之间只留 1——参考 pitch 66.5 设备行（组头 22 + 列间距
     // 2 + 1 + 2 = 27 CSS… 原先写 6，每组多补 10 设备行，三四个条目累计就肉眼可见）。
     kids.push(blank(b, rw, 1.0))
-    for idx in g.rows {
-      if idx < n {
-        if dests[idx].dim {
-          () // Work：挪到下半区全宽段（紧凑行 + 全宽分隔线）
-        } else {
-          kids.push(row_of(dests[idx], 32.0))
+    // T414：「全部」链接点了收起组里的条目（再点展开）。
+    if st.all_on {
+      for idx in g.rows {
+        if idx < n {
+          if dests[idx].dim {
+            () // Work：挪到下半区全宽段（紧凑行 + 全宽分隔线）
+          } else {
+            kids.push(row_of(dests[idx], 32.0))
+          }
         }
       }
     }
@@ -697,28 +861,24 @@ pub fn[B : @moonui.Backend] sidebar(
   )
   bk.push(blank(b, rw, 4.5))
   bk.push(@moonui.Widget::stack(b, [hpad(b, work_row), divider_ov]))
-  bk.push(
-    hpad(
-      b,
-      padrow(
-        b,
-        rw,
-        32.0,
-        p.canvas,
-        7.0,
-        @moonui.Widget::row(b, 8.0, [
-          face(b, 20.0, 20.0, fn(dl, _env) {
-            glyph(dl, "chevron_right", 2.0, 2.0, 16.0, p.faint)
-          }),
-          @moonui.Widget::label(b, "日程")
-          .foreground(cx(p.muted))
-          .font_size(13.0),
-          gap(b),
-        ]).cross_align(@moonui.CrossAlign::Center),
-        hover=Some(p.hover),
-      ),
-    ),
+  // T414：日程行原先只是画着；现在点它 = 开"更多"档（复刻件没有日历页，先给回执）。
+  let cal_row = padrow(
+    b,
+    rw,
+    32.0,
+    p.canvas,
+    7.0,
+    @moonui.Widget::row(b, 8.0, [
+      face(b, 20.0, 20.0, fn(dl, _env) {
+        glyph(dl, "chevron_right", 2.0, 2.0, 16.0, p.faint)
+      }),
+      @moonui.Widget::label(b, "日程").foreground(cx(p.muted)).font_size(13.0),
+      gap(b),
+    ]).cross_align(@moonui.CrossAlign::Center),
+    hover=Some(p.hover),
   )
+  let _ = cal_row.on_click(fn() raise @moonui.UiError { on_more() })
+  bk.push(hpad(b, cal_row))
   // —— 底部账号区
   // T412：日程→账号 pitch 实测 81.5 设备行（40.75 CSS），账号→OpenTodo dev 88.5 设备行。
   // 头像改 24 CSS 浅薰衣草底 (227,231,253) + 深紫 "AD"（参考量得 (73,29,120)）。
@@ -729,64 +889,87 @@ pub fn[B : @moonui.Backend] sidebar(
   // 圆点 7.5 accent、中心 (231.75, 639.75)。本行画成一张 232×34 的面（内容 x12 起，
   // 内部 x0 = 侧栏 x12），徽章上探、其余元素在面内绝对摆位——row 会因徽章上探把行高
   // 顶高、cross_align 让头像/文字偏移，这里绕开。
-  bk.push(
-    hpad(
-      b,
-      face(b, 232.0, 34.0, fn(dl, env) {
-        dl.fill_rect(6.0, 10.0, 24.0, 24.0, radius=12.0, rgb=0xE3E7FD)
-        let (aw, ah) = env.measure_text("AD", 10.8, true)
-        dl.text(
-          "AD",
-          6.0 + (24.0 - aw) / 2.0,
-          10.0 + (24.0 - ah) / 2.0,
-          size=10.8,
-          bold=true,
-          rgb=0x491D78,
-        )
-        dl.text("Alex Demo", 36.5, 14.25, size=13.0, rgb=p.faint)
-        glyph(dl, "bell", 176.4, 16.3, 14.7, p.muted)
-        badge(dl, env, "2", 15.5, p.accent, 0xFFFFFF, 192.0, 0.0)
-        dot(dl, 219.75, 21.75, 3.75, p.accent)
-      }),
-    ),
-  )
-  bk.push(blank(b, rw, 12.75))
-  bk.push(
-    hpad(
-      b,
-      @moonui.Widget::row(b, 6.0, [
-        ico(b, "logo", 14.0, 0.0, 0.0, 14.0, p.muted),
-        @moonui.Widget::label(b, "OpenTodo dev")
-        .foreground(cx(p.muted))
-        .font_size(12.5),
-        gap(b),
-      ]).cross_align(@moonui.CrossAlign::Center),
-    ),
-  )
-  // —— 分组（标签 / 视图）：画在后两组（网页在 OpenTodo dev 之下，折叠进滚动区）
-  for i in 2..<ngroups {
-    let g = groups[i]
-    bk.push(blank(b, rw, 7.0))
-    let head = mk_head(g)
-    let head_box = @moonui.Widget::padding(
-      b,
-      @moonui.EdgeInsets::symmetric(8.0, 8.0),
-      head,
+  // T414：账号行原先只是画着（铃 / 徽章都在面上）；点它 = 唤提醒条当"通知中心"回执。
+  let acct = face(b, 232.0, 34.0, fn(dl, env) {
+    dl.fill_rect(6.0, 10.0, 24.0, 24.0, radius=12.0, rgb=0xE3E7FD)
+    let (aw, ah) = env.measure_text("AD", 10.8, true)
+    dl.text(
+      "AD",
+      6.0 + (24.0 - aw) / 2.0,
+      10.0 + (24.0 - ah) / 2.0,
+      size=10.8,
+      bold=true,
+      rgb=0x491D78,
     )
-    bk.push(hpad(b, @moonui.Widget::sized(b, Some(rw), Some(24.0), head_box)))
-    bk.push(blank(b, rw, 6.0))
-    for idx in g.rows {
-      if idx < n {
-        bk.push(hpad(b, row_of(dests[idx], 32.0)))
+    dl.text("Alex Demo", 36.5, 14.25, size=13.0, rgb=p.faint)
+    glyph(dl, "bell", 176.4, 16.3, 14.7, p.muted)
+    badge(dl, env, "2", 15.5, p.accent, 0xFFFFFF, 192.0, 0.0)
+    dot(dl, 219.75, 21.75, 3.75, p.accent)
+  })
+  let _ = acct.on_click(fn() raise @moonui.UiError { on_feedback() })
+  bk.push(hpad(b, acct))
+  // T422：原 12.75 的空白 + dev_p 底内边距 4 让内容高出视口 ~8 CSS（常驻滚动条）。
+  // 参考侧栏收在 OpenTodo dev 行（装得下）；各减 4 CSS 让内容回到视口内、滚动条
+  // 消失，dev 行位置仍贴近参考。见 T422 条目。
+  bk.push(blank(b, rw, 8.75))
+  // T414：OpenTodo dev 行原先只是画着；点它 = 唤提醒条当回执（复刻件没有工作区切换页）。
+  let dev_row = @moonui.Widget::row(b, 6.0, [
+    ico(b, "logo", 14.0, 0.0, 0.0, 14.0, p.muted),
+    @moonui.Widget::label(b, "OpenTodo dev")
+    .foreground(cx(p.muted))
+    .font_size(12.5),
+    gap(b),
+  ]).cross_align(@moonui.CrossAlign::Center)
+  let dev_p = @moonui.Widget::padding(
+    b,
+    // T422：底内边距 4→0（上面空白已各减 4 CSS），内容不再超出视口。
+    @moonui.EdgeInsets::{ top: 4.0, end: 6.0, bottom: 0.0, start: 6.0, },
+    dev_row,
+  )
+  let _ = dev_p.set_style(Some(@moonui.style(radius=Some(6.0))))
+  let _ = dev_p.set_hover_style(
+    Some(@moonui.style(background=Some(cx(p.sunken)))),
+  )
+  let _ = dev_p.on_click(fn() raise @moonui.UiError { on_feedback() })
+  bk.push(hpad(b, dev_p))
+  // —— 分组（标签 / 视图）：T422——参考的侧栏**没有**这两组（内容收在 OpenTodo dev
+  // 行、装得下不滚，无滚动条）；本端原先无条件下画在 dev 之下、把内容顶出视口 ~38
+  // 设备、多出一条参考没有的常驻滚动条（轨道 x484..509 + 拇指 y94..129）。参考的
+  // 这两组是「更多」档的附加内容（默认折叠），改随 `more_on` 走——默认不画（内容
+  // 收在 dev 行、滚动条消失、与参考一致），点「更多」才展开。
+  if st.more_on {
+    for i in 2..<ngroups {
+      let g = groups[i]
+      bk.push(blank(b, rw, 7.0))
+      let head = mk_head(g)
+      let head_box = @moonui.Widget::padding(
+        b,
+        @moonui.EdgeInsets::symmetric(8.0, 8.0),
+        head,
+      )
+      bk.push(hpad(b, @moonui.Widget::sized(b, Some(rw), Some(24.0), head_box)))
+      bk.push(blank(b, rw, 6.0))
+      if st.all_on {
+        for idx in g.rows {
+          if idx < n {
+            bk.push(hpad(b, row_of(dests[idx], 32.0)))
+          }
+        }
       }
     }
   }
-  bk.push(gap(b))
+  // T422：结尾不能再放 `gap(b)`（= `spacer().with_expand(true)`）——这列在滚动视图
+  // 里，主轴方向无界，expand spacer 会把内容高度撑到巨大（拇指 34/1293、内容 ~38×
+  // 视口），常驻滚动条因此出现。参考侧栏内容收在 OpenTodo dev 行（自然高度，装得下），
+  // 删掉这个 expand 尾巴让内容回到自然高度、滚动条消失。见 T422 条目。
   let bot_body = @moonui.Widget::column(b, 2.0, bk)
   let body = @moonui.Widget::column(b, 0.0, [top_pad, bot_body])
   let pad = @moonui.Widget::padding(
     b,
-    @moonui.EdgeInsets::{ top: 0.0, end: 0.0, bottom: 16.0, start: 0.0, },
+    // T422：侧栏内容（含 16 CSS 底内边距）比滚动视口高 ~4 CSS，常驻滚动条就出现了。
+    // 参考侧栏内容收在 OpenTodo dev 行（装得下、无滚动条）；把底内边距拿掉让内容
+    // 装进视口，滚动条消失。见 T422 条目。
+    @moonui.EdgeInsets::{ top: 0.0, end: 0.0, bottom: 0.0, start: 0.0, },
     body,
   )
   let p2 = @moonui.Widget::panel(b, pad)
@@ -819,34 +1002,49 @@ pub fn[B : @moonui.Backend] card_head(
   p : Palette,
   hd : Head,
   w : Double,
+  on_tidy : () -> Unit raise @moonui.UiError,
+  on_filter : () -> Unit raise @moonui.UiError,
+  on_display : () -> Unit raise @moonui.UiError,
+  on_sliders : () -> Unit raise @moonui.UiError,
+  on_more : () -> Unit raise @moonui.UiError,
+  on_help : () -> Unit raise @moonui.UiError,
+  on_brief : () -> Unit raise @moonui.UiError,
 ) -> @moonui.Widget[B] raise @moonui.UiError {
   // 右侧操作簇：整理（仅收件箱）+ 筛选 / 日历 / 滑杆 / 更多 / 帮助 五枚幽灵图标钮
   let right_kids : Array[@moonui.Widget[B]] = []
   if hd.tidy {
-    right_kids.push(
-      fbtn(
-        b,
-        92.0,
-        32.0,
-        p.accent,
-        0xFFFFFF,
-        7.0,
-        None,
-        None,
-        "整理",
-        Some("P"),
-      ),
+    // T414：「整理」原先只是画着；现在点它 = 按优先级重排。
+    let tidy = fbtn(
+      b,
+      92.0,
+      32.0,
+      p.accent,
+      0xFFFFFF,
+      7.0,
+      None,
+      None,
+      "整理",
+      Some("P"),
     )
+    let _ = tidy.on_click(fn() raise @moonui.UiError { on_tidy() })
+    right_kids.push(tidy)
   }
   // T412：这排图标钮 pitch 试过 72 设备行（32 CSS 框 + 4 CSS 间距，与参考量得的
   // 72..76 一致），整图反而 8.35→8.37——参考的整排还整体偏左 30 设备行（卡右缘
   // 1952 对 1982，差的正是滚动条预留的 15 CSS），pitch 对齐救不了那个整体偏移。
   // 保持 gap 0（pitch 64）：末枚是右对齐锚点，5 枚的累计位置差最小。
-  right_kids.push(ico(b, "filter", 32.0, 8.0, 8.0, 16.0, p.muted))
-  right_kids.push(ico(b, "monitor", 32.0, 8.0, 8.0, 16.0, p.muted))
-  right_kids.push(ico(b, "sliders", 32.0, 8.0, 8.0, 16.0, p.muted))
-  right_kids.push(ico(b, "dots", 32.0, 8.0, 8.0, 16.0, p.muted))
-  right_kids.push(ico(b, "help", 32.0, 8.0, 8.0, 16.0, p.muted))
+  // T414：五枚图标钮原先只是画着；现在点开各自的下拉（筛选 / 显示 / 排序 / 更多 / 帮助）。
+  right_kids.push(
+    ico_click(b, "filter", 32.0, 8.0, 8.0, 16.0, p.muted, on_filter),
+  )
+  right_kids.push(
+    ico_click(b, "monitor", 32.0, 8.0, 8.0, 16.0, p.muted, on_display),
+  )
+  right_kids.push(
+    ico_click(b, "sliders", 32.0, 8.0, 8.0, 16.0, p.muted, on_sliders),
+  )
+  right_kids.push(ico_click(b, "dots", 32.0, 8.0, 8.0, 16.0, p.muted, on_more))
+  right_kids.push(ico_click(b, "help", 32.0, 8.0, 8.0, 16.0, p.muted, on_help))
   let right = @moonui.Widget::row(b, 0.0, right_kids).cross_align(
     @moonui.CrossAlign::Center,
   )
@@ -914,6 +1112,10 @@ pub fn[B : @moonui.Backend] card_head(
         None => ()
       }
     })
+    // T423：简报里的「10 项任务已逾期」/「Get three quotes for the kitchen」是
+    // 网页的可点链接（a11y 树里是 link）。复刻件没有详情/逾期筛选浮层，整块简报
+    // 接「给你看一条消息」的回执档——原先这块死着（点了没反应）。
+    let _ = briefing.on_click(fn() raise @moonui.UiError { on_brief() })
     // 网页把操作图标排在标题**上方**的右上角（今天 y≈92，标题 y≈128）；
     // 这里 icons_row 顶到头部首行、gap 把图标推到右缘，trow / briefing 依次下行。
     let icons_row = @moonui.Widget::row(b, 0.0, [gap(b), right]).cross_align(
@@ -932,7 +1134,10 @@ pub fn[B : @moonui.Backend] card_head(
         briefing,
       ),
     ])
-    @moonui.Widget::sized(b, Some(w), Some(146.0), col)
+    // T414：头部 146->148——快速添加盒的顶/底描边在卡里比参考高 2 CSS
+    // （REF 分隔线 y472/y574；MINE y468/y570）。头部加 2，盒整体下移 2；
+    // 列表内容在 scoll 里上移 2 抵消（list_pad top 12->10）。
+    @moonui.Widget::sized(b, Some(w), Some(148.0), col)
   } else {
     let title = @moonui.Widget::label(b, hd.title)
       .foreground(cx(p.strong))
@@ -960,8 +1165,17 @@ pub fn[B : @moonui.Backend] quick_add(
   p : Palette,
   w : Double,
   placeholder : String,
+  on_add : () -> Unit raise @moonui.UiError,
+  on_due : () -> Unit raise @moonui.UiError,
+  on_prio : () -> Unit raise @moonui.UiError,
+  on_project : () -> Unit raise @moonui.UiError,
+  on_label : () -> Unit raise @moonui.UiError,
 ) -> (@moonui.Widget[B], @moonui.Widget[B]) raise @moonui.UiError {
-  let plus = ico(b, "plus", 18.0, 1.0, 1.0, 18.0, p.accent)
+  // T414：绿 + 原先只是画着；点它 = 提交快速添加条的当前内容（与回车同一条路）。
+  let plus = ico_click(b, "plus", 18.0, 1.0, 1.0, 18.0, p.accent, on_add)
+  let _ = plus.set_hover_style(
+    Some(@moonui.style(background=Some(cx(p.sunken)), radius=Some(6.0))),
+  )
   let input = @moonui.Widget::text_input(b, "")
   let _ = input.set_frameless(true)
   let _ = input.set_placeholder(placeholder)
@@ -980,22 +1194,26 @@ pub fn[B : @moonui.Backend] quick_add(
   // （`Sized(None, …)` 挡不住），行里的工具钮被推到 2³⁰ 以外。
   // **回传句柄仍是 input 本体**——sized 包装是 Sized kind，`bind_input` 里的
   // `set_text` 会拒绝没有文本属性的容器。
-  let field = @moonui.Widget::sized(b, Some(485.0), Some(20.0), input)
-  let tool = fn(name : String) -> @moonui.Widget[B] raise @moonui.UiError {
-    let f = ico(b, name, 28.0, 6.0, 6.0, 16.0, p.muted)
-    let _ = f.set_hover_style(
+  let field = @moonui.Widget::sized(b, Some(485.0), Some(17.0), input)
+  // T414：四枚工具钮是**待套用**的修饰——点一下记着，回车录入时套在新建的条目上。
+  let tool = fn(
+    name : String,
+    f : () -> Unit raise @moonui.UiError,
+  ) -> @moonui.Widget[B] raise @moonui.UiError {
+    let w = ico_click(b, name, 28.0, 6.0, 6.0, 16.0, p.muted, f)
+    let _ = w.set_hover_style(
       Some(@moonui.style(background=Some(cx(p.sunken)), radius=Some(6.0))),
     )
-    f
+    w
   }
   // T412：四枚工具钮自成一行、行内间距 0。参考量得钮间距 56 设备行 = 28 CSS
   // 正好等于钮宽，即**网页这排没有 gap**（原先吃外层行的 8，pitch 变成 36，
   // 最后一枚钮比参考右偏 29 设备行）。嵌套成一层 row 才不影响 plus/field 的间距。
   let tools = @moonui.Widget::row(b, 0.0, [
-    tool("calendar_small"),
-    tool("flag"),
-    tool("folder"),
-    tool("tag"),
+    tool("calendar_small", on_due),
+    tool("flag", on_prio),
+    tool("folder", on_project),
+    tool("tag", on_label),
   ]).cross_align(@moonui.CrossAlign::Center)
   let row = @moonui.Widget::row(b, 8.0, [plus, field, tools]).cross_align(
     @moonui.CrossAlign::Center,
@@ -1005,7 +1223,9 @@ pub fn[B : @moonui.Backend] quick_add(
     @moonui.EdgeInsets::symmetric(0.0, 12.0),
     row,
   )
-  let box = boxrow(b, w, 52.0, p.hover, 7.0, p.border_soft, body)
+  // T414：快速添加盒的填充参考量得 (242,243,245)，不是 p.hover(248,248,248)——原先
+  // 填 hover 比参考亮 6，是分隔线之间那条"灰带"颜色不对的主因。
+  let box = boxrow(b, w, 52.0, 0xF2F3F5, 7.0, p.border_soft, body)
   let wrap = @moonui.Widget::column(b, 0.0, [gap(b), box])
   (@moonui.Widget::sized(b, Some(w), Some(56.0), wrap), input)
 }
@@ -1017,8 +1237,25 @@ pub fn[B : @moonui.Backend] group_head(
   p : Palette,
   s : Section,
   w : Double,
+  on_fold : (String) -> Unit raise @moonui.UiError,
+  on_move_all : (String) -> Unit raise @moonui.UiError,
+  on_reschedule : (String) -> Unit raise @moonui.UiError,
 ) -> @moonui.Widget[B] raise @moonui.UiError {
-  let chev = ico(b, "chevron_down", 20.0, 0.0, 0.0, 20.0, p.muted)
+  // T414：折叠时 chevron 转向右（网页那档），整枚仍可点、点它展开。
+  let chev = ico_click(
+    b,
+    if s.folded {
+      "chevron_right"
+    } else {
+      "chevron_down"
+    },
+    20.0,
+    0.0,
+    0.0,
+    20.0,
+    p.muted,
+    fn() raise @moonui.UiError { on_fold(s.title) },
+  )
   let nm = @moonui.Widget::label(b, s.title)
     .foreground(cx(p.strong))
     .font_size(12.5)
@@ -1031,8 +1268,12 @@ pub fn[B : @moonui.Backend] group_head(
     nm,
     cnt,
     gap(b),
-    ghostlink(b, "全部移至今天", p.muted),
-    ghostlink(b, "重新安排…", p.muted),
+    ghostlink_click(b, "全部移至今天", p.muted, fn() raise @moonui.UiError {
+      on_move_all(s.title)
+    }),
+    ghostlink_click(b, "重新安排…", p.muted, fn() raise @moonui.UiError {
+      on_reschedule(s.title)
+    }),
   ]).cross_align(@moonui.CrossAlign::Center)
   let body = @moonui.Widget::padding(
     b,
@@ -1103,8 +1344,12 @@ pub fn[B : @moonui.Backend] body_face(
       None => ()
     }
     // —— 元信息行（12.5 号，"·" 分隔）
-    let mut x = 0.0
-    let my = 24.0
+    // T418：元信息行整体右移 2 CSS（x 0→2）——参考 6 行的 meta 墨起全在 x821，
+    // 本端 817（-2 CSS），整行系统性偏左；对齐后 meta 左墨 6 行全部 d=0。
+    let mut x = 2.0
+    // T417：元信息行比参考低 1 CSS（title→meta 本端 52 vs 参考 52/54 亚像素），
+    // my 24→26 与 content 顶内衬 +1 一起把 title d=0、meta d=0/+2 对齐。
+    let my = 26.0
     let mut first = true
     let sep = fn() -> Unit {
       if first {
@@ -1121,8 +1366,13 @@ pub fn[B : @moonui.Backend] body_face(
       Some(d) =>
         if day_diff(d) != 0 {
           let s = due_text(d)
-          dl.text(s, x, my, size=12.5, rgb=due_tone(d, p))
-          let (dw, _h) = env.measure_text(s, 12.5, false)
+          // T419：网页 `.tabular-nums` 把日期数字做成等宽（每个数字与 "0" 同宽，
+          // 0.63em vs Inter 比例 "1" 的 0.41em）——比例 "1" 每字窄 6 设备，
+          // 把整行元信息推左 13-20。tabular=true 让日期数字同宽，推进对齐参考。
+          dl.text(s, x, my, size=12.5, rgb=due_tone(d, p), tabular=true)
+          // T419：日期画成 tabular（数字同宽），推进也按 tabular 量——否则按
+          // 比例量会少算 ~11 设备，把后面的 "·"/项目点/标签推左重叠。
+          let (dw, _h) = env.measure_text_tabular(s, 12.5, false)
           x = x + dw
           first = false
         }
@@ -1153,8 +1403,10 @@ pub fn[B : @moonui.Backend] body_face(
           }
           // T412：chip 浅底/文字用参考实测成品色（简单 RGB mix 推不出参考的
           // OKLab color-mix 结果）。
-          dl.fill_rect(x, my - 1.0, cw, 18.0, radius=4.0, rgb=l.soft)
-          dl.text(nm, x + 6.0, my + 0.5, size=12.5, rgb=l.text)
+          // T414：chip 参考量得 22 CSS 高（y1234..1277 = 44 设备），不是 18。
+          // 向上长 4（底不变），文字基线跟着上移 2 保持居中。
+          dl.fill_rect(x, my - 5.0, cw, 22.0, radius=4.0, rgb=l.soft)
+          dl.text(nm, x + 6.0, my - 1.5, size=12.5, rgb=l.text)
           x = x + cw + 4.0
         }
         None => ()
@@ -1251,9 +1503,29 @@ pub fn[B : @moonui.Backend] task_row(
   read : (Int32) -> Task,
   on_toggle : (Int32) -> Unit raise @moonui.UiError,
   on_prio : (Int32) -> Unit raise @moonui.UiError,
-  on_delete : (Int32) -> Unit raise @moonui.UiError,
+  on_open : (Int32) -> Unit raise @moonui.UiError,
+  on_schedule : (Int32) -> Unit raise @moonui.UiError,
+  on_more : (Int32) -> Unit raise @moonui.UiError,
+  sel : Int32,
+  density : String,
+  on_grip : (Int32) -> Unit,
+  on_drop : (Int32, Int32) -> Unit raise @moonui.UiError,
 ) -> (@moonui.Widget[B], @moonui.Widget[B], @moonui.Widget[B]) raise @moonui.UiError {
   let id = t.id
+  // T423：卡片头「显示」的紧凑/宽松——行高随 `density` 变（标准档保持 60 + 现有
+  // 内衬，默认像素不变）。compact=48、spacious=72；内容 44 高，非标准档上下对称
+  // 居中，标准档沿用 T417 的 9/7 顶偏。
+  let row_h = match density {
+    "compact" => 48.0
+    "spacious" => 72.0
+    _ => 60.0
+  }
+  let pad_top = if density == "standard" { 9.0 } else { (row_h - 44.0) / 2.0 }
+  let pad_bottom = if density == "standard" {
+    7.0
+  } else {
+    (row_h - 44.0) / 2.0
+  }
   let tone = match t.due {
     Some(d) => due_tone(d, p)
     None => p.muted
@@ -1270,26 +1542,37 @@ pub fn[B : @moonui.Backend] task_row(
   let _ = r.on_click(fn() raise @moonui.UiError { on_toggle(id) })
   let time = time_face(b, t.at, tone)
   let body = body_face(b, p, w - 154.0, tk_of)
-  // 悬停才出现的右侧操作簇。四枚钮里只有优先级 / 更多接了账：编辑（铅笔）与排期
-  // （日历）在网页上是弹层，这一版还没接，点上去如实抛错而不是静默吞掉。
+  // T423：网页上任务**标题**（body）本身可点——点它把这一条记为「当前点开的」
+  // （行高亮 + 侧栏计数跟着走），与参考站标题钮 `expanded=false` 的选中态同一条账。
+  // 原先 body 是死的（点了没反应）。
+  let _ = body.on_click(fn() raise @moonui.UiError { on_open(id) })
+  // 悬停才出现的右侧操作簇。T414：四枚钮全接上了——编辑（铅笔）原先是
+  // `raise Unsupported`（点上去直接报错），排期（日历）同理。
+  // T423：「更多操作」（dots）不再是直接删——它弹真菜单（完成/编辑/移至废纸篓…），
+  // 见 `TodoApp::task_menu`。
   let cluster = action_cluster(
     b,
     p,
-    fn() raise @moonui.UiError {
-      raise @moonui.UiError::Unsupported(
-        "行的编辑钮还没接（网页上是弹层）",
-      )
-    },
-    fn() raise @moonui.UiError {
-      raise @moonui.UiError::Unsupported(
-        "行的排期钮还没接（网页上是弹层）",
-      )
-    },
+    fn() raise @moonui.UiError { on_open(id) },
+    fn() raise @moonui.UiError { on_schedule(id) },
     fn() raise @moonui.UiError { on_prio(id) },
-    fn() raise @moonui.UiError { on_delete(id) },
+    fn() raise @moonui.UiError { on_more(id) },
   )
   let gripw = grip(b, p)
   let _ = gripw.set_visible(false)
+  // T423：握把按下 = 发起拖放会话（载荷 = 任务 id）。`begin_drag` 要在派发途中
+  // 调（锚点账），`on_bubble(MouseDown)` 正是派发途中的冒泡口。
+  let _ = gripw.on_bubble(
+    fn(ev) {
+      match ev {
+        @moonui.MouseDown(_, _, _, _) => true
+        _ => false
+      }
+    },
+    // `begin_drag` 不抛（返回 Bool），这里不必声明 raise——冒泡口是 raising 型，
+    // 非 raising 闭包按子型收。
+    fn(_) { on_grip(id) },
+  )
   let content = @moonui.Widget::row(b, 6.0, [
     gripw,
     r,
@@ -1309,10 +1592,31 @@ pub fn[B : @moonui.Backend] task_row(
   // 本端原本整行靠左 3 CSS。
   let pad = @moonui.Widget::padding(
     b,
-    @moonui.EdgeInsets::{ top: 8.0, end: 8.0, bottom: 8.0, start: 11.0, },
+    // T417：内容整体下移 1（top 8→9、bottom 8→7，行高仍 60）——参考行标题
+    // 墨顶比本端低 2 设备（title -2、circle -3），顶内衬加 1 对齐。
+    // T423：非标准档上下对称居中（`pad_top`/`pad_bottom` 按 `row_h` 反解）。
+    @moonui.EdgeInsets::{
+      top: pad_top,
+      end: 8.0,
+      bottom: pad_bottom,
+      start: 11.0,
+    },
     sized_content,
   )
-  let row = padrow(b, w, 60.0, p.surface, 7.0, pad, hover=Some(0xFAFAFA))
+  // T414：点开的这一条（铅笔）用选中色调铺底——网页那档点开有可见的选中态。
+  let row = padrow(
+    b,
+    w,
+    row_h,
+    if id == sel {
+      p.selected
+    } else {
+      p.surface
+    },
+    7.0,
+    pad,
+    hover=Some(0xFAFAFA),
+  )
   // 悬停进出：翻面与网页的 `group-hover` 同一条账（握把 + 动作簇一起进出）
   let _ = row.on_bubble(
     fn(ev) {
@@ -1340,7 +1644,43 @@ pub fn[B : @moonui.Backend] task_row(
       }
     },
   )
+  // T423：落在这行（或其任一子件上，冒泡收齐）＝ 把拖着的任务移到这行前。
+  // 载荷是 `begin_drag` 声明的任务 id 字符串。
+  let _ = row.on_bubble(
+    fn(ev) {
+      match ev {
+        @moonui.DragDrop(_, _, _) => true
+        _ => false
+      }
+    },
+    fn(ev) raise @moonui.UiError {
+      match ev {
+        @moonui.DragDrop(_, _, payload) => on_drop(parse_drag_id(payload), id)
+        _ => ()
+      }
+    },
+  )
   (row, r, cluster)
+}
+
+///|
+/// T423：拖放载荷（任务 id 字符串）回读成 Int32；不认非数字（载荷是自造的，
+/// 但别让坏载荷把账写歪）。
+fn parse_drag_id(s : String) -> Int32 {
+  let t = s.trim()
+  if t.length() == 0 {
+    return -1
+  }
+  let cs = t.to_array()
+  let mut acc : Int32 = 0
+  for i in 0..<cs.length() {
+    let c = cs[i].to_int()
+    if c < 48 || c > 57 {
+      return -1
+    }
+    acc = acc * 10 + (c - 48)
+  }
+  acc.to_int()
 }
 
 ///|
@@ -1362,19 +1702,82 @@ pub fn[B : @moonui.Backend] section_view(
   read : (Int32) -> Task,
   on_toggle : (Int32) -> Unit raise @moonui.UiError,
   on_prio : (Int32) -> Unit raise @moonui.UiError,
-  on_delete : (Int32) -> Unit raise @moonui.UiError,
+  on_fold : (String) -> Unit raise @moonui.UiError,
+  on_move_all : (String) -> Unit raise @moonui.UiError,
+  on_reschedule : (String) -> Unit raise @moonui.UiError,
+  on_open : (Int32) -> Unit raise @moonui.UiError,
+  on_schedule : (Int32) -> Unit raise @moonui.UiError,
+  on_more : (Int32) -> Unit raise @moonui.UiError,
+  sel : Int32,
+  density : String,
+  on_grip : (Int32) -> Unit,
+  on_drop : (Int32, Int32) -> Unit raise @moonui.UiError,
 ) -> @moonui.Widget[B] raise @moonui.UiError {
   let kids : Array[@moonui.Widget[B]] = []
   if s.title.length() > 0 {
-    kids.push(group_head(b, p, s, w))
+    // T414：分组头那三处（chevron / 全部移至今天 / 重新安排…）都能点了。
+    kids.push(group_head(b, p, s, w, on_fold, on_move_all, on_reschedule))
   }
-  for t in s.tasks {
-    let (row, _r, _body) = task_row(
-      b, p, t, w, read, on_toggle, on_prio, on_delete,
-    )
-    kids.push(row)
+  // T417：浏览器亚像素把每组列表前 ~3 行排紧（参考行距 119/120/124…），本端
+  // 均匀 124 使第 3 行起整体 +6 设备。把前 3 行放 gap=0 子列（行距 120）、
+  // 其余 gap=2（行距 124），与参考 119/120/124 对齐。网页子像素是渲染器行为，
+  // 本端无法逐行复刻，这里按实测补前 3 行（2026-11-28 对参考图量得）。
+  if !s.folded {
+    let tight : Array[@moonui.Widget[B]] = []
+    let rest : Array[@moonui.Widget[B]] = []
+    for i, t in s.tasks {
+      let (row, _r, _body) = task_row(
+        b, p, t, w, read, on_toggle, on_prio, on_open, on_schedule, on_more, sel,
+        density, on_grip, on_drop,
+      )
+      if i < 3 {
+        tight.push(row)
+      } else {
+        rest.push(row)
+      }
+    }
+    if tight.length() > 1 {
+      kids.push(@moonui.Widget::column(b, 0.0, tight))
+    } else if tight.length() == 1 {
+      kids.push(tight[0])
+    }
+    if rest.length() > 0 {
+      kids.push(@moonui.Widget::column(b, 2.0, rest))
+    }
   }
   @moonui.Widget::column(b, 2.0, kids)
+}
+
+///|
+/// T423：卡片底「每日收尾」按钮（参考站 a11y 树里有，`list.evening`/`go.dailyNote`
+/// 动作键）。参考把它放在滚动内容的折下面（静态参考图量不到），这里同样挂在列表
+/// 末尾、随内容滚——默认视口不画（像素不变），滚下去才见、可点。
+pub fn[B : @moonui.Backend] daily_wrap(
+  b : B,
+  p : Palette,
+  w : Double,
+  on_click : () -> Unit raise @moonui.UiError,
+) -> @moonui.Widget[B] raise @moonui.UiError {
+  let l = @moonui.Widget::label(b, "每日收尾")
+    .foreground(cx(p.muted))
+    .font_size(12.5)
+    .font_weight(@moonui.FontWeight::Medium)
+  let ico_w = ico(b, "alarm", 16.0, 0.0, 0.0, 16.0, p.muted)
+  let r = @moonui.Widget::row(b, 6.0, [ico_w, l]).cross_align(
+    @moonui.CrossAlign::Center,
+  )
+  let body = @moonui.Widget::row(b, 0.0, [gap(b), r, gap(b)]).cross_align(
+    @moonui.CrossAlign::Center,
+  )
+  let inner = @moonui.Widget::padding(
+    b,
+    @moonui.EdgeInsets::symmetric(0.0, 10.0),
+    body,
+  )
+  let btn = slab(b, w, 40.0, p.sunken, 8.0, inner)
+  let _ = btn.set_hover_style(Some(@moonui.style(background=Some(cx(p.hover)))))
+  let _ = btn.on_click(fn() raise @moonui.UiError { on_click() })
+  btn
 }
 
 ///|
@@ -1389,6 +1792,7 @@ pub fn[B : @moonui.Backend] section_view(
 pub fn[B : @moonui.Backend] toast(
   b : B,
   p : Palette,
+  on_snooze : (Int32) -> Unit raise @moonui.UiError,
   on_dismiss : () -> Unit raise @moonui.UiError,
 ) -> @moonui.Widget[B] raise @moonui.UiError {
   let w = 352.0
@@ -1418,6 +1822,28 @@ pub fn[B : @moonui.Backend] toast(
       rgb=fg,
     )
   }
+  // T414：四枚钮的命中层。整卡自绘、钮画在面上拿不到各自的命中，所以在面上叠一层
+  // 透明的"命中面"，每枚钮一块、按钮的实测几何用 padding 摆到同一处。不叠的话
+  // 点哪一枚都落到整卡那一档，分不清是哪枚。
+  let hit = fn(
+    x : Double,
+    bw : Double,
+    f : () -> Unit raise @moonui.UiError,
+  ) -> @moonui.Widget[B] raise @moonui.UiError {
+    let hf = face(b, bw, 31.5, fn(_dl, _env) {  })
+    let _ = hf.on_click(fn() raise @moonui.UiError { f() })
+    @moonui.Widget::padding(
+      b,
+      @moonui.EdgeInsets::{ top: 59.0, end: 0.0, bottom: 0.0, start: x, },
+      hf,
+    )
+  }
+  let hits = @moonui.Widget::stack(b, [
+    hit(17.0, 79.5, fn() raise @moonui.UiError { on_snooze(0) }),
+    hit(109.0, 43.0, fn() raise @moonui.UiError { on_snooze(1) }),
+    hit(164.5, 73.5, fn() raise @moonui.UiError { on_snooze(2) }),
+    hit(298.0, 40.5, fn() raise @moonui.UiError { on_dismiss() }),
+  ])
   let t = face(b, w, h, fn(dl, env) {
     // 白底 + warning 边框
     dl.fill_rect(0.0, 0.0, w, h, radius=7.0, rgb=p.surface)
@@ -1458,15 +1884,6 @@ pub fn[B : @moonui.Backend] toast(
     )
     btn(dl, env, 298.0, 40.5, "忽略", p.accent, 0xFFFFFF, None)
   })
-  // 整卡可点（忽略 → on_dismiss）。命中按整卡算，够用：网页的提醒条点空白也收。
-  let _ = t.on_bubble(
-    fn(ev) {
-      match ev {
-        @moonui.Click(_, _) => true
-        _ => false
-      }
-    },
-    fn(_) raise @moonui.UiError { on_dismiss() },
-  )
-  t
+  // 四枚钮各自一档（延后 10 分钟 / 1 小时 / 明天 09:00 / 忽略）；命中层在面上方。
+  @moonui.Widget::stack(b, [t, hits])
 }

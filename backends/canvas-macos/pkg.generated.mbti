@@ -1,8 +1,8 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "username/MoonUI/backends/canvas-macos"
+package "wangmingfa/MoonUI/backends/canvas-macos"
 
 import {
-  "username/MoonUI/backends/canvas-shared",
+  "wangmingfa/MoonUI/backends/canvas-shared",
 }
 
 // Values

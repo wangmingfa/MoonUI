@@ -1,5 +1,5 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "username/MoonUI/packages/moonui"
+package "wangmingfa/MoonUI/packages/moonui"
 
 import {
   "moonbitlang/core/debug",
@@ -396,6 +396,9 @@ pub(all) enum DrawCmd {
   FillPolygon(Array[(Double, Double)], Int32, Int32)
   BlurRegion(Double, Double, Double, Double, Double)
   Text(String, Double, Double, Double, Bool, Int32)
+  TextTabular(String, Double, Double, Double, Bool, Int32)
+  TextKern(String, Double, Double, Double, Bool, Int32, Double)
+  TextRuns(Array[(String, Int32, Bool, Double)], Double, Double, Double)
   Image(Bytes, Double, Double, Double, Double)
   Save
   Restore
@@ -423,7 +426,9 @@ pub fn DrawList::save(Self) -> Unit
 pub fn DrawList::shadow(Self, Double, Double, Double, Int32) -> Unit
 pub fn DrawList::stroke_arc(Self, Double, Double, Double, Double, Double, width? : Double, rgb~ : Int32) -> Unit
 pub fn DrawList::stroke_rect(Self, Double, Double, Double, Double, radius? : Double, width? : Double, rgb~ : Int32) -> Unit
-pub fn DrawList::text(Self, String, Double, Double, size~ : Double, bold? : Bool, rgb~ : Int32) -> Unit
+pub fn DrawList::text(Self, String, Double, Double, size~ : Double, bold? : Bool, rgb~ : Int32, tabular? : Bool) -> Unit
+pub fn DrawList::text_kern(Self, String, Double, Double, size~ : Double, bold? : Bool, rgb~ : Int32, kern? : Double) -> Unit
+pub fn DrawList::text_runs(Self, Array[(String, Int32, Bool, Double)], Double, Double, size~ : Double) -> Unit
 pub fn DrawList::translate(Self, Double, Double) -> Unit
 
 #derive(Eq, @debug.Debug)
@@ -1216,9 +1221,11 @@ pub fn[B] Pagination::view(Self[B]) -> Widget[B]
 pub(all) struct PaintEnv {
   size : LogicalSize
   measure : (String, Double, Bool) -> (Double, Double)
+  measure_tabular : (String, Double, Bool) -> (Double, Double)
 }
 pub fn PaintEnv::height(Self) -> Double
 pub fn PaintEnv::measure_text(Self, String, Double, Bool) -> (Double, Double)
+pub fn PaintEnv::measure_text_tabular(Self, String, Double, Bool) -> (Double, Double)
 pub fn PaintEnv::width(Self) -> Double
 
 #derive(Eq, @debug.Debug)
@@ -2083,6 +2090,7 @@ pub(open) trait Backend {
   fn widget_intrinsic_size(Self, NativeHandle) -> LogicalSize raise UiError
   fn draw_custom(Self, NativeHandle, DrawList) -> Unit raise UiError
   fn measure_text(Self, String, Double, Bool) -> (Double, Double) raise UiError
+  fn measure_text_tabular(Self, String, Double, Bool) -> (Double, Double) raise UiError
   fn attach_widget(Self, NativeHandle, NativeHandle) -> Unit raise UiError
   fn attach_widget_to(Self, NativeHandle, NativeHandle) -> Unit raise UiError
   fn set_scroll_content(Self, NativeHandle, Axis, LogicalSize) -> Unit raise UiError

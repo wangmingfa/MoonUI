@@ -1,6 +1,6 @@
 import {
-  "username/MoonUI/packages/moonui",
-  "username/MoonUI/backends/native-common",
+  "wangmingfa/MoonUI/packages/moonui",
+  "wangmingfa/MoonUI/backends/native-common",
   "moonbitlang/core/encoding/utf8",
 }
 

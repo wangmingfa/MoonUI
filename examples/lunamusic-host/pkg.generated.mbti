@@ -1,8 +1,8 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "username/MoonUI/examples/lunamusic-host"
+package "wangmingfa/MoonUI/examples/lunamusic-host"
 
 import {
-  "username/MoonUI/examples/lunamusic",
+  "wangmingfa/MoonUI/examples/lunamusic",
 }
 
 // Values

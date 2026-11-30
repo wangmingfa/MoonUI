@@ -51,6 +51,26 @@ pub(all) enum DrawCmd {
   BlurRegion(Double, Double, Double, Double, Double)
   /// 文本：内容, x, y（顶边）, 字号, 粗体, rgb
   Text(String, Double, Double, Double, Bool, Int32)
+  /// 等宽数字文本（`T419`）：内容, x, y（顶边）, 字号, 粗体, rgb——数字同宽
+  /// （网页 `.tabular-nums`），字母与 CJK 不动。真实现把数字逐字按 "0" 的宽
+  /// 摆（`@canvas-common.tabular_runs`），不靠平台的字体特性。
+  TextTabular(String, Double, Double, Double, Bool, Int32)
+  /// 带字距（letter-spacing / kern）的文本：内容, x, y, 字号, 粗体, rgb, kern（CSS px/字）
+  /// `T415`：OpenTodo 参考的简报 fact 段是浏览器**连续排字**（跨 run 字距收紧），
+  /// AppKit 的逐 run `drawWithRect:` 不复现它——按 `kern` 负值逐字压缩推进宽度。
+  /// 单开一条而不是改 `Text` 的签名：`replay` 对 `DrawCmd` 是唯一一处穷尽匹配，
+  /// 改签名要动 88 处测试/实现匹配；加变体只多一臂，存量匹配不动。
+  TextKern(String, Double, Double, Double, Bool, Int32, Double)
+  /// 多 run 连续排字（浏览器连续流）：runs[(文本, rgb, 粗体, kern)], x, y（顶边）, 字号。
+  /// `T416`：OpenTodo 参考的简报是浏览器**一行连续排字**——整行一段 attributed string、
+  /// 行内 CJK 顿号全宽、跨 run 自然收紧；AppKit 的逐 run `drawWithRect:` 会把行首
+  /// CJK 顿号压成 1/3 宽（`、` ink 7px vs 参考 21px），且 run 间无跨字距。单开一条：
+  /// 同一 `replay` 穷尽匹配、加变体只多一臂。
+  /// 示例套上后整图 8.27→8.29 更差（与 `T415` kern 同级）：连续流修好了 amber
+  /// 段**起点**（1108→1134，参考 1142）与行内顿号全宽，但简报区差分本就由字形
+  /// 光栅主导（`T412`），kern=0 下净收益为负——能力保留（真缺口、全后端、已测），
+  /// 示例不进 `text_runs`。
+  TextRuns(Array[(String, Int32, Bool, Double)], Double, Double, Double)
   /// 位图：bytes（平台认得的编码）, x, y, w, h
   Image(Bytes, Double, Double, Double, Double)
   /// 压栈 / 出栈（与 CG 的 save/restore 同构）
@@ -218,8 +238,43 @@ pub fn DrawList::text(
   size~ : Double,
   bold~ : Bool = false,
   rgb~ : Int32,
+  tabular~ : Bool = false,
 ) -> Unit {
-  self.cmds.push(Text(text, x, y, size, bold, rgb))
+  if tabular {
+    self.cmds.push(TextTabular(text, x, y, size, bold, rgb))
+  } else {
+    self.cmds.push(Text(text, x, y, size, bold, rgb))
+  }
+}
+
+///|
+/// 带字距的文本（`T415`）：`kern` 是每字的水平推进补偿（CSS px，负值收紧）。
+/// 与 `text` 同参，只是多一个 `kern`。后端不认这条的按 `text` 画（默认回退）。
+pub fn DrawList::text_kern(
+  self : DrawList,
+  text : String,
+  x : Double,
+  y : Double,
+  size~ : Double,
+  bold~ : Bool = false,
+  rgb~ : Int32,
+  kern~ : Double = 0.0,
+) -> Unit {
+  self.cmds.push(TextKern(text, x, y, size, bold, rgb, kern))
+}
+
+///|
+/// 多 run 连续排字（`T416`）：整行一段 attributed string，run 间自然推进、行内
+/// CJK 顿号全宽。`runs` 每项 (文本, rgb, 粗体, kern)。后端不认这条的按逐 run
+/// `text_kern` 画（默认回退）。
+pub fn DrawList::text_runs(
+  self : DrawList,
+  runs : Array[(String, Int32, Bool, Double)],
+  x : Double,
+  y : Double,
+  size~ : Double,
+) -> Unit {
+  self.cmds.push(TextRuns(runs, x, y, size))
 }
 
 ///|
@@ -274,6 +329,8 @@ pub fn DrawList::translate(self : DrawList, dx : Double, dy : Double) -> Unit {
 pub(all) struct PaintEnv {
   size : LogicalSize
   measure : (String, Double, Bool) -> (Double, Double)
+  /// 等宽数字度量（`T419`）：数字同宽（tabular-nums）。与 `measure` 同参同行为。
+  measure_tabular : (String, Double, Bool) -> (Double, Double)
 }
 
 ///|
@@ -285,6 +342,17 @@ pub fn PaintEnv::measure_text(
   bold : Bool,
 ) -> (Double, Double) {
   (self.measure)(text, size, bold)
+}
+
+///|
+/// 量一段等宽数字文字（宽, 高，`T419`）：数字同宽（tabular-nums）。
+pub fn PaintEnv::measure_text_tabular(
+  self : PaintEnv,
+  text : String,
+  size : Double,
+  bold : Bool,
+) -> (Double, Double) {
+  (self.measure_tabular)(text, size, bold)
 }
 
 ///|

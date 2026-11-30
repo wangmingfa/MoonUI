@@ -1,7 +1,7 @@
 import {
-  "username/MoonUI/packages/moonui",
-  "username/MoonUI/packages/moonui-app",
-  "username/MoonUI/backends/native-common",
+  "wangmingfa/MoonUI/packages/moonui",
+  "wangmingfa/MoonUI/packages/moonui-app",
+  "wangmingfa/MoonUI/backends/native-common",
   "moonbitlang/core/env",
   "moonbitlang/core/string",
 }

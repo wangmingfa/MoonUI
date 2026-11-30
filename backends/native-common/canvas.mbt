@@ -185,6 +185,17 @@ extern "c" fn c_canvas_measure_text(
 ) -> Int64 = "moonui_canvas_measure_text"
 
 ///|
+/// 带字距的文本度量（`T415`）：`kern` 按每字补偿推进宽度（物理 px，负值收紧）。
+#borrow(text)
+extern "c" fn c_canvas_measure_text_kern(
+  text : Bytes,
+  len : Int32,
+  font_permille : Int32,
+  weight : Int32,
+  kern : Int32,
+) -> Int64 = "moonui_canvas_measure_text_kern"
+
+///|
 #borrow(text)
 extern "c" fn c_canvas_draw_text(
   c : Int64,
@@ -196,6 +207,37 @@ extern "c" fn c_canvas_draw_text(
   weight : Int32,
   rgb : Int64,
 ) -> Int32 = "moonui_canvas_draw_text"
+
+///|
+/// 带字距的文本绘制（`T415`）：`kern` 是每字的水平推进补偿（物理 px，负值收紧）。
+/// 与 `c_canvas_draw_text` 同参，多一个 `kern`；kern=0 时行为与 `moonui_canvas_draw_text`
+/// 完全一致（画布 ABI 加尾参不影响既有调用方）。
+#borrow(text)
+extern "c" fn c_canvas_draw_text_kern(
+  c : Int64,
+  text : Bytes,
+  len : Int32,
+  x : Int32,
+  y : Int32,
+  font_permille : Int32,
+  weight : Int32,
+  rgb : Int64,
+  kern : Int32,
+) -> Int32 = "moonui_canvas_draw_text_kern"
+
+///|
+/// 多 run 连续排字（`T416`）：`runs_blob` 是打包的 run 表——每 run：
+/// int32 text_len(L) + text_len 字节 UTF-8 + int64 rgb(L) + int32 weight(L) +
+/// int32 kern_permille(L)。C 侧按定长头+变长文本读，建成一段 attributed string。
+#borrow(runs_blob)
+extern "c" fn c_canvas_draw_text_runs(
+  c : Int64,
+  runs_blob : Bytes,
+  blob_len : Int32,
+  x : Int32,
+  y : Int32,
+  font_permille : Int32,
+) -> Int32 = "moonui_canvas_draw_text_runs"
 
 ///|
 #borrow(bytes)
@@ -557,6 +599,55 @@ pub fn canvas_measure_text(
 }
 
 ///|
+/// 等宽数字文本度量（物理像素，`T419`）：返回 (宽, 高)。数字同宽——数字串的
+/// 推进按 "0" 的宽拉齐，非数字串照自己的自然宽（网页 `.tabular-nums`）。
+///
+/// 高度沿用 "0" 的行高：一段文字的上下边由字体与字号定，与推进无关。
+///
+/// 为什么不走 C：平台字体特性这条路在本机不生效（见 `@canvas-common.tabular.mbt`
+/// 的段注），所以按账算。账算在 MoonBit 的好处是三端一致、且能被无头测试钉住。
+pub fn canvas_measure_text_tabular(
+  text : String,
+  size : Double,
+  bold~ : Bool = false,
+) -> (Double, Double) raise @moonui.UiError {
+  let (zero_w, h) = canvas_measure_text("0", size, bold~)
+  let mut total = 0.0
+  for run in @canvas-common.tabular_runs(text) {
+    let (seg_w, _) = canvas_measure_text(run.0, size, bold~)
+    total = total + @canvas-common.tabular_run_advance(run, zero_w, seg_w)
+  }
+  (total, h)
+}
+
+///|
+/// 带字距的文本度量（物理像素，`T415`）：`kern` 是每字的水平推进补偿
+/// （物理 px，负值收紧）。kern=0 与 `canvas_measure_text` 一致。
+pub fn canvas_measure_text_kern(
+  text : String,
+  size : Double,
+  kern : Double,
+  bold~ : Bool = false,
+) -> (Double, Double) raise @moonui.UiError {
+  let t = @utf8.encode(text)
+  let packed = c_canvas_measure_text_kern(
+    t,
+    t.length(),
+    (size * 1000.0).to_int(),
+    if bold {
+      2
+    } else {
+      0
+    },
+    (kern * 1000.0).to_int(),
+  )
+  if packed < 0L {
+    raise @moonui.OperationFailed("画布带字距文本度量失败")
+  }
+  @native-abi.unpack_measure_text(packed)
+}
+
+///|
 /// 文本绘制（y 是顶边，物理像素）。
 pub fn canvas_draw_text(
   c : Canvas,
@@ -585,6 +676,85 @@ pub fn canvas_draw_text(
     ),
     "画字",
   )
+}
+
+///|
+/// 带字距的文本绘制（y 是顶边，物理像素，`T415`）：`kern` 是每字的水平
+/// 推进补偿（物理 px，负值收紧）。kern=0 与 `canvas_draw_text` 一致。
+pub fn canvas_draw_text_kern(
+  c : Canvas,
+  text : String,
+  x : Int32,
+  y : Int32,
+  size : Double,
+  kern : Double,
+  bold~ : Bool = false,
+  rgb~ : Int32,
+) -> Unit raise @moonui.UiError {
+  let t = @utf8.encode(text)
+  canvas_check(
+    c_canvas_draw_text_kern(
+      c.ptr,
+      t,
+      t.length(),
+      x,
+      y,
+      (size * 1000.0).to_int(),
+      if bold {
+        2
+      } else {
+        0
+      },
+      rgb.to_int64(),
+      (kern * 1000.0).to_int(),
+    ),
+    "画字",
+  )
+}
+
+///|
+/// 多 run 连续排字（物理像素，`T416`）：整行一段 attributed string，run 间自然
+/// 推进、行内 CJK 顿号全宽。`runs` 每项 (文本, rgb, 粗体, kern CSS px)。
+pub fn canvas_draw_text_runs(
+  c : Canvas,
+  runs : Array[(String, Int32, Bool, Double)],
+  x : Int32,
+  y : Int32,
+  size : Double,
+) -> Unit raise @moonui.UiError {
+  let buf = @buffer.Buffer()
+  for r in runs {
+    let t = @utf8.encode(r.0)
+    buf.write_bytesview(le32(t.length()))
+    buf.write_bytesview(t)
+    buf.write_bytesview(le64(r.1.to_int64()))
+    buf.write_bytesview(le32(if r.2 { 2 } else { 0 }))
+    buf.write_bytesview(le32((r.3 * 1000.0).to_int()))
+  }
+  let blob = buf.to_bytes()
+  canvas_check(
+    c_canvas_draw_text_runs(
+      c.ptr,
+      blob,
+      blob.length(),
+      x,
+      y,
+      (size * 1000.0).to_int(),
+    ),
+    "画多 run 文本",
+  )
+}
+
+///|
+/// 小端 int32 → 4 字节（`T416` 打包 run 表用；同 fill_polygon 的定长读口径）。
+fn le32(v : Int32) -> Bytes {
+  Bytes::makei(4, fn(i) { ((v.to_int64() >> (8 * i)) & 0xFF).to_byte() })
+}
+
+///|
+/// 小端 int64 → 8 字节（`T416`）。
+fn le64(v : Int64) -> Bytes {
+  Bytes::makei(8, fn(i) { ((v >> (8 * i)) & 0xFF).to_byte() })
 }
 
 ///|

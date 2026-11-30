@@ -1038,6 +1038,28 @@ static PangoLayout *moonui_gtk_layout(const char *utf8, int len,
   return l;
 }
 
+/* T414：带字距（letter-spacing）的 layout。kern_permille 是每字推进补偿
+ * （千分 px，负值收紧）；用 PangoAttrLetterSpacing 把整段包一层。 */
+static PangoLayout *moonui_gtk_layout_kern(const char *utf8, int len,
+                                           int font_permille, int weight,
+                                           int kern_permille) {
+  PangoLayout *l = moonui_gtk_layout(utf8, len, font_permille, weight);
+  if (l == NULL || kern_permille == 0) {
+    return l;
+  }
+  PangoAttrList *attrs = pango_attr_list_new();
+  if (attrs == NULL) {
+    return l;
+  }
+  PangoAttribute *a = pango_attr_letter_spacing_new(kern_permille);
+  if (a != NULL) {
+    pango_attr_list_insert(attrs, a);
+    pango_layout_set_attributes(l, attrs);
+  }
+  pango_attr_list_unref(attrs);
+  return l;
+}
+
 int64_t moonui_canvas_measure_text(const char *utf8, int len,
                                    int font_permille, int weight) {
   PangoLayout *l;
@@ -1074,6 +1096,150 @@ int moonui_canvas_draw_text(moonui_ptr canvas, const char *utf8, int len, int x,
    * 之后画出来的位置与度量就对不上。 */
   cairo_move_to(c->cr, (double)x, (double)y);
   moonui_gtk_set_rgb(c->cr, rgb, 255);
+  pango_cairo_update_layout(c->cr, l);
+  pango_cairo_show_layout(c->cr, l);
+  cairo_restore(c->cr);
+  g_object_unref(l);
+  return 0;
+}
+
+int64_t moonui_canvas_measure_text_kern(const char *utf8, int len,
+                                        int font_permille, int weight,
+                                        int kern_permille) {
+  PangoLayout *l;
+  PangoRectangle logical;
+  if (utf8 == NULL || len <= 0) {
+    return -1;
+  }
+  l = moonui_gtk_layout_kern(utf8, len, font_permille, weight, kern_permille);
+  if (l == NULL) {
+    return -1;
+  }
+  pango_layout_get_pixel_extents(l, NULL, &logical);
+  g_object_unref(l);
+  return ((int64_t)logical.width << 32) | (int64_t)(uint32_t)logical.height;
+}
+
+int moonui_canvas_draw_text_kern(moonui_ptr canvas, const char *utf8, int len,
+                                 int x, int y, int font_permille, int weight,
+                                 int64_t rgb, int kern_permille) {
+  MoonuiCanvasGtk *c = moonui_canvas_gtk_of(canvas);
+  PangoLayout *l;
+  if (c == NULL || c->cr == NULL || utf8 == NULL || len <= 0) {
+    return -1;
+  }
+  l = moonui_gtk_layout_kern(utf8, len, font_permille, weight, kern_permille);
+  if (l == NULL) {
+    return -1;
+  }
+  cairo_save(c->cr);
+  cairo_move_to(c->cr, (double)x, (double)y);
+  moonui_gtk_set_rgb(c->cr, rgb, 255);
+  pango_cairo_update_layout(c->cr, l);
+  pango_cairo_show_layout(c->cr, l);
+  cairo_restore(c->cr);
+  g_object_unref(l);
+  return 0;
+}
+
+/* T416：多 run 连续排字。runs_blob 打包（每 run：int32 text_len(L) +
+ * text_len 字节 UTF-8 + int64 rgb(L) + int32 weight(L) + int32 kern_permille(L)）。
+ * 把各 run 文本拼成**一段** layout（Pango 本来就连续排字，行首标点全宽、
+ * run 间自然推进），再按字节区间挂前景色/字重/字距属性。 */
+int moonui_canvas_draw_text_runs(moonui_ptr canvas, const char *runs_blob,
+                                 int blob_len, int x, int y, int font_permille) {
+  MoonuiCanvasGtk *c = moonui_canvas_gtk_of(canvas);
+  const unsigned char *p = (const unsigned char *)runs_blob;
+  GString *text;
+  PangoLayout *l;
+  PangoAttrList *attrs;
+  int off = 0;
+  int total = 0;
+  if (c == NULL || c->cr == NULL || runs_blob == NULL || blob_len <= 0) {
+    return -1;
+  }
+  text = g_string_new(NULL);
+  attrs = pango_attr_list_new();
+  while (off + 4 <= blob_len) {
+    int32_t text_len = (int32_t)((uint32_t)p[off] | ((uint32_t)p[off + 1] << 8) |
+                                 ((uint32_t)p[off + 2] << 16) |
+                                 ((uint32_t)p[off + 3] << 24));
+    off += 4;
+    if (off + text_len + 8 + 4 + 4 > blob_len) {
+      break;
+    }
+    g_string_append_len(text, (const char *)(p + off), (gsize)text_len);
+    off += text_len;
+    int64_t rgb = (int64_t)((uint64_t)p[off] | ((uint64_t)p[off + 1] << 8) |
+                            ((uint64_t)p[off + 2] << 16) |
+                            ((uint64_t)p[off + 3] << 24) |
+                            ((uint64_t)p[off + 4] << 32) |
+                            ((uint64_t)p[off + 5] << 40) |
+                            ((uint64_t)p[off + 6] << 48) |
+                            ((uint64_t)p[off + 7] << 56));
+    off += 8;
+    int32_t weight = (int32_t)((uint32_t)p[off] | ((uint32_t)p[off + 1] << 8) |
+                               ((uint32_t)p[off + 2] << 16) |
+                               ((uint32_t)p[off + 3] << 24));
+    off += 4;
+    int32_t kern = (int32_t)((uint32_t)p[off] | ((uint32_t)p[off + 1] << 8) |
+                             ((uint32_t)p[off + 2] << 16) |
+                             ((uint32_t)p[off + 3] << 24));
+    off += 4;
+    if (text_len <= 0) {
+      continue;
+    }
+    int start = total;
+    int end = total + text_len;
+    /* 前景色（含 alpha 0）：Pango 的前景色是 0xRRGGBB 无 alpha，把 rgb 的
+     * 低 24 位拿来用。 */
+    PangoAttribute *fg = pango_attr_foreground_new(
+      (guint)((rgb >> 16) & 0xFF), (guint)((rgb >> 8) & 0xFF), (guint)(rgb & 0xFF));
+    if (fg != NULL) {
+      fg->start_index = (guint)start;
+      fg->end_index = (guint)end;
+      pango_attr_list_insert(attrs, fg);
+    }
+    if (weight >= 2) {
+      PangoAttribute *w = pango_attr_weight_new(PANGO_WEIGHT_BOLD);
+      if (w != NULL) {
+        w->start_index = (guint)start;
+        w->end_index = (guint)end;
+        pango_attr_list_insert(attrs, w);
+      }
+    } else if (weight == 1) {
+      PangoAttribute *w = pango_attr_weight_new(PANGO_WEIGHT_MEDIUM);
+      if (w != NULL) {
+        w->start_index = (guint)start;
+        w->end_index = (guint)end;
+        pango_attr_list_insert(attrs, w);
+      }
+    }
+    if (kern != 0) {
+      PangoAttribute *k = pango_attr_letter_spacing_new(kern);
+      if (k != NULL) {
+        k->start_index = (guint)start;
+        k->end_index = (guint)end;
+        pango_attr_list_insert(attrs, k);
+      }
+    }
+    total = end;
+  }
+  if (total <= 0) {
+    g_string_free(text, TRUE);
+    pango_attr_list_unref(attrs);
+    return -1;
+  }
+  l = moonui_gtk_layout(text->str, (int)text->len, font_permille, 0);
+  g_string_free(text, TRUE);
+  if (l == NULL) {
+    pango_attr_list_unref(attrs);
+    return -1;
+  }
+  pango_layout_set_attributes(l, attrs);
+  pango_attr_list_unref(attrs);
+  cairo_save(c->cr);
+  cairo_move_to(c->cr, (double)x, (double)y);
   pango_cairo_update_layout(c->cr, l);
   pango_cairo_show_layout(c->cr, l);
   cairo_restore(c->cr);

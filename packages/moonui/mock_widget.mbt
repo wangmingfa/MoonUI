@@ -589,6 +589,16 @@ pub impl Backend for MockBackend with fn measure_text(_self, text, size, bold) -
 }
 
 ///|
+pub impl Backend for MockBackend with fn measure_text_tabular(
+  self,
+  text,
+  size,
+  bold,
+) -> (Double, Double) raise UiError {
+  Backend::measure_text(self, text, size, bold)
+}
+
+///|
 pub impl Backend for MockBackend with fn attach_widget(self, window, child) -> Unit raise UiError {
   let win = self.window(window)
   let c = self.widget(child)

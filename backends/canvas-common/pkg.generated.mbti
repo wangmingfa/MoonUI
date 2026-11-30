@@ -1,8 +1,8 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "username/MoonUI/backends/canvas-common"
+package "wangmingfa/MoonUI/backends/canvas-common"
 
 import {
-  "username/MoonUI/packages/moonui",
+  "wangmingfa/MoonUI/packages/moonui",
 }
 
 // Values
@@ -55,6 +55,10 @@ pub fn[P : Painter] paint_text_input(P, String, Double, Double, Double, Double, 
 pub fn px_of(Double, Double) -> Int32
 
 pub fn[P : Painter] replay(P, @moonui.DrawList) -> Unit raise @moonui.UiError
+
+pub fn tabular_run_advance((String, Bool), Double, Double) -> Double
+
+pub fn tabular_runs(String) -> Array[(String, Bool)]
 
 pub fn vline_of(Array[VLine], Int32) -> Int32
 
@@ -120,7 +124,11 @@ pub(open) trait Painter {
   fn stroke_arc(Self, Double, Double, Double, Double, Double, Double, Int32) -> Unit raise @moonui.UiError
   fn fill_polygon(Self, Array[(Double, Double)], Int32, Int32) -> Unit raise @moonui.UiError
   fn text(Self, String, Double, Double, Double, Bool, Int32) -> Unit raise @moonui.UiError
+  fn text_tabular(Self, String, Double, Double, Double, Bool, Int32) -> Unit raise @moonui.UiError
+  fn text_kern(Self, String, Double, Double, Double, Bool, Int32, Double) -> Unit raise @moonui.UiError
+  fn text_runs(Self, Array[(String, Int32, Bool, Double)], Double, Double, Double) -> Unit raise @moonui.UiError
   fn measure_text(Self, String, Double, Bool) -> (Double, Double) raise @moonui.UiError
+  fn measure_text_tabular(Self, String, Double, Bool) -> (Double, Double) raise @moonui.UiError
   fn draw_image(Self, Bytes, Double, Double, Double, Double) -> Unit raise @moonui.UiError
   fn save(Self) -> Unit raise @moonui.UiError
   fn restore(Self) -> Unit raise @moonui.UiError

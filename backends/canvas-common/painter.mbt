@@ -90,11 +90,52 @@ pub(open) trait Painter {
     bold : Bool,
     rgb : Int32,
   ) -> Unit raise @moonui.UiError
+  /// 等宽数字文本绘制（`T419`）：与 `text` 同参同行为，只是文本带 tabular-nums
+  /// 字距特性（数字同宽，网页 `.tabular-nums`）。后端不认这条的按 `text` 画
+  /// （默认回退）。
+  fn text_tabular(
+    self : Self,
+    text : String,
+    x : Double,
+    y : Double,
+    size : Double,
+    bold : Bool,
+    rgb : Int32,
+  ) -> Unit raise @moonui.UiError
+  /// 带字距的文本绘制（`T415`）：`kern` 是每字的水平推进补偿（CSS px，负值收紧）。
+  /// 与 `text` 同参，多一个 `kern`；kern=0 的实现必须与 `text` 逐像素一致。
+  fn text_kern(
+    self : Self,
+    text : String,
+    x : Double,
+    y : Double,
+    size : Double,
+    bold : Bool,
+    rgb : Int32,
+    kern : Double,
+  ) -> Unit raise @moonui.UiError
+  /// 多 run 连续排字（`T416`）：整行一段、run 间自然推进、行内 CJK 顿号全宽。
+  /// `runs` 每项 (文本, rgb, 粗体, kern)；x/y 是整行顶边。
+  fn text_runs(
+    self : Self,
+    runs : Array[(String, Int32, Bool, Double)],
+    x : Double,
+    y : Double,
+    size : Double,
+  ) -> Unit raise @moonui.UiError
   /// 文本度量（宽, 高），与本实现的字体/字号对应。
   fn measure_text(self : Self, text : String, size : Double, bold : Bool) -> (
     Double,
     Double,
   ) raise @moonui.UiError
+  /// 等宽数字文本度量（`T419`）：与 `measure_text` 同参同行为，只是文本带
+  /// tabular-nums（数字同宽）。后端不认这条的按 `measure_text`（默认回退）。
+  fn measure_text_tabular(
+    self : Self,
+    text : String,
+    size : Double,
+    bold : Bool,
+  ) -> (Double, Double) raise @moonui.UiError
   /// 位图贴图（bytes 是平台认得的图像编码，解码归实现）。缩放到给定矩形。
   fn draw_image(
     self : Self,
@@ -265,6 +306,48 @@ pub impl Painter for RecordCanvas with fn text(
 }
 
 ///|
+pub impl Painter for RecordCanvas with fn text_tabular(
+  self,
+  text,
+  x,
+  y,
+  size,
+  bold,
+  rgb,
+) -> Unit raise @moonui.UiError {
+  let weight = if bold { "bold" } else { "regular" }
+  let line = "text_tabular \"\{text}\" \{fmt(x)} \{fmt(y)} s\{fmt(size)} \{weight} #\{hex(rgb)}"
+  self.log.push(line)
+}
+
+///|
+pub impl Painter for RecordCanvas with fn text_kern(
+  self,
+  text,
+  x,
+  y,
+  size,
+  bold,
+  rgb,
+  kern,
+) -> Unit raise @moonui.UiError {
+  let weight = if bold { "bold" } else { "regular" }
+  let line = "text_kern \"\{text}\" \{fmt(x)} \{fmt(y)} s\{fmt(size)} \{weight} #\{hex(rgb)} k\{fmt(kern)}"
+  self.log.push(line)
+}
+
+///|
+pub impl Painter for RecordCanvas with fn text_runs(self, runs, x, y, size) -> Unit raise @moonui.UiError {
+  let parts = Array::make(0, "")
+  for i, r in runs {
+    let sep = if i == 0 { "" } else { " | " }
+    let weight = if r.2 { "bold" } else { "regular" }
+    parts.push("\{sep}\"\{r.0}\" \{weight} #\{hex(r.1)} k\{fmt(r.3)}")
+  }
+  self.log.push("text_runs \{fmt(x)} \{fmt(y)} s\{fmt(size)} \{parts.join("")}")
+}
+
+///|
 pub impl Painter for RecordCanvas with fn measure_text(self, text, size, bold) -> (
   Double,
   Double,
@@ -273,6 +356,16 @@ pub impl Painter for RecordCanvas with fn measure_text(self, text, size, bold) -
   // 确定性假账：每字符 8 逻辑像素宽（与 mock 的启发式同一根尺），高 = 字号×1.4
   let w = text.length().to_double() * 8.0 * (if bold { 1.25 } else { 1.0 })
   (w, size * 1.4)
+}
+
+///|
+pub impl Painter for RecordCanvas with fn measure_text_tabular(
+  self,
+  text,
+  size,
+  bold,
+) -> (Double, Double) raise @moonui.UiError {
+  Painter::measure_text(self, text, size, bold)
 }
 
 ///|
@@ -351,6 +444,11 @@ pub fn[P : Painter] replay(
         p.blur_region(x, y, w, h, radius)
       @moonui.Text(text, x, y, size, bold, rgb) =>
         p.text(text, x, y, size, bold, rgb)
+      @moonui.TextTabular(text, x, y, size, bold, rgb) =>
+        p.text_tabular(text, x, y, size, bold, rgb)
+      @moonui.TextKern(text, x, y, size, bold, rgb, kern) =>
+        p.text_kern(text, x, y, size, bold, rgb, kern)
+      @moonui.TextRuns(runs, x, y, size) => p.text_runs(runs, x, y, size)
       @moonui.Image(bytes, x, y, w, h) => p.draw_image(bytes, x, y, w, h)
       @moonui.Save => p.save()
       @moonui.Restore => p.restore()

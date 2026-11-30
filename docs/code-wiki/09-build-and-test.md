@@ -134,7 +134,7 @@ moon info && moon fmt
 
 ## 9.9 发布与版本
 
-- 模块名 `username/MoonUI`，版本 `0.1.0`，`preferred_target = "native"`。
+- 模块名 `wangmingfa/MoonUI`，版本 `0.1.0`，`preferred_target = "native"`。
 - 0.1 阶段 `.mbti` 不稳定，公开 API 会变；`moon info` 的 diff 就是 API 变更清单。
 - 提交信息不带 `Co-Authored-By` trailer（仓库约定）。
 

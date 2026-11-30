@@ -1,7 +1,7 @@
 import {
-  "username/MoonUI/packages/moonui",
-  "username/MoonUI/backends/canvas-macos",
-  "username/MoonUI/examples/common",
+  "wangmingfa/MoonUI/packages/moonui",
+  "wangmingfa/MoonUI/backends/canvas-macos",
+  "wangmingfa/MoonUI/examples/common",
 }
 
 pkgtype(kind: "executable")

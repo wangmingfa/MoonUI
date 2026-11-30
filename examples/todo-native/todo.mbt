@@ -50,6 +50,9 @@ pub(all) struct Task {
   comments : Int32
   /// 已完成
   done : Bool
+  /// 手动排列位次（拖拽重排）：0 = 未手动排（按到期/时刻/优先级自动排），
+  /// 非 0 = 该组内手动排列的绝对位次（`sort_rows` 把它当主键）。
+  order : Int32
 }
 
 ///|
@@ -105,6 +108,8 @@ pub(all) struct Section {
   /// 数据版本号：键控列表的键里带上它，任务表一变就整组重建
   /// （`done` 的切换不改这个号——那一档是行内自绘面 `repaint` 的事）。
   rev : Int32
+  /// T414：这一组是否被折叠（分组头的 chevron 点的）。折叠时键也变，整组重建。
+  folded : Bool
 }
 
 ///|
@@ -455,6 +460,7 @@ fn mk(
     },
     comments,
     done,
+    order: 0,
   }
 }
 
@@ -697,7 +703,7 @@ fn sec(title : String, tasks : Array[Task], rev : Int32) -> Section {
       n = n + 1
     }
   }
-  Section::{ title, count: n, tasks, rev, }
+  Section::{ title, count: n, tasks, rev, folded: false, }
 }
 
 ///|
@@ -841,6 +847,9 @@ fn due_key(t : Task) -> Int32 {
 fn sort_rows(list : Array[Task]) -> Array[Task] {
   let out : Array[Task] = []
   for t in list {
+    // T423：拖拽重排——`order` 是主键（默认全 0 → 落到到期/时刻/优先级，与原先
+    // 逐位同值；手动排过的组给 0..n-1 的绝对位次，组内完全按手动排列渲染）。
+    let o = t.order
     let dk = due_key(t)
     let tk = time_key(t)
     let pk = t.priority
@@ -849,10 +858,16 @@ fn sort_rows(list : Array[Task]) -> Array[Task] {
     let mut i = 0
     while i < out.length() {
       let ot = out[i]
-      let t_before_ot = dk < due_key(ot) ||
+      let t_before_ot = o < ot.order ||
         (
-          dk == due_key(ot) &&
-          (tk < time_key(ot) || (tk == time_key(ot) && pk < ot.priority))
+          o == ot.order &&
+          (
+            dk < due_key(ot) ||
+            (
+              dk == due_key(ot) &&
+              (tk < time_key(ot) || (tk == time_key(ot) && pk < ot.priority))
+            )
+          )
         )
       if t_before_ot {
         pos = i
@@ -1277,6 +1292,19 @@ pub(all) struct SideGroup {
   rows : Array[Int32]
   /// 组头右侧的"全部"链接文案（收藏夹没有，项目/标签/视图有）
   link : String?
+}
+
+///|
+/// T414：侧栏那几处"点了要有反应"的档。侧栏整栏挂在一只 `reactive` 上，
+/// 重建只由它读的 `Signal` 触发——把这几档合成**一份快照**走信号，任何一档变
+/// 就整栏重建（分段控件 / 笔记组 / 更多 / 分组"全部"）。
+pub(all) struct SideState {
+  /// 分段控件：任务 / 笔记
+  mode : String
+  /// 「更多」是否展开
+  more_on : Bool
+  /// 分组头「全部」链接是否按过（收起）
+  all_on : Bool
 }
 
 ///|

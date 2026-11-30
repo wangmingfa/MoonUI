@@ -1,9 +1,9 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "username/MoonUI/examples/todo-native"
+package "wangmingfa/MoonUI/examples/todo-native"
 
 import {
   "moonbitlang/core/debug",
-  "username/MoonUI/packages/moonui",
+  "wangmingfa/MoonUI/packages/moonui",
 }
 
 // Values
@@ -17,11 +17,13 @@ pub fn avatar(@moonui.DrawList, @moonui.PaintEnv, String, Double, Int32, Int32) 
 
 pub fn badge(@moonui.DrawList, @moonui.PaintEnv, String, Double, Int32, Int32, Double, Double) -> Unit
 
-pub fn[B : @moonui.Backend] banner(B, Palette, Double) -> @moonui.Widget[B] raise @moonui.UiError
+pub fn[B : @moonui.Backend] banner(B, Palette, Double, () -> Unit raise @moonui.UiError, () -> Unit raise @moonui.UiError, () -> Unit raise @moonui.UiError) -> @moonui.Widget[B] raise @moonui.UiError
 
 pub fn[B : @moonui.Backend] body_face(B, Palette, Double, () -> Task) -> @moonui.Widget[B] raise @moonui.UiError
 
-pub fn[B : @moonui.Backend] card_head(B, Palette, Head, Double) -> @moonui.Widget[B] raise @moonui.UiError
+pub fn[B : @moonui.Backend] card_head(B, Palette, Head, Double, () -> Unit raise @moonui.UiError, () -> Unit raise @moonui.UiError, () -> Unit raise @moonui.UiError, () -> Unit raise @moonui.UiError, () -> Unit raise @moonui.UiError, () -> Unit raise @moonui.UiError, () -> Unit raise @moonui.UiError) -> @moonui.Widget[B] raise @moonui.UiError
+
+pub fn[B : @moonui.Backend] daily_wrap(B, Palette, Double, () -> Unit raise @moonui.UiError) -> @moonui.Widget[B] raise @moonui.UiError
 
 pub fn day_diff(String) -> Int32
 
@@ -41,7 +43,7 @@ pub fn glyph(@moonui.DrawList, String, Double, Double, Double, Int32) -> Unit
 
 pub fn grip_glyph(@moonui.DrawList, Double, Double, Int32) -> Unit
 
-pub fn[B : @moonui.Backend] group_head(B, Palette, Section, Double) -> @moonui.Widget[B] raise @moonui.UiError
+pub fn[B : @moonui.Backend] group_head(B, Palette, Section, Double, (String) -> Unit raise @moonui.UiError, (String) -> Unit raise @moonui.UiError, (String) -> Unit raise @moonui.UiError) -> @moonui.Widget[B] raise @moonui.UiError
 
 pub fn hairline(@moonui.DrawList, @moonui.PaintEnv, Int32) -> Unit
 
@@ -63,13 +65,13 @@ pub fn project_of(String?) -> Project?
 
 pub let projects : Array[Project]
 
-pub fn[B : @moonui.Backend] quick_add(B, Palette, Double, String) -> (@moonui.Widget[B], @moonui.Widget[B]) raise @moonui.UiError
+pub fn[B : @moonui.Backend] quick_add(B, Palette, Double, String, () -> Unit raise @moonui.UiError, () -> Unit raise @moonui.UiError, () -> Unit raise @moonui.UiError, () -> Unit raise @moonui.UiError, () -> Unit raise @moonui.UiError) -> (@moonui.Widget[B], @moonui.Widget[B]) raise @moonui.UiError
 
 pub fn rgb(Int32) -> @moonui.Color
 
 pub fn ring(@moonui.DrawList, Palette, Int32, Bool, Bool, Double, Double, Double) -> Unit
 
-pub fn[B : @moonui.Backend] section_view(B, Palette, Section, Double, (Int32) -> Task, (Int32) -> Unit raise @moonui.UiError, (Int32) -> Unit raise @moonui.UiError, (Int32) -> Unit raise @moonui.UiError) -> @moonui.Widget[B] raise @moonui.UiError
+pub fn[B : @moonui.Backend] section_view(B, Palette, Section, Double, (Int32) -> Task, (Int32) -> Unit raise @moonui.UiError, (Int32) -> Unit raise @moonui.UiError, (String) -> Unit raise @moonui.UiError, (String) -> Unit raise @moonui.UiError, (String) -> Unit raise @moonui.UiError, (Int32) -> Unit raise @moonui.UiError, (Int32) -> Unit raise @moonui.UiError, (Int32) -> Unit raise @moonui.UiError, Int32, String, (Int32) -> Unit, (Int32, Int32) -> Unit raise @moonui.UiError) -> @moonui.Widget[B] raise @moonui.UiError
 
 pub fn sections_for(String, Array[Task], Int32) -> Array[Section]
 
@@ -79,11 +81,11 @@ pub fn short_date(String) -> String
 
 pub fn side_groups() -> Array[SideGroup]
 
-pub fn[B : @moonui.Backend] sidebar(B, Palette, Double, Array[Dest], Array[SideGroup], (String) -> Unit raise @moonui.UiError) -> @moonui.Widget[B] raise @moonui.UiError
+pub fn[B : @moonui.Backend] sidebar(B, Palette, Double, Array[Dest], Array[SideGroup], SideState, (String) -> Unit raise @moonui.UiError, (String) -> Unit raise @moonui.UiError, () -> Unit raise @moonui.UiError, () -> Unit raise @moonui.UiError, () -> Unit raise @moonui.UiError, () -> Unit raise @moonui.UiError, (String) -> Unit raise @moonui.UiError) -> @moonui.Widget[B] raise @moonui.UiError
 
-pub fn[B : @moonui.Backend] task_row(B, Palette, Task, Double, (Int32) -> Task, (Int32) -> Unit raise @moonui.UiError, (Int32) -> Unit raise @moonui.UiError, (Int32) -> Unit raise @moonui.UiError) -> (@moonui.Widget[B], @moonui.Widget[B], @moonui.Widget[B]) raise @moonui.UiError
+pub fn[B : @moonui.Backend] task_row(B, Palette, Task, Double, (Int32) -> Task, (Int32) -> Unit raise @moonui.UiError, (Int32) -> Unit raise @moonui.UiError, (Int32) -> Unit raise @moonui.UiError, (Int32) -> Unit raise @moonui.UiError, (Int32) -> Unit raise @moonui.UiError, Int32, String, (Int32) -> Unit, (Int32, Int32) -> Unit raise @moonui.UiError) -> (@moonui.Widget[B], @moonui.Widget[B], @moonui.Widget[B]) raise @moonui.UiError
 
-pub fn[B : @moonui.Backend] toast(B, Palette, () -> Unit raise @moonui.UiError) -> @moonui.Widget[B] raise @moonui.UiError
+pub fn[B : @moonui.Backend] toast(B, Palette, (Int32) -> Unit raise @moonui.UiError, () -> Unit raise @moonui.UiError) -> @moonui.Widget[B] raise @moonui.UiError
 
 pub fn weekday(String) -> String
 
@@ -168,6 +170,7 @@ pub(all) struct Section {
   count : Int32
   tasks : Array[Task]
   rev : Int32
+  folded : Bool
 }
 
 pub(all) struct SideGroup {
@@ -175,6 +178,12 @@ pub(all) struct SideGroup {
   count : Int32
   rows : Array[Int32]
   link : String?
+}
+
+pub(all) struct SideState {
+  mode : String
+  more_on : Bool
+  all_on : Bool
 }
 
 #derive(Eq, @debug.Debug)
@@ -196,24 +205,54 @@ pub(all) struct Task {
   section : String?
   comments : Int32
   done : Bool
+  order : Int32
 }
 
 pub(all) struct TodoApp[B] {
   b : B
   p : Palette
+  app : @moonui.App[B]
   mut tasks : Array[Task]
   mut dest : String
   mut ph : String
   sections_sig : @moonui.Signal[Array[Section]]
   input_sig : @moonui.Signal[String]
+  side_sig : @moonui.Signal[SideState]
   mut next_id : Int32
   mut rev : Int32
   mut window : @moonui.Window[B]?
   mut toast_wgt : @moonui.Widget[B]?
+  mut mode : String
+  mut banner_on : Bool
+  mut more_on : Bool
+  mut all_on : Bool
+  mut folded : Array[String]
+  mut sel_task : Int32
+  mut toast_on : Bool
+  mut q_prio : Int32
+  mut q_due : Bool
+  mut q_proj : Bool
+  mut q_tag : Bool
+  mut input_wgt : @moonui.Widget[B]?
+  mut banner_wgt : @moonui.Widget[B]?
+  mut filter : String
+  mut sort : String
+  mut density : String
+  mut show_completed : Bool
 }
+pub fn[B] TodoApp::banner_shown(Self[B]) -> Bool
 pub fn[B : @moonui.Backend] TodoApp::build(@moonui.App[B]) -> Self[B] raise @moonui.UiError
 pub fn[B] TodoApp::current(Self[B]) -> String
+pub fn[B] TodoApp::folded(Self[B]) -> Array[String]
+pub fn[B] TodoApp::mode(Self[B]) -> String
 pub fn[B] TodoApp::sections(Self[B]) -> Array[Section]
+pub fn[B] TodoApp::sel(Self[B]) -> Int32
+pub fn[B] TodoApp::side(Self[B]) -> SideState
+pub fn[B] TodoApp::toast_shown(Self[B]) -> Bool
+pub fn[B] TodoApp::view_density(Self[B]) -> String
+pub fn[B] TodoApp::view_filter(Self[B]) -> String
+pub fn[B] TodoApp::view_show_completed(Self[B]) -> Bool
+pub fn[B] TodoApp::view_sort(Self[B]) -> String
 
 // Type aliases
 

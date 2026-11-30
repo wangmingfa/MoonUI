@@ -457,6 +457,20 @@ int64_t moonui_canvas_measure_text(const char *utf8, int len,
 int moonui_canvas_draw_text(moonui_ptr canvas, const char *utf8, int len,
                             int x, int y, int font_permille, int weight,
                             int64_t rgb);
+/* T415：带字距（letter-spacing）的文本。kern_permille 是每字推进补偿
+ * （千分 px，负值收紧）；kern_permille=0 与不带 kern 的版本逐位一致。
+ * 画布 ABI 加尾参，既有调用方不受影响。 */
+int64_t moonui_canvas_measure_text_kern(const char *utf8, int len,
+                                        int font_permille, int weight,
+                                        int kern_permille);
+int moonui_canvas_draw_text_kern(moonui_ptr canvas, const char *utf8, int len,
+                                 int x, int y, int font_permille, int weight,
+                                 int64_t rgb, int kern_permille);
+/* T416：多 run 连续排字。runs_blob 是打包 run 表（每 run：int32 text_len(L) +
+ * text_len 字节 UTF-8 + int64 rgb(L) + int32 weight(L) + int32 kern_permille(L)），
+ * 建成一段 attributed string 整行画——行内 CJK 顿号全宽、run 间自然推进。 */
+int moonui_canvas_draw_text_runs(moonui_ptr canvas, const char *runs_blob,
+                                 int blob_len, int x, int y, int font_permille);
 /* 位图绘制：bytes 是平台认得的图像编码（沿 T86⑤ 的解码约定）。 */
 int moonui_canvas_draw_image(moonui_ptr canvas, const char *bytes, int len,
                              int x, int y, int w, int h);

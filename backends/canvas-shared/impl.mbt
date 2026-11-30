@@ -946,6 +946,16 @@ pub impl @moonui.Backend for CanvasBackend with fn measure_text(
 }
 
 ///|
+pub impl @moonui.Backend for CanvasBackend with fn measure_text_tabular(
+  _self,
+  text,
+  size,
+  bold,
+) -> (Double, Double) raise @moonui.UiError {
+  @native-common.canvas_measure_text_tabular(text, size, bold~)
+}
+
+///|
 /// 度量走画布的字形账（量出来的就是画出来的）；尺寸字段的显式账优先。
 pub impl @moonui.Backend for CanvasBackend with fn widget_intrinsic_size(
   self,

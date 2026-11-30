@@ -1,9 +1,9 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "username/MoonUI/packages/widgets"
+package "wangmingfa/MoonUI/packages/widgets"
 
 import {
   "moonbitlang/core/debug",
-  "username/MoonUI/packages/moonui",
+  "wangmingfa/MoonUI/packages/moonui",
 }
 
 // Values

@@ -9,7 +9,7 @@
 //   "moonbitlang/x@0.4.6",
 // }
 
-name = "username/MoonUI"
+name = "wangmingfa/MoonUI"
 
 version = "0.1.0"
 

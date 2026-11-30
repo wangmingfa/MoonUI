@@ -286,6 +286,71 @@ test "重放：FillPolygon 落到画笔的 fill_polygon（T109）" {
 }
 
 ///|
+/// 重放层：`TextKern` 落到画笔的 `text_kern`（`T414`，字距）。
+///
+/// 与 `StrokeArc` 那条同一条理由：`replay` 是唯一一处对 `DrawCmd` 做穷尽匹配
+/// 的地方，漏一条臂不会编译错，只会让那条命令在两条后端上**同时静默消失**。
+/// 这里把桥钉住：文本、位置、字号、字重、颜色、字距都在一行里。
+test "重放：TextKern 落到画笔的 text_kern（T414）" {
+  let p = @canvas-common.RecordCanvas()
+  let dl = @moonui.DrawList()
+  dl.text_kern(
+    "今天安排了 9h",
+    12.0,
+    34.0,
+    size=15.0,
+    rgb=0x8A6D3B,
+    kern=-0.68,
+  )
+  @canvas-common.replay(p, dl)
+  assert_eq(p.lines(), [
+    "text_kern \"今天安排了 9h\" 12 34 s15 regular #8a6d3b k-0.68",
+  ])
+}
+
+///|
+/// 重放层：`TextRuns` 落到画笔的 `text_runs`（`T416`，多 run 连续排字）。
+///
+/// 同 `T414` 那条的理由：`replay` 是唯一一处对 `DrawCmd` 穷尽匹配的地方，
+/// 漏一条臂不会编译错、只会让那条命令静默消失。这里把桥钉住：三个 run 的
+/// 文本、颜色、字重、字距都在一行里，run 间用 ` | ` 分界。
+test "重放：TextRuns 落到画笔的 text_runs（T416）" {
+  let p = @canvas-common.RecordCanvas()
+  let dl = @moonui.DrawList()
+  dl.text_runs(
+    [
+      ("今天有 3 件事最重要。", 0x333B44, true, 0.0),
+      ("10 项任务已逾期", 0xA83830, false, 0.0),
+      (
+        "、今天安排了 9h 的工作，超出了你每日 8h 的时长", 0x8A6D3B,
+        false, -0.68,
+      ),
+    ],
+    12.0,
+    34.0,
+    size=15.0,
+  )
+  @canvas-common.replay(p, dl)
+  assert_eq(p.lines(), [
+    "text_runs 12 34 s15 \"今天有 3 件事最重要。\" bold #333b44 k0 | \"10 项任务已逾期\" regular #a83830 k0 | \"、今天安排了 9h 的工作，超出了你每日 8h 的时长\" regular #8a6d3b k-0.68",
+  ])
+}
+
+///|
+/// 重放层：`TextTabular` 落到画笔的 `text_tabular`（`T419`，等宽数字）。
+///
+/// 同 `T414`/`T416` 那条的理由：`replay` 是唯一一处对 `DrawCmd` 穷尽匹配的
+/// 地方，漏一条臂不会编译错、只会让那条命令静默消失。这里把桥钉住：文本、
+/// 位置、字号、字重、颜色都在一行里。
+test "重放：TextTabular 落到画笔的 text_tabular（T419）" {
+  let p = @canvas-common.RecordCanvas()
+  let dl = @moonui.DrawList()
+  dl.text("11月26日", 12.0, 34.0, size=15.0, rgb=0xA83830, tabular=true)
+  @canvas-common.replay(p, dl)
+  assert_eq(p.lines(), ["text_tabular \"11月26日\" 12 34 s15 regular #a83830"])
+}
+
+///|
 /// 顶点不足三个画不出面积——那条命令**不进清单**（省掉一条"什么也没画"的
 /// 命令，重放方也省得判）。
 ///
@@ -716,4 +781,62 @@ test "配方：多行选区逐可视行画（T389）" {
   assert_eq(ls[8], "text \"cd\" 18 34.2 s13 regular #ffffff")
   // 光标落在末行末
   assert_eq(ls[9], "line 34 34.2 34 52.4 w1.5 #333333")
+}
+
+///|
+/// 等宽数字的分段（`T419`）：数字必须**逐字**成段，非数字串整段交给平台。
+///
+/// 为什么把这条钉死：数字若连成一段，段内就是平台的**比例**推进
+/// （Inter 的 "1" 0.4067em），而段间的账是 "0" 宽——两套推进，数字就
+/// 停在原地不动，tabular 白做。见 tabular.mbt 段注里量出来的那一行。
+test "等宽数字：数字逐字成段，非数字整段（T419）" {
+  assert_eq(@canvas-common.tabular_runs("11月26日"), [
+    ("1", true),
+    ("1", true),
+    ("月", false),
+    ("2", true),
+    ("6", true),
+    ("日", false),
+  ])
+}
+
+///|
+/// 等宽数字的分段：全数字 / 全非数字 / 空串三个边界。
+test "等宽数字：全数字、全非数字与空串（T419）" {
+  assert_eq(@canvas-common.tabular_runs("0915"), [
+    ("0", true),
+    ("9", true),
+    ("1", true),
+    ("5", true),
+  ])
+  // 全非数字是一段话，不是几个字——整段交给平台排
+  assert_eq(@canvas-common.tabular_runs("月日"), [("月日", false)])
+  assert_eq(@canvas-common.tabular_runs(""), [])
+}
+
+///|
+/// 等宽数字的推进：数字一律按 "0" 的宽，非数字用自己的自然宽。
+///
+/// 这条规则是绘制与度量共用的那一处——量出来与画出来的必须同一本账
+/// （§30 "量出来的就是画出来的"），所以要单独钉住。
+test "等宽数字：推进按 0 宽拉齐，非数字走自然宽（T419）" {
+  assert_eq(@canvas-common.tabular_run_advance(("1", true), 16.0, 10.0), 16.0)
+  assert_eq(
+    @canvas-common.tabular_run_advance(("月", false), 16.0, 13.0),
+    13.0,
+  )
+}
+
+///|
+/// 重放层：`text_tabular` 的度量走 `measure_text`（RecordCanvas 的量是假账）。
+test "重放层：RecordCanvas 的等宽数字度量回退到普通度量（T419）" {
+  let p = @canvas-common.RecordCanvas()
+  let (w, h) = @canvas-common.Painter::measure_text_tabular(
+    p, "11月26日", 15.0, false,
+  )
+  let (w0, h0) = @canvas-common.Painter::measure_text(
+    p, "11月26日", 15.0, false,
+  )
+  assert_eq(w, w0)
+  assert_eq(h, h0)
 }

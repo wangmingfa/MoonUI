@@ -15849,6 +15849,216 @@ int moonui_canvas_draw_text(moonui_ptr canvas, const char *utf8, int len,
   return 0;
 }
 
+/* T414：带字距（letter-spacing）的文本。GDI+ 的 Measure/DrawString 没有字距
+ * 槽，这里逐字符量宽、累计 kern 后定位画——量的是"画出来的"，契约不变。
+ * kern_permille=0 时退化为整串一次画（与不带 kern 的版本一致）。 */
+static int moonui_canvas_text_kern_widths(LPWSTR w, int chars, GpFont *font,
+                                          REAL *adv, REAL kern_pt) {
+  GpGraphics *gfx = moonui_canvas_measure_graphics();
+  GpRectF layout, bounds;
+  INT fitted = 0, lines = 0;
+  REAL total = 0.0f;
+  int i;
+  if (gfx == 0) {
+    return -1;
+  }
+  layout.X = 0.0f; layout.Y = 0.0f;
+  layout.Width = 1000000.0f; layout.Height = 1000000.0f;
+  for (i = 0; i < chars; i++) {
+    if (GdipMeasureString(gfx, w + i, 1, font, &layout, 0, &bounds, &fitted,
+                          &lines) != MOONUI_GDIP_OK) {
+      return -1;
+    }
+    adv[i] = bounds.Width + kern_pt;
+    total += adv[i];
+  }
+  return (int)(total + 0.5f);
+}
+
+int64_t moonui_canvas_measure_text_kern(const char *utf8, int len,
+                                        int font_permille, int weight,
+                                        int kern_permille) {
+  GpFont *font;
+  GpRectF layout, bounds;
+  INT fitted = 0, lines = 0;
+  GpGraphics *gfx;
+  int chars, i;
+  LPWSTR w;
+  REAL kern_pt = (REAL)kern_permille / 1000.0f;
+  REAL total = 0.0f;
+  TRACE("canvas_measure_text_kern");
+  if (utf8 == 0 || len <= 0) {
+    return -1;
+  }
+  if (kern_permille == 0) {
+    return moonui_canvas_measure_text(utf8, len, font_permille, weight);
+  }
+  moonui_native_ensure_gdiplus();
+  gfx = moonui_canvas_measure_graphics();
+  font = moonui_canvas_font_of(font_permille, weight);
+  w = moonui_native_utf16_of(utf8, len);
+  if (gfx == 0 || font == 0 || w == 0) {
+    if (font != 0) { GdipDeleteFont(font); }
+    free(w);
+    return -1;
+  }
+  chars = (int)lstrlenW(w);
+  layout.X = 0.0f; layout.Y = 0.0f;
+  layout.Width = 1000000.0f; layout.Height = 1000000.0f;
+  for (i = 0; i < chars; i++) {
+    if (GdipMeasureString(gfx, w + i, 1, font, &layout, 0, &bounds, &fitted,
+                          &lines) != MOONUI_GDIP_OK) {
+      GdipDeleteFont(font);
+      free(w);
+      return -1;
+    }
+    total += bounds.Width + kern_pt;
+  }
+  GdipDeleteFont(font);
+  free(w);
+  return ((int64_t)(total + 0.5f) << 32) | (int64_t)0;
+}
+
+int moonui_canvas_draw_text_kern(moonui_ptr canvas, const char *utf8, int len,
+                                 int x, int y, int font_permille, int weight,
+                                 int64_t rgb, int kern_permille) {
+  MoonuiCanvas *c = moonui_canvas_of(canvas);
+  GpFont *font;
+  GpBrush *brush = 0;
+  GpRectF layout;
+  int chars, i;
+  LPWSTR w;
+  REAL kern_pt = (REAL)kern_permille / 1000.0f;
+  REAL pen = (REAL)x;
+  TRACE("canvas_draw_text_kern");
+  if (c == 0 || c->gfx == 0 || utf8 == 0 || len <= 0) {
+    return -1;
+  }
+  if (kern_permille == 0) {
+    return moonui_canvas_draw_text(canvas, utf8, len, x, y, font_permille,
+                                   weight, rgb);
+  }
+  font = moonui_canvas_font_of(font_permille, weight);
+  w = moonui_native_utf16_of(utf8, len);
+  if (font == 0 || w == 0) {
+    if (font != 0) { GdipDeleteFont(font); }
+    free(w);
+    return -1;
+  }
+  if (GdipCreateSolidFill(moonui_canvas_argb(rgb, 255), &brush) != MOONUI_GDIP_OK) {
+    GdipDeleteFont(font);
+    free(w);
+    return -1;
+  }
+  chars = (int)lstrlenW(w);
+  layout.X = 0.0f; layout.Y = (REAL)y;
+  layout.Width = 1000000.0f; layout.Height = 1000000.0f;
+  for (i = 0; i < chars; i++) {
+    GpRectF b;
+    INT fitted = 0, lines = 0;
+    layout.X = pen;
+    GdipDrawString(c->gfx, w + i, 1, font, &layout, 0, brush);
+    /* 推进：量这一字符的宽 */
+    {
+      GpRectF lb;
+      lb.X = 0.0f; lb.Y = 0.0f;
+      lb.Width = 1000000.0f; lb.Height = 1000000.0f;
+      if (GdipMeasureString(c->gfx, w + i, 1, font, &lb, 0, &b, &fitted,
+                            &lines) == MOONUI_GDIP_OK) {
+        pen += b.Width + kern_pt;
+      }
+    }
+  }
+  GdipDeleteBrush(brush);
+  GdipDeleteFont(font);
+  free(w);
+  return 0;
+}
+
+/* T416：多 run 连续排字。runs_blob 打包（每 run：int32 text_len(L) +
+ * text_len 字节 UTF-8 + int64 rgb(L) + int32 weight(L) + int32 kern_permille(L)）。
+ * GDI+ 无多 run 字距槽、也无"连续流"原语：逐字符量宽、按 run 色累计定位画
+ * （"量的是画出来的"契约不变）。行首 CJK 顿号会因 GdipMeasureString 压窄，
+ * 与 `_kern` 同级——mac/GTK 走连续流，Windows 是回退。 */
+int moonui_canvas_draw_text_runs(moonui_ptr canvas, const char *runs_blob,
+                                 int blob_len, int x, int y, int font_permille) {
+  MoonuiCanvas *c = moonui_canvas_of(canvas);
+  const unsigned char *p = (const unsigned char *)runs_blob;
+  GpRectF layout;
+  REAL pen = (REAL)x;
+  int off = 0;
+  TRACE("canvas_draw_text_runs");
+  if (c == 0 || c->gfx == 0 || runs_blob == 0 || blob_len <= 0) {
+    return -1;
+  }
+  while (off + 4 <= blob_len) {
+    int32_t text_len = (int32_t)((uint32_t)p[off] | ((uint32_t)p[off + 1] << 8) |
+                                 ((uint32_t)p[off + 2] << 16) |
+                                 ((uint32_t)p[off + 3] << 24));
+    off += 4;
+    if (off + text_len + 8 + 4 + 4 > blob_len) {
+      break;
+    }
+    const char *tp = (const char *)(p + off);
+    off += text_len;
+    int64_t rgb = (int64_t)((uint64_t)p[off] | ((uint64_t)p[off + 1] << 8) |
+                            ((uint64_t)p[off + 2] << 16) |
+                            ((uint64_t)p[off + 3] << 24) |
+                            ((uint64_t)p[off + 4] << 32) |
+                            ((uint64_t)p[off + 5] << 40) |
+                            ((uint64_t)p[off + 6] << 48) |
+                            ((uint64_t)p[off + 7] << 56));
+    off += 8;
+    int32_t weight = (int32_t)((uint32_t)p[off] | ((uint32_t)p[off + 1] << 8) |
+                               ((uint32_t)p[off + 2] << 16) |
+                               ((uint32_t)p[off + 3] << 24));
+    off += 4;
+    int32_t kern = (int32_t)((uint32_t)p[off] | ((uint32_t)p[off + 1] << 8) |
+                             ((uint32_t)p[off + 2] << 16) |
+                             ((uint32_t)p[off + 3] << 24));
+    off += 4;
+    if (text_len <= 0) {
+      continue;
+    }
+    GpFont *font = moonui_canvas_font_of(font_permille, weight);
+    GpBrush *brush = 0;
+    LPWSTR w = moonui_native_utf16_of(tp, text_len);
+    REAL kern_pt = (REAL)kern / 1000.0f;
+    if (font == 0 || w == 0) {
+      if (font != 0) { GdipDeleteFont(font); }
+      free(w);
+      return -1;
+    }
+    if (GdipCreateSolidFill(moonui_canvas_argb(rgb, 255), &brush) != MOONUI_GDIP_OK) {
+      GdipDeleteFont(font);
+      free(w);
+      return -1;
+    }
+    int chars = (int)lstrlenW(w);
+    layout.X = 0.0f; layout.Y = (REAL)y;
+    layout.Width = 1000000.0f; layout.Height = 1000000.0f;
+    for (int i = 0; i < chars; i++) {
+      GpRectF b;
+      INT fitted = 0, lines = 0;
+      layout.X = pen;
+      GdipDrawString(c->gfx, w + i, 1, font, &layout, 0, brush);
+      {
+        GpRectF lb;
+        lb.X = 0.0f; lb.Y = 0.0f;
+        lb.Width = 1000000.0f; lb.Height = 1000000.0f;
+        if (GdipMeasureString(c->gfx, w + i, 1, font, &lb, 0, &b, &fitted,
+                              &lines) == MOONUI_GDIP_OK) {
+          pen += b.Width + kern_pt;
+        }
+      }
+    }
+    GdipDeleteBrush(brush);
+    GdipDeleteFont(font);
+    free(w);
+  }
+  return 0;
+}
+
 int moonui_canvas_draw_image(moonui_ptr canvas, const char *bytes, int len,
                              int x, int y, int w, int h) {
   MoonuiCanvas *c = moonui_canvas_of(canvas);

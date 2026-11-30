@@ -4,7 +4,7 @@ MoonUI 的代码级说明文档。面向"要读代码、改代码、接后端、
 
 | 项 | 值 |
 | --- | --- |
-| 模块名 | `username/MoonUI` |
+| 模块名 | `wangmingfa/MoonUI` |
 | 版本 | 0.1.0 |
 | 语言/工具链 | MoonBit，`preferred_target = "native"`，moon 0.1.20260920 |
 | 许可 | Apache-2.0 |

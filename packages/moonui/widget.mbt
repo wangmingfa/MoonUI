@@ -1981,6 +1981,11 @@ fn[B : Backend] Widget::paint_custom(
             _ => (0.0, 0.0)
           }
         },
+        measure_tabular: fn(text, font, bold) {
+          Backend::measure_text_tabular(backend, text, font, bold) catch {
+            _ => (0.0, 0.0)
+          }
+        },
       }
       paint(dl, env)
       Backend::draw_custom(self.backend, h, dl)

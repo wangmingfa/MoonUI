@@ -1,8 +1,8 @@
 import {
-  "username/MoonUI/packages/moonui",
-  "username/MoonUI/backends/canvas-macos",
-  "username/MoonUI/examples/lunamusic-shell",
-  "username/MoonUI/examples/lunamusic-host",
+  "wangmingfa/MoonUI/packages/moonui",
+  "wangmingfa/MoonUI/backends/canvas-macos",
+  "wangmingfa/MoonUI/examples/lunamusic-shell",
+  "wangmingfa/MoonUI/examples/lunamusic-host",
 }
 
 pkgtype(kind: "executable")

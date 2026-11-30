@@ -1,6 +1,6 @@
 import {
-  "username/MoonUI/packages/moonui",
-  "username/MoonUI/examples/common",
+  "wangmingfa/MoonUI/packages/moonui",
+  "wangmingfa/MoonUI/examples/common",
 }
 
 pkgtype(kind: "executable")

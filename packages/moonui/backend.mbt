@@ -337,6 +337,14 @@ pub(open) trait Backend {
   /// 该多大"，带样式、带内边距；这里是"这段文字在这个字号下多宽"，与控件无关。
   /// 自定义控件的绘制回调里做居中/换行算的就是后者。
   fn measure_text(Self, String, size : Double, bold : Bool) -> (Double, Double) raise UiError
+  /// 等宽数字文本度量（`T419`）：与 `measure_text` 同参同行为，只是文本带
+  /// tabular-nums（数字同宽）。
+  fn measure_text_tabular(
+    self : Self,
+    text : String,
+    size : Double,
+    bold : Bool,
+  ) -> (Double, Double) raise UiError
   /// 原生父子挂接：控件必须属于窗口才会显示（§8）。
   /// Row/Column 这类容器在 Core 里算绝对边界、不占原生对象（§14），
   /// 所以后端的挂接目标只有窗口。

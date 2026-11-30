@@ -70,8 +70,8 @@ selection) in `moon.pkg`, for example:
 
 ```moonbit
 import {
-  "username/MoonUI/backends/libui-macos" for host "macos",
-  "username/MoonUI/backends/libui-windows" for host "windows",
+  "wangmingfa/MoonUI/backends/libui-macos" for host "macos",
+  "wangmingfa/MoonUI/backends/libui-windows" for host "windows",
 }
 ```
 

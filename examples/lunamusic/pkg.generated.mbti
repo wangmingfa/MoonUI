@@ -1,12 +1,12 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "username/MoonUI/examples/lunamusic"
+package "wangmingfa/MoonUI/examples/lunamusic"
 
 import {
   "moonbitlang/core/debug",
   "moonbitlang/core/json",
   "moonbitlang/core/random",
-  "username/MoonUI/packages/moonui",
-  "username/MoonUI/packages/platform-services",
+  "wangmingfa/MoonUI/packages/moonui",
+  "wangmingfa/MoonUI/packages/platform-services",
 }
 
 // Values

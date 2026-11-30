@@ -1,8 +1,9 @@
 import {
-  "username/MoonUI/packages/moonui",
-  "username/MoonUI/packages/moonui-app",
-  "username/MoonUI/backends/native-common",
+  "wangmingfa/MoonUI/packages/moonui",
+  "wangmingfa/MoonUI/packages/moonui-app",
+  "wangmingfa/MoonUI/backends/native-common",
   "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/env",
 }
 
 pkgtype(kind: "executable")

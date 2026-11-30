@@ -125,7 +125,7 @@ pub(all) struct Canvas { ptr : Int64 }   // 0 = 无效
    - macOS：`cc -c -Wall -Wextra -x objective-c -Ibackends/native-macos -Ibackends/native-common -I~/.moon/include`，产物 `_build/prebuild/adapter_native.o`，再 `ar rcs` 成 `libadapter_native.a`；
    - Windows：`cl /utf-8 /c /I...`，产物 `_build/prebuild/adapter_native.obj`；
 3. **mtime 缓存**：源文件或 `adapter.h` 更新才重编；
-4. 输出**唯一一份** `link_configs`，挂在 `username/MoonUI/backends/native-common` 上：
+4. 输出**唯一一份** `link_configs`，挂在 `wangmingfa/MoonUI/backends/native-common` 上：
    - macOS：`-lobjc -framework Cocoa -framework UserNotifications -framework AVFoundation -framework CoreMedia -framework Accelerate -Wl,-no_warn_duplicate_libraries` + `libadapter_native.a`
    - Windows：`-link user32.lib kernel32.lib gdi32.lib comctl32.lib uxtheme.lib comdlg32.lib ole32.lib oleaut32.lib oleacc.lib uuid.lib advapi32.lib shell32.lib` + `adapter_native.obj`
 

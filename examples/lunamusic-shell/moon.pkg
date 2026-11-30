@@ -1,10 +1,10 @@
 import {
-  "username/MoonUI/packages/moonui",
-  "username/MoonUI/examples/lunamusic",
+  "wangmingfa/MoonUI/packages/moonui",
+  "wangmingfa/MoonUI/examples/lunamusic",
   "moonbitlang/core/env",
   "moonbitlang/async",
   "moonbitlang/async/http",
-  "username/MoonUI/packages/platform-services",
+  "wangmingfa/MoonUI/packages/platform-services",
 }
 
 // T173 规模实测的 bench 时钟（`T253`）：壳不再 import @native-common，

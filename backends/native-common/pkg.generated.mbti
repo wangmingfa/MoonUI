@@ -1,11 +1,11 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "username/MoonUI/backends/native-common"
+package "wangmingfa/MoonUI/backends/native-common"
 
 import {
-  "username/MoonUI/backends/canvas-common",
-  "username/MoonUI/backends/native-abi",
-  "username/MoonUI/packages/moonui",
-  "username/MoonUI/packages/platform-services",
+  "wangmingfa/MoonUI/backends/canvas-common",
+  "wangmingfa/MoonUI/backends/native-abi",
+  "wangmingfa/MoonUI/packages/moonui",
+  "wangmingfa/MoonUI/packages/platform-services",
 }
 
 // Values
@@ -26,6 +26,10 @@ pub fn canvas_destroy(Canvas) -> Unit raise @moonui.UiError
 pub fn canvas_draw_image(Canvas, Bytes, Int32, Int32, Int32, Int32) -> Unit raise @moonui.UiError
 
 pub fn canvas_draw_text(Canvas, String, Int32, Int32, Double, bold? : Bool, rgb~ : Int32) -> Unit raise @moonui.UiError
+
+pub fn canvas_draw_text_kern(Canvas, String, Int32, Int32, Double, Double, bold? : Bool, rgb~ : Int32) -> Unit raise @moonui.UiError
+
+pub fn canvas_draw_text_runs(Canvas, Array[(String, Int32, Bool, Double)], Int32, Int32, Double) -> Unit raise @moonui.UiError
 
 pub fn canvas_end_frame(Canvas) -> Unit raise @moonui.UiError
 
@@ -58,6 +62,10 @@ pub fn canvas_ime_text(Int64) -> String
 pub fn canvas_line(Canvas, Int32, Int32, Int32, Int32, width? : Double, rgb~ : Int32) -> Unit raise @moonui.UiError
 
 pub fn canvas_measure_text(String, Double, bold? : Bool) -> (Double, Double) raise @moonui.UiError
+
+pub fn canvas_measure_text_kern(String, Double, Double, bold? : Bool) -> (Double, Double) raise @moonui.UiError
+
+pub fn canvas_measure_text_tabular(String, Double, bold? : Bool) -> (Double, Double) raise @moonui.UiError
 
 pub fn canvas_present(Canvas) -> Unit raise @moonui.UiError
 

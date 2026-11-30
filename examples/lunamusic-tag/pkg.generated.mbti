@@ -1,5 +1,5 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "username/MoonUI/examples/lunamusic-tag"
+package "wangmingfa/MoonUI/examples/lunamusic-tag"
 
 // Values
 pub const OGG_HEADER_SIZE : Int32 = 27
