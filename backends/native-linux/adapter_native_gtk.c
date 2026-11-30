@@ -656,7 +656,9 @@ static void moonui_key_name_store(guint keyval) {
       return;
     }
   }
-  if (strcmp(n, "Return") == 0) canon = "Enter";
+  /* 小键盘回车（T432）：GDK 给它单独的名字 KP_Enter（keyval 0xFF8D），
+   * 与主键盘的 Return 不是同一个名字，归到词表里唯一的 Enter。 */
+  if (strcmp(n, "Return") == 0 || strcmp(n, "KP_Enter") == 0) canon = "Enter";
   else if (strcmp(n, "BackSpace") == 0) canon = "Backspace";
   else if (strcmp(n, "Page_Up") == 0) canon = "PageUp";
   else if (strcmp(n, "Page_Down") == 0) canon = "PageDown";
@@ -3878,6 +3880,8 @@ void moonui_native_window_set_traffic_light_position(moonui_ptr w, int x, int y)
 int64_t moonui_native_window_traffic_light_position(moonui_ptr w) { return 0; }
 moonbit_bytes_t moonui_native_screen_capture(int x, int y, int w, int h) { return 0; }
 int64_t moonui_native_screen_work_area(void) { return 0; }
+int64_t moonui_native_screen_bounds(void) { return 0; }
+int64_t moonui_native_screen_work_area_origin(void) { return 0; }
 int64_t moonui_native_window_screen_origin(moonui_ptr w) { return 0; }
 int64_t moonui_native_window_screen_size(moonui_ptr w) { return 0; }
 int moonui_native_system_theme(void) { return 0; }
@@ -4075,4 +4079,5 @@ int moonui_native_hud_update(moonui_ptr hud, const char *text, int len) { return
 int moonui_native_hud_move(moonui_ptr hud, int x, int y) { return 0; }
 int moonui_native_hud_close(moonui_ptr hud) { return 0; }
 int moonui_native_local_date(char *buf, int cap) { return 0; }
+int moonui_native_local_datetime(char *buf, int cap) { return 0; }
 #endif

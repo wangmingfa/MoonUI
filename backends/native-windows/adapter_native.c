@@ -1758,6 +1758,35 @@ int64_t moonui_native_screen_work_area(void) {
   return moonui_native_pack2(r.right - r.left, r.bottom - r.top);
 }
 
+/* 整块主屏（含任务栏），物理像素（`T432`）。SM_CXSCREEN/SM_CYSCREEN 就是
+ * "屏幕有多大"，SPI_GETWORKAREA 是"能用多大"，两者差的正是任务栏那一条。
+ * 进程是 per-monitor DPI aware（`moonui_native_system_dpi` 那一套），所以
+ * 这两个读数已经是物理像素，不再乘缩放。 */
+int64_t moonui_native_screen_bounds(void) {
+  return moonui_native_pack2(GetSystemMetrics(SM_CXSCREEN),
+                      GetSystemMetrics(SM_CYSCREEN));
+}
+
+/* 工作区左上角相对整块屏左上角的偏移，物理像素（`T432`）。任务栏在顶部/左侧
+ * 时这个值是正的；默认（底部）y = 0、x = 0。 */
+int64_t moonui_native_screen_work_area_origin(void) {
+  HMONITOR mon;
+  MONITORINFO mi;
+  POINT origin;
+  origin.x = 0;
+  origin.y = 0;
+  mon = MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY);
+  if (mon == 0) {
+    return moonui_native_pack2(0, 0);
+  }
+  mi.cbSize = sizeof(MONITORINFO);
+  if (GetMonitorInfoW(mon, &mi) == 0) {
+    return moonui_native_pack2(0, 0);
+  }
+  return moonui_native_pack2(mi.rcWork.left - mi.rcMonitor.left,
+                      mi.rcWork.top - mi.rcMonitor.top);
+}
+
 /* 这只窗口当下所在那块屏的工作区，虚拟屏幕绝对坐标、物理像素（T42）。
  * SPI_GETWORKAREA 按定义只有主屏，所以副屏上的窗口拿它的数必然错。
  * MONITOR_DEFAULTTONEAREST 不是省事：窗口跨在两块屏的交界上时系统给的是重叠最多
@@ -6452,6 +6481,22 @@ int moonui_native_local_date(char *buf, int cap) {
     return -1;
   }
   int n = (int)strftime(buf, (size_t)cap, "%Y-%m-%d", &tmv);
+  return n > 0 ? n : -1;
+}
+
+/* 本地日期 + 时刻（`T432`）：`YYYY-MM-DD_HH-MM-SS`，给落盘文件名用。
+ * 同一套 localtime_s + strftime，只多三个字段。 */
+int moonui_native_local_datetime(char *buf, int cap) {
+  if (buf == 0 || cap <= 0) {
+    return -1;
+  }
+  buf[0] = '\0';
+  time_t t = time(NULL);
+  struct tm tmv;
+  if (localtime_s(&tmv, &t) != 0) {
+    return -1;
+  }
+  int n = (int)strftime(buf, (size_t)cap, "%Y-%m-%d_%H-%M-%S", &tmv);
   return n > 0 ? n : -1;
 }
 

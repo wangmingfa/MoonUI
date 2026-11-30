@@ -196,7 +196,7 @@ fn fake_shot() -> Bytes {
 }
 
 ///|
-test "snow-shot 烧入：选区换算成物理像素并夹进图内" {
+test "moon-shot 烧入：选区换算成物理像素并夹进图内" {
   // 整图：逻辑 20×10 @2x。
   let (x, y, w, h) = region_px(Rect::new(0.0, 0.0, 20.0, 10.0), 2.0, 40, 20)
   assert_eq((x, y, w, h), (0, 0, 40, 20))
@@ -220,7 +220,7 @@ test "snow-shot 烧入：选区换算成物理像素并夹进图内" {
 }
 
 ///|
-test "snow-shot 烧入：逻辑点表按选区原点换算成物理点" {
+test "moon-shot 烧入：逻辑点表按选区原点换算成物理点" {
   let pts : Array[(Double, Double)] = [(10.0, 20.0), (30.0, 40.0)]
   let got = map_points(pts, 5.0, 10.0, 2.0)
   assert_eq(got[0], (10, 20))
@@ -232,7 +232,7 @@ test "snow-shot 烧入：逻辑点表按选区原点换算成物理点" {
 }
 
 ///|
-test "snow-shot 烧入：正立贴图让图顶行落在画布第 0 行" {
+test "moon-shot 烧入：正立贴图让图顶行落在画布第 0 行" {
   // 2×2 真值图：左上红、右上绿、左下蓝、右下白。
   let png = png_rows([[0xFF0000, 0x00FF00], [0x0000FF, 0xFFFFFF]])
   let c = decode_into(png, 2, 2)
@@ -244,7 +244,7 @@ test "snow-shot 烧入：正立贴图让图顶行落在画布第 0 行" {
 }
 
 ///|
-test "snow-shot 烧入：按选区裁出来，上半下半不串行" {
+test "moon-shot 烧入：按选区裁出来，上半下半不串行" {
   let shot = fake_shot()
   // 整图（逻辑 20×10 @2x）→ 40×20，上半深、下半浅。
   let all = bake_png(shot, 40, 20, Rect::new(0.0, 0.0, 20.0, 10.0), 2.0, [])
@@ -270,7 +270,7 @@ test "snow-shot 烧入：按选区裁出来，上半下半不串行" {
 }
 
 ///|
-test "snow-shot 烧入：导出的子矩形按左上原点量" {
+test "moon-shot 烧入：导出的子矩形按左上原点量" {
   // 应用里导出永远整幅（0,0,w,h），但 ABI 带 x/y——"y 从哪头量"必须钉住：
   // 按左下量的话下半会被读成上半，而整幅导出恰恰看不出这个错。
   let shot = fake_shot()
@@ -291,7 +291,7 @@ test "snow-shot 烧入：导出的子矩形按左上原点量" {
 }
 
 ///|
-test "snow-shot 烧入：矩形标注烧在正确位置上（选区不在原点）" {
+test "moon-shot 烧入：矩形标注烧在正确位置上（选区不在原点）" {
   let shot = fake_shot()
   // 选区故意偏到右边：逻辑 (10,0)-(20,10) → 物理 x=20 起、20×20。
   // 偏移量非零是刻意的——选区恰好从 (0,0) 开始时，"标注坐标 - 选区原点"
@@ -317,7 +317,7 @@ test "snow-shot 烧入：矩形标注烧在正确位置上（选区不在原点�
 }
 
 ///|
-test "snow-shot 烧入：六种工具在画布上都真的画出了东西" {
+test "moon-shot 烧入：六种工具在画布上都真的画出了东西" {
   let shot = fake_shot()
   let region = Rect::new(0.0, 0.0, 20.0, 10.0)
   let pen : Array[(Double, Double)] = [
@@ -362,7 +362,7 @@ test "snow-shot 烧入：六种工具在画布上都真的画出了东西" {
 }
 
 ///|
-test "snow-shot 烧入：高亮是半透明的（叠在背景上不是纯色）" {
+test "moon-shot 烧入：高亮是半透明的（叠在背景上不是纯色）" {
   let shot = fake_shot()
   let hl = Annot::stroke(
     Tool::Highlighter,

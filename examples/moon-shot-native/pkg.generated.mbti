@@ -1,5 +1,5 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "wangmingfa/MoonUI/examples/snow-shot-native"
+package "wangmingfa/MoonUI/examples/moon-shot-native"
 
 import {
   "moonbitlang/core/debug",

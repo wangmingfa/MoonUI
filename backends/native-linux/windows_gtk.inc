@@ -226,6 +226,25 @@ int64_t moonui_native_screen_work_area(void) {
   return moonui_pack2(geo.width * scale, geo.height * scale);
 }
 
+/* 整块屏（含任务栏/Dock）的物理像素（`T432`）。Linux 这条本来就整屏量
+ * （P6-7 的已知边界：任务栏不扣除），所以和 screen_work_area 同值——三端里
+ * 只有 mac / Windows 上两条会不一样。别图省事写成转发 work_area：哪天有人
+ * 按"工作区"该有的语义把那边扣掉面板，这条会跟着悄悄少一条。 */
+int64_t moonui_native_screen_bounds(void) {
+  GdkRectangle geo;
+  int scale;
+  moonui_p67_monitor_geometry(NULL, &geo, &scale);
+  return moonui_pack2(geo.width * scale, geo.height * scale);
+}
+
+/* 工作区相对整块屏的偏移（`T432`）。这条在 Linux 上恒 (0,0)：GDK4 没有
+ * workarea 读口，`screen_work_area` 报的就是整屏 geometry（P6-7 的已知边界），
+ * 两者同源，偏移自然为零。真机上 compositor 要扣面板也不会反映到这里——这是
+ * 与 screen_work_area 同一条已知边界，不是新的。 */
+int64_t moonui_native_screen_work_area_origin(void) {
+  return moonui_pack2(0, 0);
+}
+
 /* 窗口当下所在那块屏的左上角，打包 (x, y)，物理像素。
  * 窗口未上屏 / 查不到 / 句柄不认识 → 主屏（和 screen_work_area 同值），
  * 与 adapter.h 的兜底口径一致。 */

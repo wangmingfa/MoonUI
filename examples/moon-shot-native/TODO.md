@@ -1,4 +1,4 @@
-# `snow-shot-native` 长期待办
+# `moon-shot-native` 长期待办
 
 复刻 [snow-shot](https://github.com/mg-chao/snow-shot) 的 MoonUI 三端（macOS / Windows / Linux-Wayland）
 截图工具。上游只支持 Windows + macOS 15+，本 example 是超集：Linux 只做 Wayland（用户已裁决，
@@ -12,7 +12,8 @@ X11 明确不做，诚实缺席）。
 
 任务号：`T425`（框架侧：抓屏 ABI + 窗口层级 ABI）、`T426`（example 第一期）、
 `T427`/`T428`/`T429`（手柄 / 放大镜 / 标注层）、`T430`（框架侧：正立贴图 +
-导出 PNG，example：标注烧入）、`T431`（抓屏失败态的整屏说明，替掉"一片灰"）。
+导出 PNG，example：标注烧入）、`T431`（抓屏失败态的整屏说明，替掉"一片灰"）、
+`T432`（人工体验的四条反馈：整屏范围 / 小键盘 Enter / 时间戳文件名 / 改名）。
 后续条目取新号，别复用。
 
 ---
@@ -66,8 +67,8 @@ X11 明确不做，诚实缺席）。
 ## 阶段 1：核心截图链路
 
 - [x] **example 骨架**
-  `examples/snow-shot-native/moon.pkg`、`main.mbt`、`pkg.generated.mbti`、`TODO.md`。
-  **证据**：`moon build --target native examples/snow-shot-native`（CI 三个 job 与
+  `examples/moon-shot-native/moon.pkg`、`main.mbt`、`pkg.generated.mbti`、`TODO.md`。
+  **证据**：`moon build --target native examples/moon-shot-native`（CI 三个 job 与
   `scripts/test-local.sh` 都加了这道"只连不跑"的闸）。
 - [x] **覆盖窗（第一期口径）**
   全屏尺寸 + `TitlebarStyle::Immersive` + 屏保级层级。**不是**真正的无边框窗
@@ -87,7 +88,7 @@ X11 明确不做，诚实缺席）。
   对象，比不显示更误导）。`Enter` 在无底图时直接忽略；终端另打一行同样的话。
   **为什么需要它**：授权按「启动它的那个 App」记（TCC responsible process），
   从终端跑就要勾终端，且改完必须完全退出该 App 再重开——这些原来是散的、没人知道。
-  **取证通道**：`SNOW_SHOT_FORCE_NO_CAPTURE=1`（本机有授权，不强制空图就验不到这个分支）。
+  **取证通道**：`MOON_SHOT_FORCE_NO_CAPTURE=1`（本机有授权，不强制空图就验不到这个分支）。
   **证据**：离屏快照核到卡片与文案；`moon test` 28/28 不变；正常路径快照仍是
   "底图 + 八手柄 + 六条标注 + 工具条"。
   **踩到的两个绘制坑**：`DrawList` 不认 markdown，文案里的 `**` 会原样画出来；
@@ -105,13 +106,13 @@ X11 明确不做，诚实缺席）。
   `clamp_inside`（保尺寸）而不是逐坐标 clamp（后者贴边会把矩形压扁）。
   **负控制（改语义，实测）**：①把角/边次序换成"边优先"→ 3 条红（小矩形角优先、
   八方位、画/判闭环）；②`clamp_inside` 改成逐坐标夹取 → 1 条红（保尺寸那条）。
-  **证据**：`moon test --target native examples/snow-shot-native` 10/10；真跑截图
-  （`SNOW_SHOT_DEMO_REGION=1`）目视确认 8 个手柄、外圈暗化、尺寸角标都对。
+  **证据**：`moon test --target native examples/moon-shot-native` 10/10；真跑截图
+  （`MOON_SHOT_DEMO_REGION=1`）目视确认 8 个手柄、外圈暗化、尺寸角标都对。
 - [x] **全屏截图（跳过选区一步到位）**
   没选区时 `Enter` 直接存整屏（决策在 `geom.mbt` 的 `save_target`，带判据）；
   另加双击 = 选中整屏。顶部提示条按"有没有选区"切换文案。
-  **证据**：`SNOW_SHOT_AUTOSAVE_MS=400` 真跑存出 5120×2654 PNG（整屏）；带
-  `SNOW_SHOT_DEMO_REGION=1` 时存出 2048×1061（= 1024×530 逻辑 ×2，局部）。
+  **证据**：`MOON_SHOT_AUTOSAVE_MS=400` 真跑存出 5120×2654 PNG（整屏）；带
+  `MOON_SHOT_DEMO_REGION=1` 时存出 2048×1061（= 1024×530 逻辑 ×2，局部）。
 - [ ] **窗口截图**
   需要「枚举外部窗口 + 窗口矩形」的新 ABI（当前只有自己窗口的 `window_screen_*`）。
   先立 ABI 条目再实现三端；mac 可用 `CGWindowListCopyWindowInfo` 或 SCK 的
@@ -126,11 +127,11 @@ X11 明确不做，诚实缺席）。
   **证据**：`moon test` 12/12（新增两条：落点翻边、行号互为翻转）；真跑冒烟读到
   `img=5120x2654 loupe=ok`（PNG 成功解进画布）。
 - [x] **放大镜的绘制目视（离屏快照）**
-  加了 `SNOW_SHOT_SNAP_DIR=<目录>`：到点调 `moonui_native_snapshot_all` 把**本进程
+  加了 `MOON_SHOT_SNAP_DIR=<目录>`：到点调 `moonui_native_snapshot_all` 把**本进程
   的视图树**重绘成 PNG（走 `cacheDisplayInRect:`，不需要窗口真的上屏）。这把上一轮
   "锁屏时截不到窗口"的死结解开了——锁屏下 `screencapture` 只有登录窗，而离屏快照
   照样能拍到我们的 DrawList。
-  **证据**：`SNOW_SHOT_DEMO_REGION=1 SNOW_SHOT_DEMO_CURSOR=1200,700` 的输出里，
+  **证据**：`MOON_SHOT_DEMO_REGION=1 MOON_SHOT_DEMO_CURSOR=1200,700` 的输出里，
   放大镜 13×13 格、中心红框、`#936C4F  C 复制` 标签都在，且格子颜色与周围背景一致
   （取色链路真的读到了那些像素）。
 - [ ] **`C` 复制的真机读数**
@@ -147,8 +148,8 @@ X11 明确不做，诚实缺席）。
   `annot.mbt`：`Tool`（选择/矩形/椭圆/箭头/直线/画笔/高亮）、`Annot`
   （包围盒 + 原始方向点 + 颜色 + 线宽）、`History`（撤销/重做）、`toolbar_layout`
   / `toolbar_hit`。键位 `V/R/E/A/L/P/H`，工具条也可点；`Esc` 先退回选择工具。
-  **证据**：`moon test --target native examples/snow-shot-native` 21/21；
-  离屏快照（`SNOW_SHOT_SNAP_DIR`）目视：工具条 7 格、当前工具高亮、顶栏文案随
+  **证据**：`moon test --target native examples/moon-shot-native` 21/21；
+  离屏快照（`MOON_SHOT_SNAP_DIR`）目视：工具条 7 格、当前工具高亮、顶栏文案随
   工具切换。
 - [x] **矩形 / 椭圆**
   矩形 `stroke_rect`；椭圆走 `fill_polygon` 的"外圈 + 内圈"环形（一条命令、
@@ -202,12 +203,12 @@ X11 明确不做，诚实缺席）。
   `canvas_draw_image` 的**方向是平台相关的**（mac 上下颠倒、Windows/Linux 正立），
   所以取色/烧入以前那条 flip 写法在 Windows/Linux 上本来读的是镜像位置的颜色
   ——`sample_color` 顺手改成"不翻行"，`canvas_row_for_png` 与其判据一起删掉。
-  **证据**：`moon test --target native examples/snow-shot-native` **28/28**
+  **证据**：`moon test --target native examples/moon-shot-native` **28/28**
   （含 8 条像素级：正立贴图逐格、整幅/下半/右下角三种裁剪、矩形标注烧在非原点
   选区、六种工具各画得出东西、高亮 alpha 半透明、导出子矩形的左上原点）；
   `scripts/canvas-pixel-selftest.c` 加两组（真 cairo 上跑，`canvas-pixel-check.sh`
   82 项全绿）；本机真跑 A/B：`saved(baked) 334617B annots=6` 的落盘图里六条标注
-  都在、桌面方向正立，`SNOW_SHOT_NO_BAKE=1` 走回落则是干净原图；取色一致性用
+  都在、桌面方向正立，`MOON_SHOT_NO_BAKE=1` 走回落则是干净原图；取色一致性用
   "放大镜标签 `#282C30` == 烧入整屏图同点 (1200,60) 颜色"对上，而镜像行
   (1200,2593) 是 `#1D1E20`（不同 → 没有读镜像行）。
   **负控制（改语义，实测）**：①`map_xy` 的 ox/oy 互换 → 非原点那条红（第一版
@@ -218,11 +219,47 @@ X11 明确不做，诚实缺席）。
   mingw `-fsyntax-only`、mock-gtk 语法与（Linux）真 cairo 编译；像素判据本身是
   跨平台的（`moon test` 三个 job 都会跑），Windows 真值要等 CI/真机。
 
+## 阶段 2.5：人工体验的四条反馈（`T432`）
+
+- [x] **存图要含顶部菜单栏与底部 Dock**
+  根因是抓屏用 `native_screen_work_area`（去掉菜单栏/Dock 的可用区）。新增
+  `moonui_native_screen_bounds`（整块屏）与 `moonui_native_screen_work_area_origin`
+  （可用区在整屏里的偏移）两条 ABI。
+  **不能只把窗口改成整屏**：带标题栏的窗口既上不去菜单栏、也伸不进 Dock，
+  `set_size(2880)` 实测只给到 2654、内容比图小 → Image 控件等比缩小 + 两侧黑边。
+  所以两手抓：**覆盖窗仍按工作区尺寸**（内容与屏幕 1:1 对齐），**整屏那张图只用于
+  "没选框时原样落盘"**；有选框时从窗口那张图裁（重叠区像素相同）。
+  窗口内容坐标比屏幕坐标低 `off_y`（本机 50px），选区换算、回落重抓都要加它——
+  漏了会整块上移一个菜单栏。
+  **已知边界**：覆盖窗盖不住菜单栏与 Dock 那两条（它们保持原样、不变暗）。真无边框
+  覆盖窗要另立 window frameless ABI，见阶段 4。
+  **证据**：真跑 `view=5120x2654 content=5120x2654 off=0,50`（内容与图等大，不缩放）；
+  整屏落盘 5120×2880，顶部裁条能看到系统菜单栏、底部能看到 Dock；选区蓝边在屏幕
+  y=846，= 内容 796 + off 50，两者对齐。
+- [x] **小键盘 Enter 也能保存**
+  mac 的小键盘回车是另一颗键码（0x4C），`charactersIgnoringModifiers` 给的是 `\r`
+  不可打印，词表里没有它 → 整颗键被丢掉。加 `MOONUI_VK_KP_ENTER → "Enter"`。
+  Linux 同理：GDK 的名字是 `KP_Enter`（keyval 0xFF8D），在生成器的归一化里并进
+  `Return` 那一支。Windows 的 `VK_RETURN` 本来就同一个码，不用改（也没真机验）。
+  **边界**：mac 之外没有真机读数。
+- [x] **文件名带本地时间戳**
+  以前固定 `moonui-shot.png`，第二次保存静默覆盖。新增
+  `moonui_native_local_datetime`（`YYYY-MM-DD_HH-MM-SS`，本地时区，三端 strftime /
+  GDateTime），落盘改成 `MoonShot_2026-11-30_18-25-12.png`（对齐 PixPin 那种形状）。
+  取不到本地时间时退回 `epoch-<秒>`：仍然唯一，只是不好读。同秒连拍会撞名——一次
+  保存后 900ms 就退出，可接受。
+- [x] **改名 snow-shot → moon-shot**
+  目录 `examples/moon-shot-native`、窗口标题 `Moon Shot · MoonUI`、环境变量前缀
+  `MOON_SHOT_*`、CI 与两份 README 全部跟上。**对上游 `mg-chao/snow-shot` 的引用
+  保留原名**（那是参考项目，不是本示例）。
+  `TODO.md`（仓库根）里 `T425`~`T431` 的历史条目仍写旧名——那是当时的目录与命令，
+  改了会失真。
+
 ## 阶段 3：输出与贴图
 
 - [x] **保存 PNG（第一期口径；`T430` 起走烧入）**
   现在默认是"画布重放标注 → 裁剪 → 导出 PNG"（见阶段 2 最后一条）；老口径
-  "藏窗 180ms 后重抓"退成回落路径（`SNOW_SHOT_NO_BAKE=1` 可强制走它做 A/B）。
+  "藏窗 180ms 后重抓"退成回落路径（`MOON_SHOT_NO_BAKE=1` 可强制走它做 A/B）。
   两者都落 `~/Desktop/moonui-shot.png`，900ms 后退出。
   **证据边界**：本机真跑过两条路（`saved(baked)` / `saved(raw)` 两行读数），但
   **文件名固定、不覆盖确认**。
@@ -260,12 +297,12 @@ X11 明确不做，诚实缺席）。
   要把桌面盖住，CI 上既没授权也没人关窗。）
 - [x] **`scripts/test-local.sh` 加入本 example 的构建闸**（mac 与 Windows 两分支）
 - [x] **`TODO.md` 主清单登记任务号**（`T425` 框架侧 / `T426` 本期 example）
-- [x] **几何判据进三处门禁**：`moon test --target native examples/snow-shot-native`
+- [x] **几何判据进三处门禁**：`moon test --target native examples/moon-shot-native`
   进 CI 三个 backend-link job 与 `scripts/test-local.sh`（mac / Windows 两分支）。
   这条是**真跑**的（纯计算、不建窗、不要授权），与旁边"只连不跑"的 build 闸不是一回事。
-- [x] **可脚本化取证通道**：`SNOW_SHOT_DEMO_REGION=1`（启动摆一个居中选区）、
-  `SNOW_SHOT_AUTOSAVE_MS=<ms>`（到点走完整保存链路）、`SNOW_SHOT_SMOKE_MS`（打印
-  抓屏读数后退出）、`SNOW_SHOT_DUMP=<path>`（导出启动时抓到的整屏 PNG）。
+- [x] **可脚本化取证通道**：`MOON_SHOT_DEMO_REGION=1`（启动摆一个居中选区）、
+  `MOON_SHOT_AUTOSAVE_MS=<ms>`（到点走完整保存链路）、`MOON_SHOT_SMOKE_MS`（打印
+  抓屏读数后退出）、`MOON_SHOT_DUMP=<path>`（导出启动时抓到的整屏 PNG）。
   加 `AUTOSAVE` 的直接原因：mac 上注入按键要辅助功能授权（本机没有，实测
   `osascript ... key code 36` 直接 -10004 权限违例），"按 Enter 存图"没法用模拟
   键盘验，而那条路径里藏着"没选区 = 整屏"与"藏窗之后重抓"两个易错点。
@@ -294,4 +331,4 @@ X11 明确不做，诚实缺席）。
   第 r 行"，两边配套才能往返。`T410` / `T129` / `T190` 三条判据盯着老那条，别改。
 - 本机没有辅助功能授权，**注入不了键盘/鼠标事件**：交互链路（按下→拖动→松手、
   Enter 保存）没法用模拟输入验。所以把"保存目标"抽成纯函数下判据，再用
-  `SNOW_SHOT_AUTOSAVE_MS` 走同一条保存函数补真机证据。真人拖拽的手感仍只能手验。
+  `MOON_SHOT_AUTOSAVE_MS` 走同一条保存函数补真机证据。真人拖拽的手感仍只能手验。

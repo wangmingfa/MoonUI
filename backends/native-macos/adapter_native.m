@@ -2250,6 +2250,59 @@ int64_t moonui_native_screen_work_area(void) {
                       moonui_native_pt_to_px(visible.size.height, scale));
 }
 
+/* 整块屏（含菜单栏与 Dock），物理像素（`T432`）。与上面那条只差一个
+ * `visibleFrame` / `frame`：截图覆盖窗要铺满整块屏、抓屏要连菜单栏 Dock 一起
+ * 抓，用可见区会两边各裁一条。
+ * 主屏 frame 的 origin 在全局坐标里不一定是 (0,0)（多屏时可能是负的），但 ABI
+ * 只报宽高、原点按 (0,0) 用，所以这里只取 size。 */
+int64_t moonui_native_screen_bounds(void) {
+  NSScreen *screen;
+  NSRect frame;
+  CGFloat scale;
+  TRACE("screen_bounds");
+  @autoreleasepool {
+    screen = moonui_native_primary_screen();
+    if (screen == nil) {
+      return moonui_native_pack2(0, 0);
+    }
+    frame = [screen frame];
+    scale = [screen backingScaleFactor];
+  }
+  if (scale <= (CGFloat)0) {
+    scale = moonui_native_system_scale();
+  }
+  return moonui_native_pack2(moonui_native_pt_to_px(frame.size.width, scale),
+                      moonui_native_pt_to_px(frame.size.height, scale));
+}
+
+/* 工作区左上角相对整块屏左上角的偏移，物理像素（`T432`）。
+ * Cocoa 的 y 向上，所以"顶部内缩"是 `frame.maxY - visible.maxY`；Dock 在左/右
+ * 时改的是 `visible.origin.x` 与宽度，这个式子对四边都成立。 */
+int64_t moonui_native_screen_work_area_origin(void) {
+  NSScreen *screen;
+  NSRect frame;
+  NSRect visible;
+  CGFloat scale;
+  TRACE("screen_work_area_origin");
+  @autoreleasepool {
+    screen = moonui_native_primary_screen();
+    if (screen == nil) {
+      return moonui_native_pack2(0, 0);
+    }
+    frame = [screen frame];
+    visible = [screen visibleFrame];
+    scale = [screen backingScaleFactor];
+  }
+  if (scale <= (CGFloat)0) {
+    scale = moonui_native_system_scale();
+  }
+  return moonui_native_pack2(
+      moonui_native_pt_to_px(visible.origin.x - frame.origin.x, scale),
+      moonui_native_pt_to_px((frame.origin.y + frame.size.height) -
+                                 (visible.origin.y + visible.size.height),
+                             scale));
+}
+
 /* 这只窗口当下在哪块屏。没上屏（screen 为 nil，比如刚建好还没 show）退回主屏。 */
 static NSRect moonui_native_window_screen_visible(moonui_ptr w) {
   NSWindow *win;
@@ -3906,6 +3959,23 @@ int moonui_native_local_date(char *buf, int cap) {
     return -1;
   }
   int n = (int)strftime(buf, (size_t)cap, "%Y-%m-%d", &tmv);
+  return n > 0 ? n : -1;
+}
+
+/* 本地日期 + 时刻（`T432`）：`YYYY-MM-DD_HH-MM-SS`，给落盘文件名用。
+ * 与上面那条同一套 localtime_r + strftime，只多三个字段；`_` 与 `-` 是为了
+ * 直接能当文件名（`:` 在 Windows 上非法，所以不用 ISO 的 T 冒号形式）。 */
+int moonui_native_local_datetime(char *buf, int cap) {
+  if (buf == 0 || cap <= 0) {
+    return -1;
+  }
+  buf[0] = '\0';
+  time_t t = time(NULL);
+  struct tm tmv;
+  if (localtime_r(&t, &tmv) == NULL) {
+    return -1;
+  }
+  int n = (int)strftime(buf, (size_t)cap, "%Y-%m-%d_%H-%M-%S", &tmv);
   return n > 0 ? n : -1;
 }
 
@@ -7990,6 +8060,11 @@ static void moonui_native_key_drop_closure(void) {
  * HIToolbox 拖进来，我们只要这二十几个数。Insert 没有 mac 的键，表里没有它。 */
 enum {
   MOONUI_VK_RETURN = 0x24,       /* Enter */
+  /* 小键盘的 Enter（`T432`）：Mac 键盘的 keypad enter 是另一颗键码（76 = 0x4C），
+   * `charactersIgnoringModifiers` 给的是 '\r'（不可打印，走不到字符那一支），
+   * 于是表里没有它时这颗键会被当成词表外的键丢掉——"主键盘回车能存、小键盘
+   * 回车没反应"就是这么来的。词表只有一个 Enter，所以两个键码都映射到它。 */
+  MOONUI_VK_KP_ENTER = 0x4C,
   MOONUI_VK_TAB = 0x30,
   MOONUI_VK_ESCAPE = 0x35,
   MOONUI_VK_BACKSPACE = 0x33,
@@ -8020,6 +8095,7 @@ enum {
 static const char *moonui_native_key_name_of_code(unsigned short code) {
   switch (code) {
     case MOONUI_VK_RETURN: return "Enter";
+    case MOONUI_VK_KP_ENTER: return "Enter";
     case MOONUI_VK_TAB: return "Tab";
     case MOONUI_VK_ESCAPE: return "Escape";
     case MOONUI_VK_BACKSPACE: return "Backspace";

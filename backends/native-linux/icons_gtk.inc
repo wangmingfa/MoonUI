@@ -25,6 +25,28 @@ int moonui_native_local_date(char *buf, int cap) {
   return n;
 }
 
+/* 本地日期 + 时刻（`T432`）：`YYYY-MM-DD_HH-MM-SS`，给落盘文件名用。同一套
+ * GDateTime 本地时区，只多三个字段。 */
+int moonui_native_local_datetime(char *buf, int cap) {
+  GDateTime *dt = g_date_time_new_now_local();
+  if (dt == NULL) {
+    return -1;
+  }
+  gchar *iso = g_date_time_format(dt, "%Y-%m-%d_%H-%M-%S");
+  g_date_time_unref(dt);
+  if (iso == NULL) {
+    return -1;
+  }
+  int n = strlen(iso);
+  if (cap <= n) {
+    g_free(iso);
+    return -1;
+  }
+  memcpy(buf, iso, n + 1);
+  g_free(iso);
+  return n;
+}
+
 /* 图标解析（`T339`）：按名字查当前图标主题（hicolor）。与 set_icon 的缺席
  * 不是一回事——set_icon 缺席是因为 SF Symbols 名硬映射会装错图；这里查的
  * 就是主题自己的名字（Adwaita 的 "media-playback-start-symbolic" 这套），

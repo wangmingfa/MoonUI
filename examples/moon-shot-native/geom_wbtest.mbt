@@ -45,7 +45,7 @@ fn hit_is_miss(h : Hit) -> Bool {
 ///|
 /// 一次四向拖拽都该归一成同一个矩形：起点在哪一侧都不影响结果。
 /// 咬的是"只做了 min/max 一半"这类错（例如 `x` 归一了、`y` 忘了）。
-test "snow-shot 几何：Rect::new 四个方向与双轴翻转都归一" {
+test "moon-shot 几何：Rect::new 四个方向与双轴翻转都归一" {
   let base = Rect::new(100.0, 50.0, 300.0, 200.0)
   for
     r in [
@@ -66,7 +66,7 @@ test "snow-shot 几何：Rect::new 四个方向与双轴翻转都归一" {
 ///|
 /// 角的优先级：20×20 的小矩形上四条边的热区会把整块盖满，若先判边，四角
 /// 永远选不中、也永远平移不了。咬的是 `hit` 里"角 → 边"的次序被换掉。
-test "snow-shot 几何：小矩形上四角仍然优先，边中点让位给角" {
+test "moon-shot 几何：小矩形上四角仍然优先，边中点让位给角" {
   let r = Rect::new(100.0, 100.0, 120.0, 120.0)
   let tol = 7.0
   assert_true(hit_is(r.hit(100.0, 100.0, tol), Handle::NW))
@@ -92,7 +92,7 @@ test "snow-shot 几何：小矩形上四角仍然优先，边中点让位给角"
 /// 中等矩形上八个方位的分工：角归角、边归边、内部归 `Body`、外面归 `Miss`。
 /// 咬的是"边热区按整个矩形算"（那样内部也会被判成边，永远平移不了）与
 /// "`contains` 用了开区间"（内部边缘的点落空）。
-test "snow-shot 几何：八个方位与内部/空白各归各位" {
+test "moon-shot 几何：八个方位与内部/空白各归各位" {
   let r = Rect::new(100.0, 100.0, 400.0, 300.0)
   let tol = 7.0
   assert_true(hit_is(r.hit(100.0, 100.0, tol), Handle::NW))
@@ -115,7 +115,7 @@ test "snow-shot 几何：八个方位与内部/空白各归各位" {
 ///|
 /// 热区是有界的：贴着边 `tol` 以内算这条边，`tol + 1` 之外不算。
 /// 咬的是"热区写成 >= 0 之类的恒真条件"——那种错会让整屏都变成调整区。
-test "snow-shot 几何：边的热区有界，不吞掉远方的点" {
+test "moon-shot 几何：边的热区有界，不吞掉远方的点" {
   let r = Rect::new(100.0, 100.0, 400.0, 300.0)
   let tol = 7.0
   assert_true(hit_is(r.hit(250.0, 107.0, tol), Handle::N))
@@ -130,7 +130,7 @@ test "snow-shot 几何：边的热区有界，不吞掉远方的点" {
 /// 调整只动被拖的那条边。咬的是"resize 里拿错了锚点"——例如拖 N 却把
 /// `y1` 也改了（矩形被搬走一半），这类错在真机上表现为"拖顶边想变高，
 /// 结果底边跟着跑"，很难靠眼睛定位到行。
-test "snow-shot 几何：拖边只动那条边，拖角只动相邻两条" {
+test "moon-shot 几何：拖边只动那条边，拖角只动相邻两条" {
   let r = Rect::new(100.0, 100.0, 400.0, 300.0)
   let n = r.resize(Handle::N, 250.0, 60.0)
   assert_true(near(n.x0, 100.0))
@@ -158,7 +158,7 @@ test "snow-shot 几何：拖边只动那条边，拖角只动相邻两条" {
 /// 拖过头要能翻过来，而且要仍然归一。咬的是"resize 里不做归一、直接拼
 /// 字段"——那样拖 NW 越过右下角会得到 `x0 > x1`，`width()` 变负，绘制与
 /// 保存的尺寸全乱（保存时会 `clampf(rw, 1.0, ...)`，于是存出一张 1px 图）。
-test "snow-shot 几何：拖过对边会翻转，但矩形始终归一" {
+test "moon-shot 几何：拖过对边会翻转，但矩形始终归一" {
   let r = Rect::new(100.0, 100.0, 200.0, 200.0)
   let flipped = r.resize(Handle::NW, 260.0, 280.0)
   assert_true(flipped.x0 < flipped.x1)
@@ -173,7 +173,7 @@ test "snow-shot 几何：拖过对边会翻转，但矩形始终归一" {
 ///|
 /// 平移：尺寸一位不差，只挪位置。咬的是"平移里顺手做了 clamp 尺寸"或
 /// "把 dx/dy 当成新原点"。
-test "snow-shot 几何：平移保持尺寸" {
+test "moon-shot 几何：平移保持尺寸" {
   let r = Rect::new(100.0, 100.0, 400.0, 300.0)
   let m = r.translated(40.0, -25.0)
   assert_true(near(m.x0, 140.0))
@@ -187,7 +187,7 @@ test "snow-shot 几何：平移保持尺寸" {
 /// 本身比视口大则裁到视口。咬的是"逐坐标 clamp"那种写法——它会把贴到边上的
 /// 矩形压扁（`x0` 与 `x1` 各自被夹，宽度就少了），真机上的表现是"拖到屏幕
 /// 边上，选区突然变窄"。
-test "snow-shot 几何：推进视口保尺寸，超出视口才裁" {
+test "moon-shot 几何：推进视口保尺寸，超出视口才裁" {
   let vw = 1000.0
   let vh = 800.0
   let r = Rect::new(900.0, 700.0, 1100.0, 900.0)
@@ -219,7 +219,7 @@ test "snow-shot 几何：推进视口保尺寸，超出视口才裁" {
 /// 手柄画在角上、热区算在别处，用起来就是"明明点在手柄上却没反应"。判据
 /// 不从绘制代码里取坐标（那样等于自己验自己），而是拿 `handle_point` 的
 /// 输出重新喂回 `hit`：**同一个函数既供绘制又供命中**，闭环才算成立。
-test "snow-shot 几何：画手柄的点就是命中判定的点" {
+test "moon-shot 几何：画手柄的点就是命中判定的点" {
   let r = Rect::new(120.0, 90.0, 520.0, 390.0)
   let tol = 7.0
   let hs = all_handles()
@@ -238,8 +238,8 @@ test "snow-shot 几何：画手柄的点就是命中判定的点" {
 ///
 /// 咬的是"没选区时直接 return / 什么都不存"那种写法——它在代码里看着合理
 /// （没选东西凭什么存），但用户最常见的动作恰恰是"打开、Enter、发图"，
-/// 那条路一旦空转，整个全屏截图用法就没了。真机判据见 `SNOW_SHOT_AUTOSAVE_MS`。
-test "snow-shot 几何：Enter 没选区就存整屏" {
+/// 那条路一旦空转，整个全屏截图用法就没了。真机判据见 `MOON_SHOT_AUTOSAVE_MS`。
+test "moon-shot 几何：Enter 没选区就存整屏" {
   let region = Rect::new(100.0, 50.0, 500.0, 350.0)
   let with_region = save_target(true, region, 2560.0, 1400.0)
   assert_true(near(with_region.x0, 100.0))
@@ -257,7 +257,7 @@ test "snow-shot 几何：Enter 没选区就存整屏" {
 /// 放大镜落点：右下为常态，贴上/贴右要翻到左上，翻不过去就夹回视口。
 /// 咬的是"只判断了一次越界"（右翻之后没再判下）与"翻到负坐标"（画到看不见
 /// 的地方，用户以为取色坏了）。
-test "snow-shot 几何：放大镜方块贴着光标走，越界就翻边" {
+test "moon-shot 几何：放大镜方块贴着光标走，越界就翻边" {
   let box = 130.0
   let (x1, y1) = magnifier_origin(400.0, 300.0, box, 2560.0, 1400.0)
   assert_true(near(x1, 420.0))

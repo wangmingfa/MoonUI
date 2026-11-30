@@ -247,6 +247,8 @@ pub fn native_live_handles() -> Int32
 
 pub fn native_local_date() -> String?
 
+pub fn native_local_datetime() -> String?
+
 pub fn native_ls_name_dump() -> String
 
 pub fn native_main_step(Bool) -> Bool
@@ -319,9 +321,13 @@ pub fn native_radio_on_selected(@moonui.NativeHandle, () -> Unit) -> Unit raise 
 
 pub fn native_save_file(String, String) -> String? raise @moonui.UiError
 
+pub fn native_screen_bounds() -> (Int32, Int32)
+
 pub fn native_screen_capture(Int32, Int32, Int32, Int32) -> Bytes
 
 pub fn native_screen_work_area() -> (Int32, Int32)
+
+pub fn native_screen_work_area_origin() -> (Int32, Int32)
 
 pub fn native_scroll_has_vertical_scroller(@moonui.NativeHandle) -> Int32 raise @moonui.UiError
 

@@ -565,7 +565,9 @@ static void moonui_key_name_store(guint keyval) {
       return;
     }
   }
-  if (strcmp(n, "Return") == 0) canon = "Enter";
+  /* 小键盘回车（T432）：GDK 给它单独的名字 KP_Enter（keyval 0xFF8D），
+   * 与主键盘的 Return 不是同一个名字，归到词表里唯一的 Enter。 */
+  if (strcmp(n, "Return") == 0 || strcmp(n, "KP_Enter") == 0) canon = "Enter";
   else if (strcmp(n, "BackSpace") == 0) canon = "Backspace";
   else if (strcmp(n, "Page_Up") == 0) canon = "PageUp";
   else if (strcmp(n, "Page_Down") == 0) canon = "PageDown";

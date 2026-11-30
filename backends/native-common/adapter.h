@@ -253,6 +253,29 @@ int moonui_native_system_dpi(void);
 int moonui_native_display_refresh_hz(void);
 /* 主屏工作区（不含任务栏），打包 (width, height)，物理像素。 */
 int64_t moonui_native_screen_work_area(void);
+/* 主屏**整块**（含菜单栏 / Dock / 任务栏），打包 (width, height)，物理像素，
+ * 原点恒为 (0, 0)。与上面那条是两件事：工作区是"放窗口的可用区"，整块屏是
+ * "屏幕上实际有多少像素"。
+ *
+ * 为什么必须分开（`T432`）：截图覆盖窗要连菜单栏与 Dock 一起铺、抓屏也要
+ * 连它们一起抓，用 work_area 会两边各裁掉一条——mac 的 `visibleFrame` 少了
+ * 菜单栏与 Dock、Windows 的 `SPI_GETWORKAREA` 少了任务栏。
+ *
+ * 三端口径：mac `[NSScreen mainScreen].frame`；Windows
+ * `GetSystemMetrics(SM_CXSCREEN/SM_CYSCREEN)`（DPI 感知进程下是物理像素）；
+ * Linux 用 `GdkMonitor` 的整屏 geometry，本来就**不**扣任务栏，两条同值
+ * （P6-7 的已知边界）。取不到时返回 (0, 0)，调用方按"量不到屏"处理。 */
+int64_t moonui_native_screen_bounds(void);
+/* 工作区左上角在**整块屏**坐标系里的位置，打包 (x, y)，物理像素、y 向下。
+ * 也就是"系统占掉了顶上/左边多少"：mac 上是菜单栏高度（Dock 在底部时 y 也
+ * 只有菜单栏那一条）、Windows 上是任务栏在顶部/左侧时的内缩，Linux 恒 (0,0)
+ * （GDK 没有 workarea 读口，两条同值）。
+ *
+ * 谁需要它（`T432`）：截图覆盖窗只能摆在可见区里（带标题栏的窗口上不去），
+ * 于是窗口内容坐标比屏幕坐标低一条。要显示"覆盖窗真正盖住的那部分屏幕"、
+ * 要把选区换算回整屏像素，就得知道这条偏移；猜一个固定值（24pt）在带
+ * 自动隐藏菜单栏 / 别的语言 / Windows 上都会错。 */
+int64_t moonui_native_screen_work_area_origin(void);
 /* 这只窗口**当下所在那块屏**的工作区（去掉任务栏 / Dock），物理像素，分两条打包：
  * `moonui_window_screen_origin` 给 (x, y)，`moonui_window_screen_size` 给 (width, height)。
  * 上面那条 `moonui_screen_work_area` 只能量主屏（mac 的 `[NSScreen mainScreen]`、
@@ -2641,6 +2664,14 @@ int moonui_native_hud_close(moonui_ptr hud);
  * 新开一条诚实 ABI。成功返回写入的字节数；缓冲不足或平台取日期失败
  * 返回 -1（buf 首字节置 '\0'，若有缓冲）。 */
 int moonui_native_local_date(char *buf, int cap);
+/* 本地日期 + 时刻（`T432`）：本地时区的 "YYYY-MM-DD_HH-MM-SS"（零填充、24 小时）。
+ * 给"按时间命名"的落盘文件用（截图工具），分隔符用 `_` 与 `-` 是为了直接进
+ * 文件名（Windows 不允许 `:`）。
+ *
+ * 为什么不复用上面那条再拼时刻：时刻同样要**本地时区**，而 MoonBit 侧只有
+ * epoch 毫秒（UTC），自己拼出来的会是 UTC 时刻——东八区差 8 小时，看着像
+ * 时间戳坏了。成功返回写入的字节数；缓冲不足/失败 -1。 */
+int moonui_native_local_datetime(char *buf, int cap);
 
 #ifdef __cplusplus
 }

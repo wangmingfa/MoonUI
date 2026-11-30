@@ -342,15 +342,15 @@ jobs:
       - name: Link the native gallery (build only, never run)
         run: moon build --target native examples/gallery-native
 
-      # Snow Shot 第一期（`T425`/`T426`）：抓屏 ABI + 覆盖窗 + 存 PNG。同样只连不跑
+      # Moon Shot 第一期（`T425`/`T426`）：抓屏 ABI + 覆盖窗 + 存 PNG。同样只连不跑
       # （它一启动就抓整屏、要把桌面盖住，CI 上既没授权也没人关窗）。
-      - name: Link snow-shot-native (build only, never run)
-        run: moon build --target native examples/snow-shot-native
+      - name: Link moon-shot-native (build only, never run)
+        run: moon build --target native examples/moon-shot-native
 
       # 几何判据（八向手柄 / 平移 / 视口夹取 / Enter 存整屏）：纯计算、不建窗、
       # 不要屏幕录制授权，所以这一条是**真跑**的——上面那个 build 只证明链得上。
       - name: Test snow-shot geometry (pure, no window)
-        run: moon test --target native examples/snow-shot-native
+        run: moon test --target native examples/moon-shot-native
 
   # §48-22~24 的第三格：Windows 真后端的闸门，`T78`（2026-10-22）起**真跑**测试
   # 二进制（36 条真窗口判据；本机 Windows 11 全绿过）。形状与上面的
@@ -421,14 +421,14 @@ jobs:
         shell: pwsh
         run: moon build --target native examples/gallery-native
 
-      - name: Link snow-shot-native (build only, never run)
+      - name: Link moon-shot-native (build only, never run)
         shell: pwsh
-        run: moon build --target native examples/snow-shot-native
+        run: moon build --target native examples/moon-shot-native
 
       # 同上：几何判据不建窗，Windows 上也能真跑。
       - name: Test snow-shot geometry (pure, no window)
         shell: pwsh
-        run: moon test --target native examples/snow-shot-native
+        run: moon test --target native examples/moon-shot-native
 
       # T233 第六刀（第八道闸）：产品 exe 的符号账。mac / linux 那两支读 nm，Windows
       # 这一支读**链接器 map**——`dumpbin /SYMBOLS` 在这份 exe 上连一条 COFF 符号都
@@ -606,12 +606,12 @@ jobs:
       - name: Link the native gallery (build only, never run)
         run: xvfb-run -a moon build --target native examples/gallery-native
 
-      - name: Link snow-shot-native (build only, never run)
-        run: xvfb-run -a moon build --target native examples/snow-shot-native
+      - name: Link moon-shot-native (build only, never run)
+        run: xvfb-run -a moon build --target native examples/moon-shot-native
 
       # 同上：几何判据不建窗（xvfb 只是为了跟上面同一条命令行口径，不是必须）。
       - name: Test snow-shot geometry (pure, no window)
-        run: xvfb-run -a moon test --target native examples/snow-shot-native
+        run: xvfb-run -a moon test --target native examples/moon-shot-native
 
       # ③d 第六道闸：T233 第四刀。第三刀只证「两枚 flag 必须成对」（合成探针），
       # 这一道核**真产品 exe**：段回收开着的时候，GNU ld 到底有没有把真窗测试脚手

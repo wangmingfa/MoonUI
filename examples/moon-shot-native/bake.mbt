@@ -11,7 +11,7 @@
 /// 图第 r 行；`canvas_export_png` 让 PNG 第 r 行 = 画布第 r 行。所以从"图"到
 /// "输出 PNG"整条链路上没有任何一次翻转，标注的 y 就是屏幕 y。
 ///
-/// 门禁：`moon test --target native examples/snow-shot-native`（像素级，
+/// 门禁：`moon test --target native examples/moon-shot-native`（像素级，
 /// 用自造的 PNG 当真值——不依赖抓屏授权）。
 
 ///|

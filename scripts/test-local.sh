@@ -265,8 +265,8 @@ case "$HOST_OS" in
     # snow-shot 的几何判据（八向手柄 / 平移 / 视口夹取 / Enter 存整屏）全是纯计算，
     # 不建窗、不要屏幕录制授权，但包是 `-native` 的 exec，必须显式 `--target native`
     # （core 清单按后缀把它排除了，见 ci-packages.sh）。
-    gate_run snow-shot-core moon test --target native examples/snow-shot-native
-    run moon build --target native examples/snow-shot-native
+    gate_run snow-shot-core moon test --target native examples/moon-shot-native
+    run moon build --target native examples/moon-shot-native
     gate_run product-symbol bash scripts/product-symbol-audit.sh
     echo "真窗口的测试已过。examples/ 下的真后端画册（gallery-native）只构建、不在这里跑："
     echo "它要真人动手、等你关窗口才退出，想验就手动 moon run examples/gallery-native。"
@@ -323,8 +323,8 @@ case "$HOST_OS" in
     # snow-shot 的几何判据（八向手柄 / 平移 / 视口夹取 / Enter 存整屏）全是纯计算，
     # 不建窗、不要屏幕录制授权，但包是 `-native` 的 exec，必须显式 `--target native`
     # （core 清单按后缀把它排除了，见 ci-packages.sh）。
-    gate_run snow-shot-core moon test --target native examples/snow-shot-native
-    run moon build --target native examples/snow-shot-native
+    gate_run snow-shot-core moon test --target native examples/moon-shot-native
+    run moon build --target native examples/moon-shot-native
     gate_run product-symbol bash scripts/product-symbol-audit.sh
     # T233 第五刀：vendored 解码器的声明/实现分离是**编译边界**上的性质。上面
     # 那道产品符号账只看得见「未定义符号为 0」，看不出实现被重新 include 回

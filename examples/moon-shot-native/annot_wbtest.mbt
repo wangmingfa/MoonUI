@@ -12,7 +12,7 @@
 ///|
 /// 工具键位是"一个键对一个工具"的双向表：两个工具共用一个键，或者某个
 /// 工具没有键（打字打不出来），都会让快捷键静默失效。
-test "snow-shot 标注：每个工具的键位都能反向映射回自己" {
+test "moon-shot 标注：每个工具的键位都能反向映射回自己" {
   let tools : Array[Tool] = [
     Tool::Select,
     Tool::Rect,
@@ -49,7 +49,7 @@ test "snow-shot 标注：每个工具的键位都能反向映射回自己" {
 /// 咬的是：倒刺法向取反（两个刺在同一侧）、头长不夹（短箭头变成一个大三角，
 /// 看不出指向）、退化不判（长度为 0 时 `ux/uy` 是 NaN，`fill_polygon` 整块
 /// 消失）。
-test "snow-shot 标注：箭头尖对称、有长度上限、退化不出点" {
+test "moon-shot 标注：箭头尖对称、有长度上限、退化不出点" {
   // 水平箭头 (100,100) → (300,100)，线宽 3。
   let head = arrow_head(100.0, 100.0, 300.0, 100.0, 3.0)
   assert_eq(head.length(), 3)
@@ -88,7 +88,7 @@ test "snow-shot 标注：箭头尖对称、有长度上限、退化不出点" {
 /// 咬的是：内圈没反序（填充时自交，`fill_polygon` 的非零环绕规则下中间会
 /// 被填实，椭圆变成一个实心饼）、厚度直接减半径（细长椭圆上内圈变负、
 /// 整个环消失）。
-test "snow-shot 标注：椭圆环是外圈+内圈、厚度不超过短半径、退化不出点" {
+test "moon-shot 标注：椭圆环是外圈+内圈、厚度不超过短半径、退化不出点" {
   // 2×(segments+1)：外圈与内圈各取到闭合角，剪口重合（见 `ellipse_ring`）。
   let ring = ellipse_ring(100.0, 50.0, 300.0, 150.0, 4.0, 64)
   assert_eq(ring.length(), 130)
@@ -137,7 +137,7 @@ test "snow-shot 标注：椭圆环是外圈+内圈、厚度不超过短半径、
 ///
 /// 咬的是：法向没归一化（偏移量随线段长度变化，画出来一头粗一头细）、
 /// 斜接不夹（近 180° 折返甩出一根长刺）、内圈没反序（填充自交）。
-test "snow-shot 标注：荧光笔带子平行偏移、斜接受限、退化不出点" {
+test "moon-shot 标注：荧光笔带子平行偏移、斜接受限、退化不出点" {
   let pts : Array[(Double, Double)] = [
     (0.0, 100.0),
     (200.0, 100.0),
@@ -191,7 +191,7 @@ test "snow-shot 标注：荧光笔带子平行偏移、斜接受限、退化不�
 ///
 /// 咬的是：不去重 → 鼠标停住时攒出一串零长度线段 → 法向归一化除零 → 整条
 /// 荧光笔静默消失（还不报错）。
-test "snow-shot 标注：采样去重丢掉零长度段" {
+test "moon-shot 标注：采样去重丢掉零长度段" {
   let raw : Array[(Double, Double)] = [
     (0.0, 0.0),
     (0.2, 0.1),
@@ -218,7 +218,7 @@ test "snow-shot 标注：采样去重丢掉零长度段" {
 ///
 /// 咬的是第 4 条——重做栈不清空时，"撤销 → 画新线 → 重做"会把旧线接回来，
 /// 顺序错乱且用户完全无法预期。
-test "snow-shot 标注：撤销重做与重做栈清空" {
+test "moon-shot 标注：撤销重做与重做栈清空" {
   let h = History::new()
   assert_true(!h.can_undo())
   assert_true(!h.undo())
@@ -251,7 +251,7 @@ test "snow-shot 标注：撤销重做与重做栈清空" {
 ///
 /// 咬的是：把"点一下"也存进历史 → 撤销要按两次才退得掉一条真标注，用户
 /// 会以为撤销坏了（而且这种"看不见的标注"在重做时同样占位）。
-test "snow-shot 标注：点一下不算一条标注" {
+test "moon-shot 标注：点一下不算一条标注" {
   let click = Annot::shape(Tool::Rect, 10.0, 10.0, 10.5, 10.2, 0xFF0000, 2.0)
   assert_true(!click.is_meaningful())
   let drag = Annot::shape(Tool::Rect, 10.0, 10.0, 15.0, 10.2, 0xFF0000, 2.0)
@@ -271,7 +271,7 @@ test "snow-shot 标注：点一下不算一条标注" {
 ///
 /// 咬的是"画的地方与判的地方各算一遍坐标"——加了 padding 之后错位一格，
 /// 表现是"点矩形切到椭圆"，用户会以为点错了。
-test "snow-shot 标注：工具条布局与命中一一对应" {
+test "moon-shot 标注：工具条布局与命中一一对应" {
   let vw = 1440.0
   let vh = 900.0
   let cells = toolbar_layout(vw, vh)
@@ -315,7 +315,7 @@ test "snow-shot 标注：工具条布局与命中一一对应" {
 /// 这一组不建窗（`DrawList` 只是一张命令表），所以门禁里零成本；它咬的是
 /// "几何算对了但画的时候用错了图元"——例如椭圆退回 `stroke_rect`（画成方框）、
 /// 高亮忘了 `alpha`（画成实心块）、画笔每两点之间漏一段（少一条 `Line`）。
-test "snow-shot 标注：每种工具发出去的命令形状" {
+test "moon-shot 标注：每种工具发出去的命令形状" {
   // 矩形：一条 `StrokeRect`，参数就是包围盒。
   let dl1 = @moonui.DrawList::DrawList()
   draw_annot(

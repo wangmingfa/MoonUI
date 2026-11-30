@@ -1,5 +1,5 @@
 ///|
-/// `snow-shot-native`：三端截图工具（区域选择 / 八向调整 / 保存 PNG）。
+/// `moon-shot-native`：三端截图工具（区域选择 / 八向调整 / 保存 PNG）。
 ///
 /// 分工：抓屏与窗口层级是框架 ABI（`backends/native-common`），本 example
 /// 保持纯 MoonBit——`examples/` 纯净门禁止 `.c` / `.m` 与 `native-stub`。
@@ -50,7 +50,15 @@ struct Shot {
   iw : Int32
   ih : Int32
   scale : Double
+  /// 窗口盖住的那块屏幕的 PNG（显示 / 放大镜取色用，与内容坐标 1:1）。
   image : Bytes
+  /// 整屏 PNG（`T432`）：没选框时原样落盘，这样菜单栏与 Dock 也在文件里。
+  /// 有选框时用 `image` 烧入——两者在重叠区是同一批像素。
+  full : Bytes
+  /// 内容坐标 → 屏幕坐标的偏移（物理像素）：窗口只能摆在可见区里，内容
+  /// (0,0) 对应屏幕 `(off_x, off_y)`。存整屏与回落重抓都要加它。
+  off_x : Int32
+  off_y : Int32
   /// 这一次落盘是不是**烧入**路径（`T430`）：状态栏与底栏文案要据它说话，
   /// 不能再像以前那样一律写"标注未烧入"。
   mut baked : Bool
@@ -428,7 +436,7 @@ fn draw_capture_error(dl : @moonui.DrawList, env : @moonui.PaintEnv) -> Unit {
   dl.fill_rect(0.0, 0.0, w, h, rgb=0x14181F, alpha=255)
   dl.fill_rect(0.0, 0.0, w, 40.0, rgb=0x11161F, alpha=255)
   dl.text(
-    "Snow Shot · MoonUI    抓屏失败（原因见画面中间）    Esc 退出",
+    "Moon Shot · MoonUI    抓屏失败（原因见画面中间）    Esc 退出",
     16.0,
     12.0,
     size=13.0,
@@ -551,11 +559,11 @@ fn paint(dl : @moonui.DrawList, env : @moonui.PaintEnv, st : Shot) -> Unit {
   let bar_h = 40.0
   dl.fill_rect(0.0, 0.0, w, bar_h, rgb=0x11161F, alpha=235)
   let hint = if st.tool.is_annot() {
-    "Snow Shot · MoonUI    \{st.tool.label()}：在选区内拖拽绘制    ⌘Z 撤销    V/Esc 回到选择"
+    "Moon Shot · MoonUI    \{st.tool.label()}：在选区内拖拽绘制    ⌘Z 撤销    V/Esc 回到选择"
   } else if st.has_region {
-    "Snow Shot · MoonUI    拖角/边调整 · 拖内部平移    R/E/A/L/P/H 画标注    ⌘Z 撤销    Enter 保存"
+    "Moon Shot · MoonUI    拖角/边调整 · 拖内部平移    R/E/A/L/P/H 画标注    ⌘Z 撤销    Enter 保存"
   } else {
-    "Snow Shot · MoonUI    拖拽框选    Enter 保存整屏（或双击选整屏）    Esc 退出"
+    "Moon Shot · MoonUI    拖拽框选    Enter 保存整屏（或双击选整屏）    Esc 退出"
   }
   dl.text(hint, 16.0, 12.0, size=13.0, bold=true, rgb=0xE8F0FC)
   if st.status.length() > 0 {
@@ -597,12 +605,24 @@ fn home_dir() -> String {
 }
 
 ///|
-/// 桌面路径；桌面不存在时退回系统临时目录（`write_bytes_atomic` 仍可能
-/// 因权限失败，调用方 catch 后把错误写进状态栏）。
+/// 落盘路径：桌面目录 + `MoonShot_<本地时间>.png`（`T432`，对齐 PixPin 那种
+/// `PixPin_2026-09-24_11-31-58.png` 的形状）。
+///
+/// 以前是固定的 `moonui-shot.png`，第二次保存就静默覆盖第一张——截图工具里这
+/// 是最烦人的一种"数据丢失"（还没提示）。时间戳取自**本地时区**的
+/// `native_local_datetime`，不用 epoch 自己拼：拼出来的是 UTC，东八区差 8 小时。
+///
+/// 取不到本地时间（`None`）时退回 epoch 秒，仍然唯一、只是不好读——比给一个
+/// 固定名覆盖别人强。同秒连拍会撞名，这是可接受的：一次保存后 900ms 就退出。
 fn shot_path() -> String {
   let home = home_dir()
+  let stamp = match @native-common.native_local_datetime() {
+    Some(t) => t
+    None => "epoch-\{@native-common.native_time_ms() / 1000}"
+  }
+  let name = "MoonShot_" + stamp + ".png"
   if home.length() == 0 {
-    return @moonui.Fs::temp_dir() + "moonui-shot.png"
+    return @moonui.Fs::temp_dir() + name
   }
   let sep = if @env.get_env_var("USERPROFILE") is Some(_) &&
     @env.get_env_var("HOME") is None {
@@ -610,26 +630,46 @@ fn shot_path() -> String {
   } else {
     "/"
   }
-  home + sep + "Desktop" + sep + "moonui-shot.png"
+  home + sep + "Desktop" + sep + name
 }
 
 ///|
 fn main raise {
   let app = @moonui-app.new_app()
   let b = app.backend()
-  let (pw, ph) = @native-common.native_screen_work_area()
+  // 整块屏（含菜单栏与 Dock / 任务栏），不是工作区（`T432`）：抓屏要连它们
+  // 一起抓。用 `screen_work_area` 会两边各裁一条，存出来的图缺菜单栏和 Dock
+  // ——用户人工体验时报的就是这个。
+  let (sw, sh) = @native-common.native_screen_bounds()
+  // 覆盖窗只能摆在**可见区**里（带标题栏的窗口上不去，`set_position` 给负 y
+  // 会被 AppKit 夹回可见区顶边），所以窗口内容坐标比屏幕坐标低一条：
+  // `(off_x, off_y)` 就是这条偏移（mac 上是菜单栏高度）。少了它，存出来的
+  // 选区会整块上移一条——用户框住的东西和存下来的错位。
+  let (off_x, off_y) = @native-common.native_screen_work_area_origin()
   // 抓屏必须发生在建窗之前：窗口一旦落地（哪怕还没 show），有的平台会把它
   // 画进合成层，快照里就多出一只自己的窗。scale 用进程 DPI 算，不依赖窗口。
   let dpi = @native-common.native_system_dpi().to_double()
   let scale = if dpi < 96.0 { 1.0 } else { dpi / 96.0 }
+  // 覆盖窗能盖住的范围就是**工作区**：带标题栏的窗口既上不去菜单栏，也伸不进
+  // Dock 那块（`set_size` 会被 AppKit 夹回可见区；本机实测要 2830 只给到 2654，
+  // 内容比图小就会被 Image 控件等比缩小、两侧留黑边）。所以窗口面板按工作区
+  // 尺寸走，只有"整屏落盘"那张图用 bounds。
+  let (ww, wh) = @native-common.native_screen_work_area()
+  let pw = maxi(1, ww)
+  let ph = maxi(1, wh)
   let lw = pw.to_double() / scale
   let lh = ph.to_double() / scale
-  let mut png = @native-common.native_screen_capture(0, 0, pw, ph)
-  // 取证开关：`SNOW_SHOT_FORCE_NO_CAPTURE=1` 把抓到的图丢掉，走"没有底图"那条
+  // 两张图，各管一头：
+  // ① `png`（显示用）= **窗口真正盖住的那块屏幕**，与内容坐标 1:1 对齐，
+  //    放大镜取色也从它读；② `png_full`（落盘用）= 整屏，没选框时原样存。
+  let mut png = @native-common.native_screen_capture(off_x, off_y, pw, ph)
+  let mut png_full = @native-common.native_screen_capture(0, 0, sw, sh)
+  // 取证开关：`MOON_SHOT_FORCE_NO_CAPTURE=1` 把抓到的图丢掉，走"没有底图"那条
   // 分支。本机有屏幕录制授权，真跑不出失败态；不做成可复现的，改完这段提示就
   // 只能靠别人在别的机器上截一张图来验。
-  if @env.get_env_var("SNOW_SHOT_FORCE_NO_CAPTURE") is Some(_) {
+  if @env.get_env_var("MOON_SHOT_FORCE_NO_CAPTURE") is Some(_) {
     png = b""
+    png_full = b""
   }
   if png.length() == 0 {
     // 终端里也说一句：窗口那一大片灰对不上号时，先看这里。
@@ -637,9 +677,9 @@ fn main raise {
       "抓屏失败（授权 / 区域无效）。macOS 的屏幕录制授权记在「启动它的那个 App」上：从终端跑就勾终端，改完要完全退出该 App 再重开。",
     )
   }
-  // 演示 / 取证：`SNOW_SHOT_DEMO_CURSOR=x,y` 把光标位置钉住，方便截图看
+  // 演示 / 取证：`MOON_SHOT_DEMO_CURSOR=x,y` 把光标位置钉住，方便截图看
   // 放大镜与取色读数（本机注入不了鼠标事件）。
-  let demo_cursor = match @env.get_env_var("SNOW_SHOT_DEMO_CURSOR") {
+  let demo_cursor = match @env.get_env_var("MOON_SHOT_DEMO_CURSOR") {
     Some(v) => parse_point(v)
     None => None
   }
@@ -666,6 +706,9 @@ fn main raise {
     },
     scale,
     image: png,
+    full: png_full,
+    off_x,
+    off_y,
     baked: false,
     status: if png.length() == 0 {
       "抓屏失败：检查屏幕录制授权"
@@ -692,15 +735,16 @@ fn main raise {
   face.set_expand(true) catch {
     _ => ()
   }
-  let win = app.create_window("Snow Shot", @moonui.LogicalSize(lw, lh))
-  win.set_title("Snow Shot")
+  let win = app.create_window("Moon Shot", @moonui.LogicalSize(lw, lh))
+  win.set_title("Moon Shot")
   // 沉浸式：内容铺满、系统标题栏透明。截图覆盖窗在全屏尺寸下没有可见边框；
   // 真正的无边框窗（无阴影/无圆角）要另立 ABI，见 TODO。
   win.set_titlebar_style(@moonui.TitlebarStyle::Immersive) catch {
     _ => ()
   }
   win.set_size(@moonui.LogicalSize(lw, lh))
-  win.set_position(@moonui.LogicalPoint(0.0, 0.0))
+  // 试验：把窗顶推到屏幕顶（mac 菜单栏 24pt），看能不能压住菜单栏。
+  win.set_position(@moonui.LogicalPoint(0.0, -24.0))
   let root = @moonui.Widget::stack(b, [bg, face])
   root.set_expand(true) catch {
     _ => ()
@@ -712,10 +756,10 @@ fn main raise {
     _ => ()
   }
   let ticker = @moonui.Ticker()
-  // 演示 / 取证开关：设 `SNOW_SHOT_DEMO_REGION=1` 时启动就摆一个居中选区，
+  // 演示 / 取证开关：设 `MOON_SHOT_DEMO_REGION=1` 时启动就摆一个居中选区，
   // 不用人手拖也能看到暗化层、八个手柄与尺寸角标（真跑截图取证用；正常启动
   // 不设这个变量，行为不受影响）。
-  if @env.get_env_var("SNOW_SHOT_DEMO_REGION") is Some(_) {
+  if @env.get_env_var("MOON_SHOT_DEMO_REGION") is Some(_) {
     let rw = lw * 0.4
     let rh = lh * 0.4
     shot.rect = Rect::new(
@@ -727,11 +771,11 @@ fn main raise {
     shot.has_region = true
     shot.status = "演示选区（拖角/边调整，拖内部移动）"
   }
-  // 演示 / 取证开关：设 `SNOW_SHOT_DEMO_ANNOT=1` 时往选区里塞六条标注
+  // 演示 / 取证开关：设 `MOON_SHOT_DEMO_ANNOT=1` 时往选区里塞六条标注
   // （每种工具各一条）。本机注入不了鼠标（没有辅助功能授权），"点工具条 →
   // 拖一笔"这条链路没法用模拟输入验；把成品直接摆上去，至少能截图核对外观。
   // **它验不了交互**——按下/拖动/松手的分支只由判据与手验覆盖。
-  if @env.get_env_var("SNOW_SHOT_DEMO_ANNOT") is Some(_) && shot.has_region {
+  if @env.get_env_var("MOON_SHOT_DEMO_ANNOT") is Some(_) && shot.has_region {
     let rx = shot.rect.x0
     let ry = shot.rect.y0
     let rw = shot.rect.width()
@@ -807,10 +851,10 @@ fn main raise {
     shot.hist.push(Annot::stroke(Tool::Highlighter, hl, 0xFFE14D, 16.0))
     shot.status = "演示标注：6 条（矩形/椭圆/箭头/直线/画笔/高亮）"
   }
-  // 取证开关：`SNOW_SHOT_NO_BAKE=1` 强制走"藏窗重抓"那条老路。留着是为了
+  // 取证开关：`MOON_SHOT_NO_BAKE=1` 强制走"藏窗重抓"那条老路。留着是为了
   // A/B 对照——两条路落盘的是两张不同的图（一张含标注、一张只有原图），
   // 肉眼一看就知道这次跑的是哪条，也方便证明"回落分支真的会执行"。
-  let no_bake = match @env.get_env_var("SNOW_SHOT_NO_BAKE") {
+  let no_bake = match @env.get_env_var("MOON_SHOT_NO_BAKE") {
     Some(_) => true
     None => false
   }
@@ -837,10 +881,17 @@ fn main raise {
     // ① 烧入（首选）：在启动那张画布上重放标注、按选区导出。不需要藏窗、
     // 不需要重抓屏幕，所以锁屏 / 别人抢焦点 / 慢合成器都不影响结果，而且
     // 落盘的就是用户看到的那张。
+    //
+    // **没选区时直接写整屏那张**（`T432`）：窗口只盖得住可见区（mac 的菜单栏
+    // 那一条上不去），用窗口那张图存"整屏"会永远少一条菜单栏。整屏图本来就
+    // 是现成的 PNG，原样落盘——不重编码，也不会有"烧入"这一步（没选区时
+    // 也没标注可烧）。
     let baked = if no_bake {
       b""
-    } else {
+    } else if shot.has_region {
       bake_png(shot.image, shot.iw, shot.ih, target, scale, shot.hist.items())
+    } else {
+      shot.full
     }
     if baked.length() > 0 {
       // 写盘成败单独记：别拿 `shot.status` 兼作错误通道——它进这个函数时
@@ -860,8 +911,10 @@ fn main raise {
         }
         shot.baked = true
         shot.saved = true
+        // 读数是取证的一半：`baked` = 带标注烧入 / `fullscreen` = 整屏原样写。
+        let how = if shot.has_region { "baked" } else { "fullscreen" }
         println(
-          "saved(baked) \{baked.length()}B annots=\{shot.hist.count()} -> \{path}",
+          "saved(\{how}) \{baked.length()}B annots=\{shot.hist.count()} -> \{path}",
         )
       }
       finish()
@@ -885,7 +938,14 @@ fn main raise {
       let py = clampf(y0, 0.0, ph.to_double()).to_int()
       let pwd = clampf(rw, 1.0, pw.to_double() - px.to_double()).to_int()
       let phd = clampf(rh, 1.0, ph.to_double() - py.to_double()).to_int()
-      let out = @native-common.native_screen_capture(px, py, pwd, phd)
+      // 加回窗口相对屏幕的偏移（`T432`）：`target` 是内容坐标，屏幕抓屏要的是
+      // 屏幕坐标；漏了这一条，回落路径存下来的图会整块上移一个菜单栏。
+      let out = @native-common.native_screen_capture(
+        px + shot.off_x,
+        py + shot.off_y,
+        pwd,
+        phd,
+      )
       if out.length() == 0 {
         shot.status = "抓屏失败（授权 / 区域无效；烧入也没成）"
       } else {
@@ -1235,15 +1295,15 @@ fn main raise {
     }
   })
   win.show()
-  // 无人值守自动保存：设 `SNOW_SHOT_AUTOSAVE_MS=<毫秒>` 到点就走完整条
+  // 无人值守自动保存：设 `MOON_SHOT_AUTOSAVE_MS=<毫秒>` 到点就走完整条
   // "藏窗 → 等 180ms → 按选区重抓 → 落盘"的链路。
   //
   // 为什么需要这条：mac 上注入按键要辅助功能授权（本机没有，实测
   // `osascript ... key code 36` 直接 -10004 权限违例），所以"按 Enter 存图"
   // 这条最常用的路径没法用模拟键盘验；而它恰恰包含"没选区 = 整屏"与"藏窗
   // 之后重抓"两个容易写错的地方。给一个定时器走同一条函数，就把整条链路
-  // 变成了可脚本化的判据（配合 `SNOW_SHOT_DEMO_REGION` 还能验局部保存）。
-  let autosave_ms = match @env.get_env_var("SNOW_SHOT_AUTOSAVE_MS") {
+  // 变成了可脚本化的判据（配合 `MOON_SHOT_DEMO_REGION` 还能验局部保存）。
+  let autosave_ms = match @env.get_env_var("MOON_SHOT_AUTOSAVE_MS") {
     Some(v) => (@string.from_str(v[:]) : Int32) catch { _ => 0 }
     None => 0
   }
@@ -1259,9 +1319,9 @@ fn main raise {
       false
     })
   }
-  // 无人值守冒烟：设 `SNOW_SHOT_SMOKE_MS=<毫秒>` 后到点打印抓屏结果并退出，
+  // 无人值守冒烟：设 `MOON_SHOT_SMOKE_MS=<毫秒>` 后到点打印抓屏结果并退出，
   // 给"抓屏 ABI 真能出图"留一条可脚本化的判据（不会落盘、不碰鼠标）。
-  let smoke_ms = match @env.get_env_var("SNOW_SHOT_SMOKE_MS") {
+  let smoke_ms = match @env.get_env_var("MOON_SHOT_SMOKE_MS") {
     Some(v) => (@string.from_str(v[:]) : Int32) catch { _ => 0 }
     None => 0
   }
@@ -1276,10 +1336,13 @@ fn main raise {
         Some(_) => "ok"
         None => "none"
       }
+      let (cw, ch) = @native-common.native_window_content_size(win.handle()) catch {
+        _ => (0, 0)
+      }
       println(
-        "SMOKE png_bytes=\{shot.image.length()} screen=\{pw}x\{ph} scale=\{scale} img=\{shot.iw}x\{shot.ih} loupe=\{loupe}",
+        "SMOKE png_bytes=\{shot.image.length()} view=\{pw}x\{ph} bounds=\{sw}x\{sh} scale=\{scale} img=\{shot.iw}x\{shot.ih} content=\{cw}x\{ch} off=\{shot.off_x},\{shot.off_y} loupe=\{loupe}",
       )
-      match @env.get_env_var("SNOW_SHOT_DUMP") {
+      match @env.get_env_var("MOON_SHOT_DUMP") {
         Some(path) =>
           if shot.image.length() > 0 {
             @moonui.Fs::write_bytes_atomic(path, shot.image) catch {
@@ -1293,7 +1356,7 @@ fn main raise {
       false
     })
   }
-  // 离屏取证：设 `SNOW_SHOT_SNAP_DIR=<目录>` 到点把**自己这只窗**按视图树
+  // 离屏取证：设 `MOON_SHOT_SNAP_DIR=<目录>` 到点把**自己这只窗**按视图树
   // 重绘成 PNG（`moonui_native_snapshot_all`，开发用 ABI）。
   //
   // 为什么需要它：真截图（`screencapture`）要求屏幕在用户桌面且解锁，锁屏时
@@ -1301,7 +1364,7 @@ fn main raise {
   // 快照走 `cacheDisplayInRect:`，不需要窗口真的上屏，也就不受锁屏影响；它
   // 拍到的是**本进程的视图树**（含我们的 DrawList 与标注），正好能核对绘制。
   // 代价：拍不到屏幕上的其它窗口（那部分只有底图里那张启动快照）。
-  let snap_dir = @env.get_env_var("SNOW_SHOT_SNAP_DIR")
+  let snap_dir = @env.get_env_var("MOON_SHOT_SNAP_DIR")
   match snap_dir {
     Some(dir) => {
       let snap_start = @native-common.native_time_ms()
@@ -1319,7 +1382,7 @@ fn main raise {
   }
   if png.length() > 0 {
     println(
-      "Snow Shot 已开窗：拖拽框选（松手后可拖手柄调整/拖内部平移），Enter 保存，Esc 退出（\{pw}×\{ph} 物理像素）",
+      "Moon Shot 已开窗：拖拽框选（松手后可拖手柄调整/拖内部平移），Enter 保存，Esc 退出（\{pw}×\{ph} 物理像素）",
     )
   }
   app.run()

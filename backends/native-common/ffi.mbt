@@ -169,6 +169,12 @@ extern "c" fn c_system_dpi() -> Int32 = "moonui_native_system_dpi"
 extern "c" fn c_screen_work_area() -> Int64 = "moonui_native_screen_work_area"
 
 ///|
+extern "c" fn c_screen_bounds() -> Int64 = "moonui_native_screen_bounds"
+
+///|
+extern "c" fn c_screen_work_area_origin() -> Int64 = "moonui_native_screen_work_area_origin"
+
+///|
 extern "c" fn c_window_screen_origin(w : Int64) -> Int64 = "moonui_native_window_screen_origin"
 
 ///|
@@ -363,6 +369,25 @@ extern "c" fn c_local_date(buf : Bytes, cap : Int32) -> Int32 = "moonui_native_l
 pub fn native_local_date() -> String? {
   let buf = Bytes::make(16, 0)
   let n = c_local_date(buf, buf.length())
+  if n <= 0 {
+    return None
+  }
+  Some(@utf8.decode_lossy(Bytes::clamped_view(buf, start=0, end=n)))
+}
+
+///|
+#borrow(buf)
+extern "c" fn c_local_datetime(buf : Bytes, cap : Int32) -> Int32 = "moonui_native_local_datetime"
+
+///|
+/// 本地日期 + 时刻（`T432`）：宿主本地时区的 "YYYY-MM-DD_HH-MM-SS"。
+/// 缓冲按 24 字节（19 字符 + NUL + 余量）；-1 = 取不到，译成 None。
+///
+/// 直接进文件名用：分隔符是 `_`/`-`，Windows 也不挑（`:` 非法，所以不套 ISO
+/// 的 `T`+冒号形式）。
+pub fn native_local_datetime() -> String? {
+  let buf = Bytes::make(24, 0)
+  let n = c_local_datetime(buf, buf.length())
   if n <= 0 {
     return None
   }
@@ -1067,6 +1092,25 @@ pub fn native_system_dpi() -> Int32 {
 /// 主屏工作区（不含任务栏），物理像素。
 pub fn native_screen_work_area() -> (Int32, Int32) {
   unpack2(c_screen_work_area())
+}
+
+///|
+/// 主屏**整块**屏幕（含菜单栏 / Dock / 任务栏）的物理像素宽高。
+///
+/// 和 `native_screen_work_area` 不是一回事：那条是"放窗口的可用区"。截图工具
+/// 要连菜单栏与 Dock 一起铺/一起抓，拿可用区会两边各裁掉一条（`T432`）。
+pub fn native_screen_bounds() -> (Int32, Int32) {
+  unpack2(c_screen_bounds())
+}
+
+///|
+/// 工作区左上角在整块屏坐标系里的位置（物理像素，y 向下）——也就是系统在
+/// 顶上/左边占掉多少（mac 的菜单栏、Windows 顶部任务栏）。
+///
+/// 覆盖窗只能摆在可见区里，窗口内容坐标比屏幕坐标低这一条；做"屏幕像素 ↔
+/// 窗口内容坐标"的换算时不能猜固定值（`T432`）。
+pub fn native_screen_work_area_origin() -> (Int32, Int32) {
+  unpack2(c_screen_work_area_origin())
 }
 
 ///|
