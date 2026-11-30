@@ -222,7 +222,7 @@ function cleanHint() {
   return "  装完先 `moon clean` 再跑 moon 命令（T157：不 clean 会复用旧产物）。\n"
 }
 
-module.exports = { distroFamily, packageNames, hint, cleanHint }
+module.exports = { distroFamily, packageNames, hint, cleanHint, DESCRIPTIONS, LABELS }
 
 if (require.main === module) {
   const deps = process.argv.slice(2)
