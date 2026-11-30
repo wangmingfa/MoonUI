@@ -3304,10 +3304,12 @@ PASS adapter 侧用 HEADER_ONLY 只取声明
    **效果**：meta 行 seg1~seg8 全部 `dstart` 在 +3 设备内（日期 6 个字 ±1）；整图 7.87%→**7.51%**。**"1" 的墨宽仍窄 4 设备**（REF 11 vs MINE 7）——REF 的 tabular `1` 字形本身更宽（0.44em vs Inter 比例 `1` 的 0.272em），本端拿不到那个字形轮廓，属 `T412` 的光栅/字形天花板。
    **判据**：`backends/canvas-common` 新增四条无头判据（`tabular_runs` 的数字逐字/非数字整段/空串、`tabular_run_advance` 的拉齐、RecordCanvas 度量回退）+ 既有的 `TextTabular` 重放桥；`bash scripts/test-local.sh`——wasm `moon test` 36/36、48/48、429/429 全绿；native-macos 四条既有环境性失败（`T110`/`T129`/`T210`/`T359①`）不变。
    **§48**：`T415`/`T416` 同族的文本排字能力补全（画布能力，属框架）。
-- [ ] `T410` **快照工具的离屏合成把浮层盖在滚动文档之下：z 序取证会读反（2026-11-27 记）**。
+- [x] `T410` **快照工具的离屏合成把浮层盖在滚动文档之下：z 序取证会读反（2026-11-27 记 / 2026-11-30 完成）**。
   **现状**：`backends/native-macos/adapter_native.m` 的 `moonui_native_composite_scrolls`（`:1242`）把每一个 `NSScrollView` 的文档**无条件地 SourceOver 画到基图上**——浮层（提醒 Toast、下拉浮层）若与滚动区在矩形上相交，快照里浮层就被文档盖掉，看上去像"z 序错了"。真机上的次序是对的：`views.txt` 里 Toast 是根面板的**最后一个**子视图（在卡片之后），屏幕上就在最上。
   **证据**：同一份快照在 `top: 0.0`（不与任何滚动文档重叠）时 Toast 完好（铃铛、粗体标题、副标题、四枚钮全在）；把它挪到右下角与滚动区相交就整块被抹掉。`T227` 记的"逐滚动文档补拍"解释了这条通道为什么存在，但没记这个 z 序副作用。
-  **候选修法**：补拍前按子视图声明序判断"这一点归浮层还是归文档"（或先拍文档、浮层后画一遍）。**倾向不动**：`composite_scrolls` 是 `T227` 起的验证专用通道（`native_snapshot_all` 的离屏账），产品路径不经过它；改它会让跨仓的视觉复核口径一起变。要动的话先把 mac/win/linux 三端快照的现有判据读一遍基线。
+  **落地（2026-11-27，`23e004d`，与 `T412` 的像素对齐同批）**：`adapter_native.m:1303` 增 `moonui_native_collect_above_scrolls` / `moonui_native_composite_above_scrolls`，在整幅缓存与逐文档补拍**之后**，把"位于任一只滚动视图之上"的兄弟视图按子视图声明序（back→front）逐个 `cacheDisplayInRect:` 回画一遍。`native_snapshot_all` 里紧跟 `composite_scrolls` 调用，产品路径不经过——`T227` 起的验证专用通道口径不变。原条目"倾向不动"的顾虑由"只动这条离屏账、不动真窗渲染"收敛。
+  **判据（2026-11-30）**：`backends/native-macos/native_test.mbt` 新增一条读**快照 PNG 像素**的判据（不是读视图树账）：Stack 里后挂蓝色自绘浮层 + 红色 canvas-present 滚动文档（`T228` 那个洞只有这类文档能复现——NSImageView / layer 底 Panel 在整窗缓存里本来就画得出来，拿它们做文档时判据不可观测）。把 PNG 借既有画布 ABI 解回来读点：浮层中心必须蓝、文档未遮挡处必须红；`draw_image` 上下翻转（T190）在读回侧减掉。负控制只删 C 侧 `moonui_native_composite_above_scrolls(v, b);` 一行，浮层中心立刻由蓝变红（语义负控制，非改符号）；恢复后 `moon clean` 重跑转绿。全门禁 rc=0：wasm 814/814、852/852、48/48，native-macos **100/100**（原 99 + 本条），零新增 C 改动。
+
   **§48**：轴外。
 
 ## macOS 侧能力缺口（框架完整性审计）

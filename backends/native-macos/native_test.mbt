@@ -455,6 +455,119 @@ test "原生后端：离屏取证张数 = 真写出的 PNG 张数、同名窗不
 }
 
 ///|
+/// T410：离屏取证的 z 序。滚动文档是 layer-backed，整窗 `cacheDisplayInRect:`
+/// 会把它画丢（`T228`），所以取证在整幅缓存**之后**按视图逐个补拍文档；补拍
+/// 是 SourceOver，于是叠在滚动区上的兄弟（Toast / 浮层）会被文档吞掉，快照
+/// 读出来的次序与真屏相反（`T410`）。修法是补拍完文档再把"位于某只滚动视图
+/// 上方"的兄弟回画一遍（`moonui_native_composite_above_scrolls`）。
+///
+/// 判据读的是**快照 PNG 的像素**，不是视图树账：文档必须是 canvas-present 的
+/// 自绘面（真应用那一路；drawRect 型 NSImageView 会被整窗缓存直接画出来，造
+/// 不出 T228 的洞，判据就不可观测）。红文档铺满滚动视口，蓝浮层后挂为同父
+/// 兄弟、压在文档左上。浮层中心必须是蓝（修法在），文档未被浮层盖住处必须
+/// 是红（文档补拍这条老路仍通）。负控制删掉回画调用，浮层中心立刻变红。
+
+///|
+/// PNG IHDR 里的大端 32 位（宽在 16..19、高在 20..23）；取证 PNG 的物理尺寸
+/// 随 backingScaleFactor 变，判据按它缩放采样点，不钉死 1x/2x。
+fn t410_be32(bs : Bytes, at : Int32) -> Int32 {
+  (bs[at].to_int() << 24) |
+  (bs[at + 1].to_int() << 16) |
+  (bs[at + 2].to_int() << 8) |
+  bs[at + 3].to_int()
+}
+
+///|
+test "原生后端：离屏取证里浮层压在滚动文档之上，z 序不读反（T410）" {
+  let b = open_backend_for_testing(200)
+  b.init()
+  let app = @moonui.App(b)
+  let win = app.create_window(
+    "MoonUI 取证 T410",
+    @moonui.LogicalSize(200.0, 200.0),
+  )
+  // 红文档：canvas-present 的自绘面（layer.contents）——整窗缓存会把它画丢，
+  // 只有 composite_scrolls 的逐视图补拍能取回来。蓝浮层同走自绘，画在整窗
+  // 缓存里，因此会被补拍的文档盖掉，正是 T410 的现场。
+  let doc = @moonui.Widget::custom(b, @moonui.LogicalSize(200.0, 400.0), fn(
+    dl,
+    env,
+  ) {
+    dl.fill_rect(0.0, 0.0, env.width(), env.height(), rgb=0xFF0000)
+  })
+  let scroll = @moonui.Widget::scroll(b, @moonui.Axis::Vertical, doc)
+  let toast = @moonui.Widget::custom(b, @moonui.LogicalSize(100.0, 80.0), fn(
+    dl,
+    env,
+  ) {
+    dl.fill_rect(0.0, 0.0, env.width(), env.height(), rgb=0x0000FF)
+  })
+  // Stack 子项共用原点，数组靠后的在视图树里也是后挂的那个（真屏在最上）。
+  win.set_content(@moonui.Widget::stack(b, [scroll, toast]))
+  win.show()
+  let _ = app.step()
+
+  let dir = @moonui.Fs::temp_dir() +
+    "moonui_t410_" +
+    @native-common.native_time_ms().to_string()
+  let n = @native-common.native_snapshot_all(dir)
+  assert_eq(n, 1)
+  let files = @native-common.native_walk_dir(dir)
+  let mut png_path = ""
+  for f in files {
+    if f.has_suffix(".png") {
+      png_path = f
+    }
+  }
+  assert_true(png_path != "")
+  let png = match @moonui.Fs::read_bytes(png_path) {
+    Some(bytes) => bytes
+    None => abort("取证 PNG 读不回来")
+  }
+  let pw = t410_be32(png, 16)
+  let ph = t410_be32(png, 20)
+  assert_true(pw > 8 && ph > 8)
+  // 借画布解 PNG（既有 ABI，不新增 C 口），再按 IHDR 尺寸 1:1 读像素。
+  let c = @native-common.canvas_create()
+  @native-common.canvas_begin_frame(c, pw, ph)
+  @native-common.canvas_draw_image(c, png, 0, 0, pw, ph)
+  @native-common.canvas_end_frame(c)
+  fn sample(
+    canvas : @native-common.Canvas,
+    pw : Int32,
+    ph : Int32,
+    lx : Double,
+    ly : Double,
+    parts : Array[Int32],
+  ) -> Unit raise @moonui.UiError {
+    // `draw_image` 沿 CG 既有契约上下翻转 PNG（T190）：屏幕顶行 = PNG 末行。
+    // 读回时把逻辑 y 从画布高里减掉，才落在快照 PNG 的同一行。
+    let px = @native-common.canvas_read_pixel(
+      canvas,
+      (lx * pw.to_double() / 200.0).to_int(),
+      ph - (ly * ph.to_double() / 200.0).to_int(),
+    ).to_int()
+    parts[0] = px / 0x10000
+    parts[1] = px / 0x100 % 0x100
+    parts[2] = px % 0x100
+  }
+  let blue : Array[Int32] = [0, 0, 0]
+  sample(c, pw, ph, 50.0, 40.0, blue) // 浮层中心
+  let red : Array[Int32] = [0, 0, 0]
+  sample(c, pw, ph, 170.0, 40.0, red) // 只被文档铺到的地方
+  @native-common.canvas_destroy(c)
+  assert_true(blue[2] > 200 && blue[0] < 60)
+  assert_true(red[0] > 200 && red[2] < 60)
+
+  for f in files {
+    let _ = @moonui.Fs::remove(f)
+  }
+  let _ = @moonui.Fs::remove(dir)
+  b.terminate()
+  assert_eq(@native-common.native_live_handles(), 0)
+}
+
+///|
 /// T258：滚动视口"内容装得下就不开滚动条"的原生闸。lunamusic 的侧边栏导航包在
 /// 竖向 Scroll 里、几乎从不滚动，可旧实现无条件 `setHasVerticalScroller:YES`，
 /// NSScrollView 仍会预留 ~15pt 轨道宽，挤占内容、留下一道"没滚动条却占了位置"
