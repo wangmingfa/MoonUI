@@ -104,6 +104,22 @@ pub fn RecordCanvas::text(Self, String, Double, Double, Double, Bool, Int32) -> 
 pub fn RecordCanvas::translate(Self, Double, Double) -> Unit raise @moonui.UiError
 pub impl Painter for RecordCanvas
 
+pub(all) struct RefCanvas {
+  mut pixels : Array[Int32]
+  width : Int32
+  height : Int32
+  mut tx : Int32
+  mut ty : Int32
+  mut cx0 : Int32
+  mut cy0 : Int32
+  mut cx1 : Int32
+  mut cy1 : Int32
+  mut stack : Array[(Int32, Int32, Int32, Int32, Int32, Int32)]
+}
+pub fn RefCanvas::RefCanvas(Int32, Int32) -> Self
+pub fn RefCanvas::pixel(Self, Int32, Int32) -> Int32
+pub impl Painter for RefCanvas
+
 pub(all) struct VLine {
   start : Int32
   end : Int32
