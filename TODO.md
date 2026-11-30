@@ -2019,7 +2019,7 @@
   **效果**：顶栏那块下采样差分带（PNG y72..103）从 500/500 **饱和归零**、整图差分从 15.43% 降到 **14.42%**（真噪声底 8.04%，见下条订正）。
   **仍差**：卡顶那条 1px 边比网页高 2 个物理行（x600 处 y88..91 仍差），整像素布局挪不动半个物理行——属亚像素吸附口径，见 `T232`。
 
-- [ ] `T412` **todo-native 复刻件卡头简报的两行基线 + 宽度补偿（2026-11-27 记，同日大幅推进）**。
+- [x] `T412` **todo-native 复刻件卡头简报的两行基线 + 宽度补偿（2026-11-27 记 / 2026-11-28 完成）**。
   **订正**：`T409` 那条里记的"4.95% 噪声底"是错的。用同一口径把**参考图自己平移 2px**当对照量出来是 **8.04%**。复刻件现约 **13.77%**（本条开始时 14.42%），仍高出约 5.7 个点。
   **本条早期的一个测量错误，先记清以免重犯**：原先报的"参考第一行跨 1296、本件跨 1262、**窄 36px**"是拿一个**同时罩住两行**的 y 区间量出来的——参考简报其实是**两行**（逐行扫得第一行墨迹 y339..365、第二行 y387..413，行间 48 设备行 = 24 CSS px 行距）。把两行分开量，真问题是**两行都各低了约 15 设备行**：原 `fy = 7.0` 把文字压到了参考下方。
   **根因（两处，都是几何常量，不是字体度量）**：① 简报第一行基线低 15 设备行；② 本端同字号下推进宽度比网页窄约 2.2%（第一行 634 对 648 CSS px），行尾墨迹对不上、折行点跟着差。
@@ -3006,7 +3006,7 @@ PASS adapter 侧用 HEADER_ONLY 只取声明
    边缘环收掉，代价是另建一条光栅化通道（`T412` 已两次翻车）。**停止在此**。
   **§48**：轴外（示例的像素口径）。
 
-- [ ] `T413` **`Scroll` 没有"常驻滚动条"这一路：网页版的滚动条画不进原生窗口（2026-11-27 记，`T412` 的量因）**。
+- [x] `T413` **`Scroll` 没有"常驻滚动条"这一路：网页版的滚动条画不进原生窗口（2026-11-27 记 / 2026-11-28 完成，`T412` 的量因）**。
   **现象**：`examples/todo-native` 复刻 OpenTodo 网页版，参考截图里任务列表**右侧槽**有一条常驻滚动条（轨道 x1954..1981 = 色 (250,250,250)，拇指 x1960..1975 = 色 (193,193,193)，拇指 y99..710，槽宽 **15 CSS**），本端的 `NSScrollView` 用 `NSScrollerStyleOverlay`，拇指画在**卡内** x1898..1913、压在任务行上面。按 50 设备列分带量，拇指那 4 列贡献 **726 坏像素 = 0.41%**，是整图最大的单块结构性差异（整图 8.35%、噪声底 8.04%）。
   **为什么它不是"改个色就好"**：三条互相咬住的账——① **先排掉一个诱人但错的修法**："参考的卡比本端窄 15 CSS、把卡削窄腾出槽"——**量出来不成立**：两侧卡的**外轮廓完全一致**（顶边 y105 都是 x512..1983、右边框都在 x1982..1983 色 (222,224,227)），参考多出的那条 x1952 竖线（色 (232,232,232)）是**滚动槽的左缘**、不是卡的右边框。真正的差在**列表内容宽**：参考的内容墨迹到 x1952、本端只到 x1886（差 66 设备 ≈ 33 CSS），即参考的滚动区右缘顶到卡的右边、槽从那儿往左 28 设备切；② 拇指的几何来自真实滚动行程（`set_scroll_content` 推的文档高），要画准就得后端按真实 offset 算，而 `Backend` trait **没有"读回滚动偏移"这一路**（只有 `set_scroll_content` / `scroll_content_of`）；③ 常驻条要占位就得在 Core 布局侧把 Scroll 的子树可用宽减去槽宽，否则内容右缘被裁。
   **落地路线（三端都得跟上）**：`Backend` 加 `set_scroll_gutter(...)`（槽宽 + 轨道/拇指色）与 `scroll_offset_of(...)`（读回偏移）；Core 在 Scroll 量宽时扣掉槽宽；mac 把 `NSScrollerStyleOverlay` 换成 `NSScrollerStyleLegacy` 并自建拇指（或自绘槽），Windows/GTK 各画各的，mock 记账供判据读。
@@ -3096,7 +3096,7 @@ PASS adapter 侧用 HEADER_ONLY 只取声明
    不在布局常量层、不受 `sized` 宽度控制（`702→701` 因 `set_expand` 回弹是空操作），
    不再追。见 `T421`。
 
-- [ ] `T421` **`examples/todo-native` 整卡滚动重排：参考站的滚动视口从卡顶起、本端原先只有任务列表在滚（2026-11-28 记，`T413` 拇指几何的解法）**。
+- [x] `T421` **`examples/todo-native` 整卡滚动重排：参考站的滚动视口从卡顶起、本端原先只有任务列表在滚（2026-11-28 记 / 2026-11-28 完成，`T413` 拇指几何的解法）**。
   **现象（`T413` 量出）**：参考拇指 y99..710（长 612）、本端 y602..904（长 303）；按
   "拇指长 = 视口²/内容长"反解，参考的视口从卡顶 y99 起、**整块页面主体都在滚动视口里**；
   本端只有卡内的任务列表是滚动视口（起点 y602）。结构差：参考的 `Scroll` 包住整个卡内主体
@@ -3212,7 +3212,7 @@ PASS adapter 侧用 HEADER_ONLY 只取声明
   因于分组段高度；实际那次测量漏掉了 expand spacer 这一路（它把内容撑到 38× 视口，
   远超"38 设备"的直觉）。删 `gap` 后仍剩 ~7.6 CSS，再归因到 dev 行周边空白/内边距。
 
-- [ ] `T414` **`examples/todo-native` 的功能接线：参考站所有可点元素原先是死的（2026-11-27 记，`T409` 像素复刻件的功能欠账）**。
+- [x] `T414` **`examples/todo-native` 的功能接线：参考站所有可点元素原先是死的（2026-11-27 记 / 2026-11-28 完成，`T409` 像素复刻件的功能欠账）**。
   **现象（owner 原话）**："UI 很像但功能还原度很差，基本点了没反应"。逐元素反解参考站的可点清单，
   约 44 处可点元素，**原先真接上的只有 8 条**（目的地行 `on_pick`、Work dim 行、快速添加输入框回车、
   勾选环、悬停、旗标 `cycle_prio`、更多钮 `delete`、Toast 整卡 `on_dismiss`）；其余要么点了没反应
@@ -3271,32 +3271,32 @@ PASS adapter 侧用 HEADER_ONLY 只取声明
   y523=参考 523。④ 蓝光标 / overlay 拇指 /
   toast 竞态簇见 `T412`。
   **§48**：轴外（示例的功能口径）。
-- [ ] `T415` **画布文本缺 letter-spacing/kern：`DrawList::text` 画出来的推进宽度没有字距槽，网页的连续排字复现不了（2026-11-28 记，当日完成）**。
+- [x] `T415` **画布文本缺 letter-spacing/kern：`DrawList::text` 画出来的推进宽度没有字距槽，网页的连续排字复现不了（2026-11-28 记 / 2026-11-28 完成）**。
   **起因**：`examples/todo-native` 复刻件的卡头简报，amber fact 段（`、今天安排了 9h 的工作，超出了你每日 8h 的时长`）本端推进 339.66 CSS、参考 321 CSS（量得 ink 642 设备 = 321 CSS），宽 37 设备 = 18.5 CSS——`DrawCmd::Text`/`Painter::text`/`moonui_canvas_draw_text` 全链路都没有字距槽。
   **根因定性（本段定位，非猜）**：参考站的简报是**浏览器连续排字**——整行一段 attributed string 排下去，CJK 全角顿号 `、` 全宽、跨 run 自然收紧；本端逐 run `drawWithRect:` ①把行首 CJK 顿号压成 1/3 宽（`、` ink 7px vs 参考 21px），②run 间无跨字距。逐项排除：字重非因（PingFang Regular/Medium/Semibold 对该串 CTLine 推进 339.66/340.14/339.66，几乎一致）；tracking 类只有 0/.025/.05/.1em 全非负；字号非因（字形高 27/28 设备一致）。CoreText probe：`NSKern -0.68`（=-0.045em）让 CTLine 339.66→321.30 CSS ≈ 参考 321。
   **落地（框架能力，全后端）**：`DrawCmd::TextKern` 新变体（单开不改 `Text` 签名——`replay` 对 `DrawCmd` 是唯一一处穷尽匹配、改签名要动 88 处匹配，加变体只多一臂、存量匹配不动）+ `DrawList::text_kern` + `Painter::text_kern`（`RecordCanvas`/`CanvasPainter` 两 impl）+ 画布 ABI `moonui_canvas_draw_text_kern`/`moonui_canvas_measure_text_kern`（尾参、kern=0 与既有路径逐位一致）+ `adapter.h` 声明 + mac CG（`NSKernAttributeName`，`moonui_canvas_text_attrs` 加 kern 槽、kern_permille=0 不加键）+ GTK（`PangoAttrLetterSpacing`）+ Windows（GDI+ 无字距槽，逐字符量宽累计 kern 定位画——"量的是画出来的"契约不变）。canvas-common 新增重放判据（`replay`→`text_kern` 一行钉住）。
   **为什么示例用不上（净负，已还原）**：把 kern -0.71 套上 amber 段后，推进宽度 634 设备 ≈ 参考 642（对上了），但整图 8.27→**8.29 更差**——kern 只修**宽度**、修不了**起点**：amber ink 起点本端 1108、参考 1142（早 34 设备），来自①加粗引导 advance 短 3.5 CSS（CJK 回退光栅，`T412` 已记无解）②行首 `、` 压缩。把 `、` 挪进红色段（全宽）再试：amber 起点 1135 对齐了但红段+顿号 advance 仍短 55 设备（参考连续流里 `、` 后有 36 设备间隙、本端逐 run 没有），8.30 更差。**定案：简报的 amber 宽度差是"浏览器连续排字 vs AppKit 逐 run"的架构差，kern 修不了起点偏移；`T414` ①字帧度量漂移的结论不变，kern 能力保留（真缺口、已测、全后端、kern=0 行为不变），示例不进 kern。**
   **判据**：`bash scripts/test-local.sh` 全绿——wasm `moon check` 81 任务、`moon test` 846/846（含新重放判据）、native-macos 四条既有环境性失败（`T110`/`T129`/`T210`/`T359①`，非本目标）不变；`moon info && moon fmt` 后 `.mbti` 增量仅 `TextKern`/`text_kern`/`canvas_*_text_kern` 三条、无存量漂移。
   **§48**：轴外（框架能力补齐，不在 `examples/todo-native` 的功能口径内）。
-- [ ] `T416` **画布文本缺多 run 连续排字：`DrawList::text` 逐 run 排，行内 CJK 顿号压 1/3 宽、run 间无跨字距，浏览器的整行连续流复现不了（2026-11-28 记，当日完成）**。
+- [x] `T416` **画布文本缺多 run 连续排字：`DrawList::text` 逐 run 排，行内 CJK 顿号压 1/3 宽、run 间无跨字距，浏览器的整行连续流复现不了（2026-11-28 记 / 2026-11-28 完成）**。
   **起因**：`T415` 定案时把简报 amber 段（`、今天安排了 9h 的工作，超出了你每日 8h 的时长`）的宽度差定性为"浏览器连续排字 vs AppKit 逐 run"。逐 run `drawWithRect:` ①把行首 CJK 顿号 `、` 压成 1/3 宽（本端 ink 7px vs 参考 21px），②run 间无跨字距——这是 `T415` 的 kern 只修**宽度**、修不了**起点**（amber ink 起点本端 1108 vs 参考 1142，早 34 设备）的根因。
   **落地（框架能力，全后端）**：`DrawCmd::TextRuns` 新变体（`Array[(String, Int32, Bool, Double)]` = 文本/颜色/粗体/kern，单开一条、`replay` 只多一臂）+ `DrawList::text_runs` + `Painter::text_runs`（`RecordCanvas`/`CanvasPainter` 两 impl）+ 画布 ABI `moonui_canvas_draw_text_runs`（run 表打包：每 run int32 text_len(L) + text_len 字节 UTF-8 + int64 rgb(L) + int32 weight(L) + int32 kern_permille(L)）+ `adapter.h` 声明 + mac CG（整行一段 `NSMutableAttributedString`，`drawWithRect:` 连续流，行内顿号全宽）+ GTK（各 run 文本拼一段 layout、按字节区间挂前景/字重/字距 PangoAttr）+ Windows（GDI+ 无连续流原语，逐 run 逐字符量宽累计画——回退路径，行首顿号仍压）。canvas-common 新增重放判据（`replay`→`text_runs` 一行钉住，T416）。
   **为什么示例用不上（净负，已还原）**：把简报第一行换成 `text_runs`（kern=0）后，amber ink 起点 1108→1134（参考 1142，对齐了）、amber 终点 1776（参考 1783）、行内 `、` 全宽——**视觉上确实更接近参考**（对比图：MINE 与 REF 几乎重合）。但整图 8.27→**8.29 更差**（简报区 y270-444 原始差分 41301→41259，只收回 42 设备；1/4 缩 L 差分 14481→14501，反 +20）。**定性：简报区差分本就由字形光栅主导（`T412` 字帧度量漂移无解），连续流修好的是"顿号压缩 + 起点"这条结构性差，但收回的 42 设备远小于该区 41000+ 的差分总量，净收益为负。** 能力保留（真缺口、全后端、已测、`replay` 判据钉住），示例不进 `text_runs`（与 `T415` 同例）。
   **判据**：`bash scripts/test-local.sh` 全绿——wasm `moon test` 847/847（含新重放判据，846→847）、native-macos 四条既有环境性失败（`T110`/`T129`/`T210`/`T359①`，非本目标）不变；`moon fmt --check` 归零；`moon info` 后 `.mbti` 增量仅 `TextRuns`/`text_runs`/`canvas_draw_text_runs` 三条、无存量漂移。
   **§48**：轴外（框架能力补齐，不在 `examples/todo-native` 的功能口径内）。
-- [ ] `T417` **todo-native 行区剩余差分定位与对齐：浏览器亚像素行距 + 行内 meta 竖向微调，整图 8.27%→7.94%（低于 8.04% 参考底）（2026-11-28 记，当日完成）**。
+- [x] `T417` **todo-native 行区剩余差分定位与对齐：浏览器亚像素行距 + 行内 meta 竖向微调，整图 8.27%→7.94%（低于 8.04% 参考底）（2026-11-28 记 / 2026-11-28 完成）**。
   **起因**：行区（y640-1390）差分占比最大（~57%）。逐行量得：行标题 pitch 参考 119/120/124/124/124（浏览器亚像素，前 3 行排紧）、本端恒 124；行标题墨顶本端 -2、行 3 起 +6 设备；行内 title→meta 本端 52 vs 参考 52/54（亚像素）。
   **落地（示例内，非框架）**：①`section_view` 把每组前 3 个任务行放 `gap=0` 子列（行距 120）、其余 `gap=2`（行距 124），复刻浏览器前 3 行排紧；②`body_face` meta `my 24→26`（行内 meta 下移 2 CSS）；③`task_row` 内容顶内衬 `top 8→9`、`bottom 8→7`（行高仍 60，内容下移 1 CSS）。
   **效果**：行标题 6 条全部 `d=0`（参考 711/830/950/1074/1198/1322 逐一对齐），meta 4 条 `d=0/+2`；简报 lead/red/amber 三段 ink 全部对齐到 2 设备内（1155/1153、623 宽同）；整图 8.27%→**7.94%**（噪声底参考 8.04%，已低于）。**定性：剩余差分已由"行位置"转为字形反走样（`T412` 字帧度量漂移）与字体变体（日期 `1` 本端 Inter 平脚 6 设备 vs 参考 OpenTodo Inter 带旗 10 设备，`8be53ad` 已封）主导。**
   **判据**：`bash scripts/test-local.sh`——wasm `moon test` 814/814、847/847、48/48 全绿；native-macos 四条既有环境性失败（`T110`/`T129`/`T210`/`T359①`）不变；`moon fmt`/`moon info` 后 `.mbti` 无变化（示例内改动）。
   **§48**：`examples/todo-native` 复刻口径（行位置复刻浏览器亚像素，属示例调优）。
-- [ ] `T418` **todo-native 元信息行整体右移 2 CSS：meta 左墨 6 行全对齐，整图 7.94%→7.87%（2026-11-28 记，当日完成）**。
+- [x] `T418` **todo-native 元信息行整体右移 2 CSS：meta 左墨 6 行全对齐，整图 7.94%→7.87%（2026-11-28 记 / 2026-11-28 完成）**。
   **起因**：`T417` 把 meta 竖向对齐后，量得 6 行 meta 墨起本端恒 817 vs 参考恒 821（-2 CSS），整行**系统性**偏左；而 title 仅 +1/+2、`11:00` +1/+2（均属亚像素舍入，不动）。
   **落地（示例内，非框架）**：`body_face` 元信息行 `x 0→2`（整行右移 2 CSS）。
   **效果**：meta 左墨 6 行全部 `d=0`（821/821）；整图 7.94%→**7.87%**（噪声底参考 8.04%，连续低于）。**剩余元信息内部（项目点 -13、标签 chip -20 设备）由日期 `11月26日` 首字符 `1` 的字幅推进差主导**：REF `1` 推进 16 设备 vs MINE 10，而 `2`/`6`/`月` 全同——AppKit 对混合 CJK 串首字符的回落字幅差，`T416` 已试连续流、本段不重复，待专项。
   **判据**：`bash scripts/test-local.sh`——wasm `moon test` 814/814、847/847、48/48 全绿；native-macos 四条既有环境性失败（`T110`/`T129`/`T210`/`T359①`）不变；`moon fmt`/`moon info` 后 `.mbti` 无变化（示例内改动）。
   **§48**：`examples/todo-native` 复刻口径（meta 横向复刻，属示例调优）。
- - [ ] `T419` **画布等宽数字（tabular-nums）能力：数字逐字按 "0" 的宽推进，三端一致、不靠平台字体特性；todo-native 日期接上，整图 7.87%→7.51%（2026-11-28 记，当日完成）**。
+ - [x] `T419` **画布等宽数字（tabular-nums）能力：数字逐字按 "0" 的宽推进，三端一致、不靠平台字体特性；todo-native 日期接上，整图 7.87%→7.51%（2026-11-28 记 / 2026-11-28 完成）**。
    **起因**：`T418` 把 meta 整行右移后，行内元素仍差（项目点 -13、chip -20 设备），差的主导是日期 `11月26日` 的推进：REF 两个 `1` 各推进 **16 设备**（0.6309em = `"0"` 的宽），MINE 各 **10**（Inter 比例 `1` 0.4067em）；而 `2`/`6`/`月`/`日` 全同——这就是网页的 `font-variant-numeric: tabular-nums`（参考站 CSS 里 `.tabular-nums` 确认，仅日期这一处启用，时间 `11:00` 本端已同宽）。
    **诊断**：本机装的 Inter 有 `.numr` 变体但**更窄**（`1` 0.2632em，比比例的还小），不是 tabular 数字。AppKit 的 `NSFontFeatureSettingsAttribute` 对 Inter 是**空操作**——独立探针实测（`/tmp/tnum_probe.m`，type=`kNumberSpacingType`(6)、selector=`kMonospacedNumbersSelector`(0)，两者都设上）`"11"` 的宽 10.168457 一字不变；CoreText 的 `kCTFontTraitMonoSpace` 也不产生可用数字变体。
    **落地（框架能力，全后端）**：新增 `backends/canvas-common/tabular.mbt`（纯 MoonBit、可进 wasm 门）——`tabular_runs` 按"数字**逐字**成段 / 非数字串整段"切，`tabular_run_advance` 是推进的唯一账（数字一律按 "0" 宽，非数字用自然宽），绘制与度量共用这一条。`Painter` 加 `text_tabular`/`measure_text_tabular`（两实现：RecordCanvas 记一行 / CanvasPainter 分段画），`DrawList::text` 加 `tabular~`，`Backend`/`PaintEnv` 加 `measure_text_tabular`。
