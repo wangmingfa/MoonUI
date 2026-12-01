@@ -3502,6 +3502,20 @@ ABSENT.set("moonui_native_webview_target", `  return 0;`);
 ABSENT.set("moonui_native_webview_phase", `  return 0;`);
 ABSENT.set("moonui_native_webview_detail", `  return moonbit_make_bytes(0, 0);`);
 ABSENT.set("moonui_native_webview_load", `  return -2;`);
+/* 可见窗口枚举（`T436`）：Wayland 合成器不向客户端暴露全局窗口坐标，客户端
+ * 无从枚举别的应用的窗口。空字节包是**诚实缺席**——调用方（悬停自动框选）
+ * 拿到空数组就保持手动框选，不弹错。不做 X11 的 XQueryTree 假装 Wayland 能用
+ * （同抓屏那条裁决：X11 明确不做）。 */
+ABSENT.set("moonui_native_window_list", `  return moonbit_make_bytes(0, 0);`);
+/* 按点抓窗口内容（`T438`）：与上一条同一条裁决——Wayland 既不暴露窗口坐标、
+ * 也不允许客户端读别的应用的内容（安全模型如此，不是没实现）。空包是诚实缺席，
+ * 调用方回落到"屏幕抓屏的那块"。 */
+ABSENT.set("moonui_native_window_capture_at", `  return moonbit_make_bytes(0, 0);`);
+/* 全局光标位置（`T440`）：GDK4 没有"无 surface 读全局指针"的口子，Wayland
+ * 的安全模型本来也不让客户端问（X11 有 XQueryPointer，但已裁决只做 Wayland）。
+ * 返回 INT32_MIN 哨兵（两半都是 0x80000000）——调用方按"不知道"退回主屏。
+ * 刻意**不**换成 pack2(0,0)：那是"光标在主屏左上角"，会静默把覆盖窗开错屏。 */
+ABSENT.set("moonui_native_mouse_global", `  return moonui_pack2((int32_t)(-2147483647 - 1), (int32_t)(-2147483647 - 1));`);
 
 // ---------------------------------------------------------------------------
 // T235 P6-15 / T252：测试脚手架的逐条定性。

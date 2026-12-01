@@ -35,6 +35,7 @@
 #include <time.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #import <Cocoa/Cocoa.h>
 #import <CoreText/CoreText.h>
@@ -1640,6 +1641,162 @@ moonbit_bytes_t moonui_native_screen_capture(int x, int y, int w, int h) {
   return moonbit_make_bytes(0, 0);
 }
 
+/* 按显示器抓屏（`T440`）：声明与口径见 adapter.h 的
+ * `moonui_native_screen_capture_display` 段注。
+ *
+ * `index` 按 `[NSScreen screens]` 的顺序，但**不能**拿 SCDisplay 列表的同序项
+ * 凑数——两份列表的来源不同（NSScreen 是 AppKit 的，SCDisplay 来自 SCK），
+ * 顺序不保证一致。这里用 NSScreen 的 `CGDirectDisplayID` 去 SCK 列表里按
+ * displayID 找同一块屏，找不到才算失败。 */
+moonbit_bytes_t moonui_native_screen_capture_display(int index, int x, int y,
+                                                     int w, int h) {
+  TRACE("screen_capture_display");
+  if (index < 0 || w <= 0 || h <= 0) {
+    return moonbit_make_bytes(0, 0);
+  }
+  if (@available(macOS 14.0, *)) {
+    @autoreleasepool {
+      NSArray *screens = [NSScreen screens];
+      NSScreen *screen;
+      CGDirectDisplayID display_id;
+      __block SCShareableContent *content = nil;
+      __block CGImageRef image = NULL;
+      dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+      SCDisplay *target = nil;
+      CGFloat scale = 1.0;
+      CGRect src_rect;
+      SCContentFilter *filter;
+      SCStreamConfiguration *cfg;
+      dispatch_semaphore_t sem2;
+      CFMutableDataRef buf;
+      CGImageDestinationRef dest;
+      CFIndex n;
+      moonbit_bytes_t out;
+      if (screens == nil || index >= (int)[screens count]) {
+        return moonbit_make_bytes(0, 0);
+      }
+      screen = [screens objectAtIndex:(NSUInteger)index];
+      {
+        NSNumber *num = [[screen deviceDescription]
+            objectForKey:@"NSScreenNumber"];
+        if (num == nil) {
+          return moonbit_make_bytes(0, 0);
+        }
+        display_id = (CGDirectDisplayID)[num unsignedIntValue];
+      }
+      /* scale 用 CGDisplayMode 的像素宽/点宽（与 screen_capture 同一条实测：
+       * SCDisplay.width 与后台队列上的 backingScaleFactor 都不可靠）。 */
+      {
+        CGDisplayModeRef mode = CGDisplayCopyDisplayMode(display_id);
+        if (mode != NULL) {
+          size_t pwid = CGDisplayModeGetPixelWidth(mode);
+          size_t lwid = CGDisplayModeGetWidth(mode);
+          if (lwid > 0) {
+            scale = (CGFloat)pwid / (CGFloat)lwid;
+          }
+          CGDisplayModeRelease(mode);
+        }
+      }
+      if (scale < 1.0) {
+        scale = 1.0;
+      }
+      [SCShareableContent
+          getShareableContentExcludingDesktopWindows:NO
+                                 onScreenWindowsOnly:NO
+                                   completionHandler:^(SCShareableContent *c,
+                                                       NSError *e) {
+                                     (void)e;
+                                     if (c != nil) {
+                                       content = [c retain];
+                                     }
+                                     dispatch_semaphore_signal(sem);
+                                   }];
+      if (dispatch_semaphore_wait(
+              sem, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) != 0) {
+        if (content != nil) {
+          [content release];
+        }
+        return moonbit_make_bytes(0, 0);
+      }
+      if (content == nil) {
+        return moonbit_make_bytes(0, 0);
+      }
+      for (SCDisplay *d in [content displays]) {
+        if ([d displayID] == display_id) {
+          target = d;
+          break;
+        }
+      }
+      if (target == nil) {
+        [content release];
+        return moonbit_make_bytes(0, 0);
+      }
+      /* 入参是这块屏**自己的**物理像素、原点在该屏左上；sourceRect 要的是
+       * 这块屏自己的点坐标，所以除一次 scale，不再平移。 */
+      src_rect = CGRectMake((CGFloat)x / scale, (CGFloat)y / scale,
+                            (CGFloat)w / scale, (CGFloat)h / scale);
+      filter = [[SCContentFilter alloc] initWithDisplay:target
+                                      excludingWindows:@[]];
+      cfg = [[SCStreamConfiguration alloc] init];
+      [cfg setWidth:(size_t)w];
+      [cfg setHeight:(size_t)h];
+      [cfg setSourceRect:src_rect];
+      [cfg setScalesToFit:YES];
+      [cfg setDestinationRect:CGRectMake(0, 0, (CGFloat)w, (CGFloat)h)];
+      [cfg setCaptureResolution:SCCaptureResolutionBest];
+      [cfg setShowsCursor:NO];
+      [cfg setCapturesAudio:NO];
+      sem2 = dispatch_semaphore_create(0);
+      [SCScreenshotManager
+          captureImageWithFilter:filter
+                   configuration:cfg
+               completionHandler:^(CGImageRef img, NSError *e) {
+                 (void)e;
+                 if (img != NULL) {
+                   image = CGImageRetain(img);
+                 }
+                 dispatch_semaphore_signal(sem2);
+               }];
+      dispatch_semaphore_wait(
+          sem2, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC));
+      [cfg release];
+      [filter release];
+      [content release];
+      if (image == NULL) {
+        return moonbit_make_bytes(0, 0);
+      }
+      buf = CFDataCreateMutable(kCFAllocatorDefault, 0);
+      if (buf == NULL) {
+        CGImageRelease(image);
+        return moonbit_make_bytes(0, 0);
+      }
+      dest = CGImageDestinationCreateWithData(buf, CFSTR("public.png"), 1, NULL);
+      if (dest == NULL) {
+        CFRelease(buf);
+        CGImageRelease(image);
+        return moonbit_make_bytes(0, 0);
+      }
+      CGImageDestinationAddImage(dest, image, NULL);
+      if (!CGImageDestinationFinalize(dest)) {
+        CFRelease(dest);
+        CFRelease(buf);
+        CGImageRelease(image);
+        return moonbit_make_bytes(0, 0);
+      }
+      CFRelease(dest);
+      CGImageRelease(image);
+      n = CFDataGetLength(buf);
+      out = moonbit_make_bytes((int)n, 0);
+      if (n > 0) {
+        memcpy(out, CFDataGetBytePtr(buf), (size_t)n);
+      }
+      CFRelease(buf);
+      return out;
+    }
+  }
+  return moonbit_make_bytes(0, 0);
+}
+
 int moonui_native_snapshot_all(const char *dir, int dir_len) {
   int written = 0;
   @autoreleasepool {
@@ -1867,27 +2024,38 @@ int moonui_native_window_in_live_resize(moonui_ptr w) {
 }
 
 /* 把"外层左上角、屏幕物理像素、y 向下"的目标落进 NSWindow 的 frame。Cocoa 的
- * setFrameOrigin: 收的是左下角、y 向上，所以翻一次 y：用窗口所在屏的可见区高度
- * 减掉目标 y 和窗口高度。和 libui 的 darwin 版（uiWindowSetPosition）同一套。 */
+ * setFrameOrigin: 收的是左下角、y 向上。
+ *
+ * 换算基准是**主屏 frame 的左上角**（`T440`）：坐标空间与 `display_list` 同一套
+ * （主屏物理顶边为原点、y 向下），于是"铺满第 i 块屏"就是 `set_position(d.x, d.y)`，
+ * 主屏是 `(0, 0)`。旧口径用 `[win screen]` 的 visibleFrame 当量尺：窗口还没上屏
+ * 时参照物是主屏、上屏后换成那块屏，跨屏搬一次基准就跳一次；副屏 origin 与主屏
+ * 不齐时同一组坐标会被搬走一整条菜单栏。主屏 frame 进程内恒定，读数与摆位互逆、
+ * 跨屏只需换 x。 */
+static NSRect moonui_native_origin_base(void) {
+  NSScreen *primary = moonui_native_primary_screen();
+  return primary != nil ? [primary frame] : NSMakeRect(0, 0, 0, 0);
+}
+
 static void moonui_native_apply_origin(MoonuiWindow *win, int x, int y) {
   CGFloat scale = moonui_native_window_scale((moonui_ptr)(uintptr_t)win);
-  NSScreen *screen = [win screen] != nil ? [win screen] : moonui_native_primary_screen();
-  NSRect visible = screen != nil ? [screen visibleFrame] : NSMakeRect(0, 0, 0, 0);
+  NSRect base = moonui_native_origin_base();
   NSRect frame = [win frame];
-  CGFloat originY = visible.origin.y + visible.size.height -
+  CGFloat originY = base.origin.y + base.size.height -
                     moonui_native_px_to_pt(y, scale) - frame.size.height;
-  [win setFrameOrigin:NSMakePoint(visible.origin.x + moonui_native_px_to_pt(x, scale),
+  [win setFrameOrigin:NSMakePoint(base.origin.x + moonui_native_px_to_pt(x, scale),
                                   originY)];
 }
 
-/* frame → pack2(x, y)：和 setter 同一套翻转，y 从"该屏可见区上边往下"量。 */
+/* frame → pack2(x, y)：和 setter 同一套翻转（主屏 frame 左上为原点、y 向下、
+ * 窗口 scale 的物理像素）。与 `moonui_native_apply_origin` 同一把量尺。 */
 static int64_t moonui_native_pack_frame(MoonuiWindow *win, NSRect frame) {
   CGFloat scale = moonui_native_window_scale((moonui_ptr)(uintptr_t)win);
-  NSScreen *screen = [win screen] != nil ? [win screen] : moonui_native_primary_screen();
-  NSRect visible = screen != nil ? [screen visibleFrame] : NSMakeRect(0, 0, 0, 0);
+  NSRect base = moonui_native_origin_base();
   return moonui_native_pack2(
-      moonui_native_pt_to_px(frame.origin.x - visible.origin.x, scale),
-      moonui_native_pt_to_px(visible.size.height - (frame.origin.y + frame.size.height - visible.origin.y), scale));
+      moonui_native_pt_to_px(frame.origin.x - base.origin.x, scale),
+      moonui_native_pt_to_px(base.origin.y + base.size.height -
+                                 (frame.origin.y + frame.size.height), scale));
 }
 
 /* WindowServer 里的真实外框（AppKit 坐标）。拖标题栏时 NSWindow.frame 是旧值
@@ -2555,6 +2723,381 @@ int64_t moonui_native_screen_work_area_origin(void) {
                              scale));
 }
 
+/* 显示器枚举（`T440`）：布局见 adapter.h 的 `moonui_native_display_list` 段注。
+ *
+ * `[NSScreen screens]` 的第 0 个就是硬件主屏（见 `moonui_native_primary_screen`
+ * 的注释——不要用 `mainScreen`，它跟键盘焦点走）。frame 是点、左下原点；
+ * ABI 要主屏左上原点、y 向下，所以：x 相对主屏左边界平移，y 用主屏顶边
+ * （`origin.y + size.height`）往下量。副屏在左边时 x 为负、在上边时 y 为负，
+ * 照实报。 */
+moonbit_bytes_t moonui_native_display_list(void) {
+  NSArray *screens;
+  NSScreen *primary;
+  CGFloat primary_top;
+  NSUInteger i, n;
+  moonbit_bytes_t out;
+  int at = 0;
+  TRACE("display_list");
+  @autoreleasepool {
+    screens = [NSScreen screens];
+    n = screens != nil ? [screens count] : 0;
+    if (n == 0) {
+      return moonbit_make_bytes(0, 0);
+    }
+    primary = [screens objectAtIndex:0];
+    primary_top = [primary frame].origin.y + [primary frame].size.height;
+    out = moonbit_make_bytes(
+        4 + (int)n * 24, 0);
+    /* MWRITE32 与 window_list 那份同形（小端、字节为界）。 */
+#define MWRITE32(v)                                                            \
+  do {                                                                         \
+    int32_t _v = (int32_t)(v);                                                 \
+    out[at + 0] = (uint8_t)(_v & 0xFF);                                        \
+    out[at + 1] = (uint8_t)((_v >> 8) & 0xFF);                                 \
+    out[at + 2] = (uint8_t)((_v >> 16) & 0xFF);                                \
+    out[at + 3] = (uint8_t)((_v >> 24) & 0xFF);                                \
+    at += 4;                                                                   \
+  } while (0)
+    MWRITE32((int32_t)n);
+    for (i = 0; i < n; i++) {
+      NSScreen *s = [screens objectAtIndex:i];
+      NSRect f = [s frame];
+      CGFloat scale = [s backingScaleFactor];
+      if (scale <= (CGFloat)0) {
+        scale = 1.0;
+      }
+      MWRITE32((int32_t)lround(f.origin.x - [primary frame].origin.x));
+      MWRITE32((int32_t)lround(primary_top - (f.origin.y + f.size.height)));
+      MWRITE32((int32_t)lround(f.size.width));
+      MWRITE32((int32_t)lround(f.size.height));
+      MWRITE32((int32_t)lround(scale * 1000.0));
+      MWRITE32(i == 0 ? 1 : 0);
+    }
+#undef MWRITE32
+  }
+  return out;
+}
+
+/* 可见外部窗口枚举（`T436`）。返回打包字节，布局见 adapter.h 的
+ * `moonui_native_window_list` 段注。
+ *
+ * 坐标换算：CGWindowList 的 kCGWindowBounds 是**全局 CG 坐标**（原点在主屏
+ * 左上、y 向下，逻辑点），而 ABI 要的是**物理像素**。主屏上的 scale 用主屏
+ * 的 backingScaleFactor；落在副屏上的窗用全局坐标乘主屏 scale 会偏——`T436`
+ * 第一期只保证主屏正确（跨屏框选另见 TODO 的「多显示器」）。命中只用于主屏
+ * 覆盖窗，够用。
+ *
+ * 过滤：只留 layer == 0 的（普通应用窗；menu bar / Dock / 桌面图标层都不是 0）、
+ * 尺寸为正、且**不是我们自己的进程**（覆盖窗本身必须滤掉，否则悬停永远命中
+ * 自己那张整屏窗，等于把所有外部窗口都盖住了）。z 序：CGWindowList 从前到后，
+ * 直接照抄。
+ *
+ * 授权：kCGWindowName 需要屏幕录制授权才读得到，没授权时标题为空串——这不
+ * 影响命中（命中不看标题），只影响 UI 上要不要显示窗口名，所以照报。 */
+moonbit_bytes_t moonui_native_window_list(void) {
+  CFArrayRef cf;
+  NSArray *list;
+  CFIndex i, n;
+  CFIndex count = 0;
+  pid_t self_pid;
+  CGFloat scale;
+  TRACE("window_list");
+  if (moonui_native_live_windows == nil) {
+    /* 尚未建过任何窗口：仍可枚举外部窗，但 live_windows 表没建也就没有自己
+     * 的窗要滤——直接继续。 */
+  }
+  self_pid = getpid();
+  scale = moonui_native_system_scale();
+  cf = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly,
+                                  kCGNullWindowID);
+  if (cf == NULL) {
+    return moonbit_make_bytes(0, 0);
+  }
+  list = (NSArray *)cf;
+  n = [list count];
+  /* 先数一遍合格的条数，好一次性 alloc。 */
+  for (i = 0; i < n; i++) {
+    NSDictionary *d = [list objectAtIndex:(NSUInteger)i];
+    NSNumber *layer = [d objectForKey:(id)kCGWindowLayer];
+    NSNumber *owner = [d objectForKey:(id)kCGWindowOwnerPID];
+    if (layer == nil || [layer intValue] != 0) {
+      continue;
+    }
+    if (owner == nil || [owner intValue] == (int)self_pid) {
+      continue;
+    }
+    count += 1;
+  }
+  {
+    CFIndex at = 4;
+    int32_t cnt32 = (int32_t)count;
+    moonbit_bytes_t out;
+    /* 每条上限：20 字节定长 + 4 字节 title_len + 最多 512 字节标题。
+     * 多算一点不用省：一次枚举几十条，几百 KB 无妨。 */
+    int cap = 4 + (int)count * (24 + 512);
+    if (cap < 4) {
+      cap = 4;
+    }
+    out = moonbit_make_bytes(cap, 0);
+    out[0] = (uint8_t)(cnt32 & 0xFF);
+    out[1] = (uint8_t)((cnt32 >> 8) & 0xFF);
+    out[2] = (uint8_t)((cnt32 >> 16) & 0xFF);
+    out[3] = (uint8_t)((cnt32 >> 24) & 0xFF);
+    for (i = 0; i < n; i++) {
+      NSDictionary *d = [list objectAtIndex:(NSUInteger)i];
+      NSNumber *layer = [d objectForKey:(id)kCGWindowLayer];
+      NSNumber *owner = [d objectForKey:(id)kCGWindowOwnerPID];
+      NSDictionary *bounds;
+      CGRect r;
+      NSString *title;
+      const char *title_utf8;
+      int title_len;
+      int32_t px, py, pw, ph, opid, tl;
+      if (layer == nil || [layer intValue] != 0) {
+        continue;
+      }
+      if (owner == nil || [owner intValue] == (int)self_pid) {
+        continue;
+      }
+      bounds = [d objectForKey:(id)kCGWindowBounds];
+      if (bounds == nil ||
+          !CGRectMakeWithDictionaryRepresentation((CFDictionaryRef)bounds, &r)) {
+        continue;
+      }
+      /* CG 坐标已是左上原点、y 向下（逻辑点），换物理像素即可。 */
+      px = (int32_t)lround(r.origin.x * scale);
+      py = (int32_t)lround(r.origin.y * scale);
+      pw = (int32_t)lround(r.size.width * scale);
+      ph = (int32_t)lround(r.size.height * scale);
+      if (pw <= 0 || ph <= 0) {
+        continue;
+      }
+      title = [d objectForKey:(id)kCGWindowName];
+      title_utf8 = title != nil ? [title UTF8String] : NULL;
+      title_len = title_utf8 != NULL ? (int)strlen(title_utf8) : 0;
+      if (title_len > 512) {
+        title_len = 512;
+      }
+      opid = (int32_t)[owner intValue];
+      /* 写一条：x/y/w/h/pid 小端 + title_len + title */
+#define MWRITE32(v)                                                            \
+  do {                                                                         \
+    int32_t _v = (int32_t)(v);                                                 \
+    out[at + 0] = (uint8_t)(_v & 0xFF);                                        \
+    out[at + 1] = (uint8_t)((_v >> 8) & 0xFF);                                 \
+    out[at + 2] = (uint8_t)((_v >> 16) & 0xFF);                                \
+    out[at + 3] = (uint8_t)((_v >> 24) & 0xFF);                                \
+    at += 4;                                                                   \
+  } while (0)
+      MWRITE32(px);
+      MWRITE32(py);
+      MWRITE32(pw);
+      MWRITE32(ph);
+      MWRITE32(opid);
+      tl = (int32_t)title_len;
+      MWRITE32(tl);
+      if (title_len > 0) {
+        memcpy(out + at, title_utf8, (size_t)title_len);
+        at += title_len;
+      }
+#undef MWRITE32
+    }
+    /* 收窄到实际写入长度：moonbit Bytes 的长度就是后来的读端 count 边界，
+     * 留着预分配的大缓冲会让读端以为后面还有数据。 */
+    {
+      moonbit_bytes_t trimmed = moonbit_make_bytes((int)at, 0);
+      memcpy(trimmed, out, (size_t)at);
+      CFRelease(cf);
+      return trimmed;
+    }
+  }
+}
+
+/* CGImage → PNG 字节（`T438` 窗口截图与抓屏共用这一步编码）。空包 = 编码失败。 */
+static moonbit_bytes_t moonui_native_png_of_cgimage(CGImageRef image) {
+  CFMutableDataRef buf;
+  CGImageDestinationRef dest;
+  CFIndex n;
+  moonbit_bytes_t out;
+  if (image == NULL) {
+    return moonbit_make_bytes(0, 0);
+  }
+  buf = CFDataCreateMutable(kCFAllocatorDefault, 0);
+  if (buf == NULL) {
+    return moonbit_make_bytes(0, 0);
+  }
+  dest = CGImageDestinationCreateWithData(buf, CFSTR("public.png"), 1, NULL);
+  if (dest == NULL) {
+    CFRelease(buf);
+    return moonbit_make_bytes(0, 0);
+  }
+  CGImageDestinationAddImage(dest, image, NULL);
+  if (!CGImageDestinationFinalize(dest)) {
+    CFRelease(dest);
+    CFRelease(buf);
+    return moonbit_make_bytes(0, 0);
+  }
+  CFRelease(dest);
+  n = CFDataGetLength(buf);
+  out = moonbit_make_bytes((int)n, 0);
+  if (n > 0) {
+    memcpy(out, CFDataGetBytePtr(buf), (size_t)n);
+  }
+  CFRelease(buf);
+  return out;
+}
+
+/* 按点抓窗口自身内容（`T438`，声明与口径见 adapter.h）。
+ *
+ * 两步：① `CGWindowListCopyWindowInfo` 按屏幕坐标命中**最上层外部窗**并取它的
+ * `kCGWindowNumber`（过滤条件与 `moonui_native_window_list` 完全一致，否则
+ * "悬停框到的窗"和"这里抓到的窗"会是两只）；② SCK 的
+ * `SCContentFilter(desktopIndependentWindow:)` 只拍这只窗——它不吃遮挡，
+ * 窗被别的东西盖住也拍自己。
+ *
+ * 授权：与抓屏同一条（屏幕录制）。没授权时 SCK 的 windows 列表为空，返回空包。
+ *
+ * **锁屏也返回空包**（2026-12-01 实测）：锁屏时 `SCShareableContent` 照样能列出
+ * 432 只窗、命中也能找到对应 `SCWindow`，但 `captureImageWithFilter` 的
+ * completion 一直不来（等满超时、img 为 nil、err 也为 nil）。与屏幕抓屏同一条
+ * 系统限制，不是本实现的问题；所以等超时压到 4s——两段都是同步阻塞，锁屏时
+ * 每次调用都白等，长了会拖住保存链路。 */
+moonbit_bytes_t moonui_native_window_capture_at(int x, int y) {
+  TRACE("window_capture_at");
+  if (@available(macOS 14.0, *)) {
+    @autoreleasepool {
+      CFArrayRef cf;
+      NSArray *list;
+      CFIndex i, n;
+      pid_t self_pid = getpid();
+      CFIndex hit_number = 0;
+      __block SCShareableContent *content = nil;
+      __block CGImageRef image = NULL;
+      dispatch_semaphore_t sem;
+      SCWindow *target = nil;
+      SCContentFilter *filter;
+      SCStreamConfiguration *cfg;
+      moonbit_bytes_t out;
+      CGFloat scale = moonui_native_system_scale();
+      if (scale < 1.0) {
+        scale = 1.0;
+      }
+      cf = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly,
+                                      kCGNullWindowID);
+      if (cf == NULL) {
+        return moonbit_make_bytes(0, 0);
+      }
+      list = (NSArray *)cf;
+      n = [list count];
+      for (i = 0; i < n; i++) {
+        NSDictionary *d = [list objectAtIndex:(NSUInteger)i];
+        NSNumber *layer = [d objectForKey:(id)kCGWindowLayer];
+        NSNumber *owner = [d objectForKey:(id)kCGWindowOwnerPID];
+        NSNumber *num = [d objectForKey:(id)kCGWindowNumber];
+        NSDictionary *bounds;
+        CGRect r;
+        int32_t px, py, pw, ph;
+        if (layer == nil || [layer intValue] != 0) {
+          continue;
+        }
+        if (owner == nil || [owner intValue] == (int)self_pid) {
+          continue;
+        }
+        if (num == nil) {
+          continue;
+        }
+        bounds = [d objectForKey:(id)kCGWindowBounds];
+        if (bounds == nil ||
+            !CGRectMakeWithDictionaryRepresentation((CFDictionaryRef)bounds,
+                                                    &r)) {
+          continue;
+        }
+        px = (int32_t)lround(r.origin.x * scale);
+        py = (int32_t)lround(r.origin.y * scale);
+        pw = (int32_t)lround(r.size.width * scale);
+        ph = (int32_t)lround(r.size.height * scale);
+        if (pw <= 0 || ph <= 0) {
+          continue;
+        }
+        if (x >= px && x < px + pw && y >= py && y < py + ph) {
+          hit_number = (CFIndex)[num unsignedIntValue];
+          break;
+        }
+      }
+      CFRelease(cf);
+      if (hit_number == 0) {
+        return moonbit_make_bytes(0, 0);
+      }
+      sem = dispatch_semaphore_create(0);
+      [SCShareableContent
+          getShareableContentExcludingDesktopWindows:NO
+                                 onScreenWindowsOnly:NO
+                                   completionHandler:^(SCShareableContent *c,
+                                                       NSError *e) {
+                                     (void)e;
+                                     if (c != nil) {
+                                       content = [c retain];
+                                     }
+                                     dispatch_semaphore_signal(sem);
+                                   }];
+      if (dispatch_semaphore_wait(
+              sem, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) != 0) {
+        if (content != nil) {
+          [content release];
+        }
+        return moonbit_make_bytes(0, 0);
+      }
+      if (content == nil) {
+        return moonbit_make_bytes(0, 0);
+      }
+      for (SCWindow *w in [content windows]) {
+        if ((CFIndex)[w windowID] == hit_number) {
+          target = w;
+          break;
+        }
+      }
+      if (target == nil) {
+        [content release];
+        return moonbit_make_bytes(0, 0);
+      }
+      filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:target];
+      cfg = [[SCStreamConfiguration alloc] init];
+      {
+        CGRect f = [target frame];
+        [cfg setWidth:(size_t)MAX(1.0, f.size.width * scale)];
+        [cfg setHeight:(size_t)MAX(1.0, f.size.height * scale)];
+      }
+      [cfg setScalesToFit:YES];
+      [cfg setCaptureResolution:SCCaptureResolutionBest];
+      [cfg setShowsCursor:NO];
+      [cfg setCapturesAudio:NO];
+      sem = dispatch_semaphore_create(0);
+      [SCScreenshotManager
+          captureImageWithFilter:filter
+                   configuration:cfg
+               completionHandler:^(CGImageRef img, NSError *e) {
+                 (void)e;
+                 if (img != NULL) {
+                   image = CGImageRetain(img);
+                 }
+                 dispatch_semaphore_signal(sem);
+               }];
+      dispatch_semaphore_wait(
+          sem, dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC));
+      [cfg release];
+      [filter release];
+      [content release];
+      if (image == NULL) {
+        return moonbit_make_bytes(0, 0);
+      }
+      out = moonui_native_png_of_cgimage(image);
+      CGImageRelease(image);
+      return out;
+    }
+  }
+  return moonbit_make_bytes(0, 0);
+}
+
 /* 这只窗口当下在哪块屏。没上屏（screen 为 nil，比如刚建好还没 show）退回主屏。 */
 static NSRect moonui_native_window_screen_visible(moonui_ptr w) {
   NSWindow *win;
@@ -2569,13 +3112,22 @@ static NSRect moonui_native_window_screen_visible(moonui_ptr w) {
 
 int64_t moonui_native_window_screen_origin(moonui_ptr w) {
   NSRect visible;
+  NSRect base;
   CGFloat scale;
   TRACE("window_screen_origin");
-  @autoreleasepool { visible = moonui_native_window_screen_visible(w); }
+  @autoreleasepool {
+    visible = moonui_native_window_screen_visible(w);
+    base = moonui_native_origin_base();
+  }
   scale = moonui_native_window_scale(w);
-  /* y 恒 0：这个坐标空间的原点就是该屏可见区左上角（和 libui 的 darwin 版同一
-   * 口径）。x 不是 0：那只屏在主屏右边时 visibleFrame.origin.x 就是非零的 Cocoa x。 */
-  return moonui_native_pack2(moonui_native_pt_to_px(visible.origin.x, scale), 0);
+  /* 坐标空间与 `set_position` / `window_position` 同一套（`T440`）：主屏 frame
+   * 左上原点、y 向下。所以报的是该屏**可见区**左上角在这个空间里的位置——
+   * 主屏上 y 是菜单栏那一条（不是 0），副屏在左/上时 x、y 都可以为负。 */
+  return moonui_native_pack2(
+      moonui_native_pt_to_px(visible.origin.x - base.origin.x, scale),
+      moonui_native_pt_to_px(base.origin.y + base.size.height -
+                                 (visible.origin.y + visible.size.height),
+                             scale));
 }
 
 int64_t moonui_native_window_screen_size(moonui_ptr w) {
@@ -5667,6 +6219,32 @@ moonbit_bytes_t moonui_native_clipboard_text(void) {
   return out;
 }
 
+int moonui_native_clipboard_set_png(const char *png, int png_len) {
+  int rc = 0;
+  TRACE("clipboard_set_png");
+  @autoreleasepool {
+    NSData *data;
+    NSPasteboard *pb;
+    if (png == 0 || png_len <= 0) {
+      return -2;
+    }
+    data = [NSData dataWithBytes:png length:(NSUInteger)png_len];
+    if (data == nil) {
+      return -2;
+    }
+    pb = [NSPasteboard generalPasteboard];
+    if (![pb clearContents]) {
+      return -1;
+    }
+    /* 声明 PNG 这一形就够：AppKit 在目标应用请求 TIFF 时会按需转码，调用方
+     * 不用再自己给一份 TIFF（多给一份是双份内存，对大截图不划算）。 */
+    if (![pb setData:data forType:NSPasteboardTypePNG]) {
+      return -2;
+    }
+  }
+  return rc;
+}
+
 int moonui_native_clipboard_set_text(const char *text, int text_len) {
   int rc = 0;
   TRACE("clipboard_set_text");
@@ -8072,6 +8650,29 @@ int64_t moonui_native_mouse_pos(void) {
 int64_t moonui_native_mouse_delta(void) {
   TRACE("mouse_delta");
   return moonui_native_pack2(moonui_native_mouse_ldx, moonui_native_mouse_ldy);
+}
+
+/* 光标在桌面全局逻辑点坐标里的位置（`T440`，口径见 adapter.h）。用
+ * `[NSEvent mouseLocation]`：它是**AppKit 全局坐标**（左下原点、y 向上），
+ * 翻成主屏左上原点、y 向下——与 `moonui_native_window_set_position` 同一套
+ * 换算（主屏左上角在 AppKit 坐标里是 (0, 主屏高)）。 */
+int64_t moonui_native_mouse_global(void) {
+  NSPoint m;
+  NSScreen *primary;
+  CGFloat top;
+  TRACE("mouse_global");
+  @autoreleasepool {
+    m = [NSEvent mouseLocation];
+    primary = [[NSScreen screens] count] > 0 ? [[NSScreen screens] objectAtIndex:0]
+                                             : [NSScreen mainScreen];
+    if (primary == nil) {
+      return moonui_native_pack2((int32_t)(-2147483647 - 1),
+                                 (int32_t)(-2147483647 - 1));
+    }
+    top = [primary frame].origin.y + [primary frame].size.height;
+    return moonui_native_pack2((int32_t)lround(m.x),
+                               (int32_t)lround(top - m.y));
+  }
 }
 
 /* ---- 触控板手势（`T100`，契约全文在 adapter.h 手势段）----

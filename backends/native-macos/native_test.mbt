@@ -6782,9 +6782,9 @@ test "原生后端：抓屏 ABI 抓到刚上屏的窗，内容不缩水（T425�
 ///    再减标题栏只剩 1299）。这一段同时是 ② ③ 的负控制——谁把
 ///    `set_frameless` 改回空操作，② ③ 立刻红，而 ① 照旧绿，说明红的是"档
 ///    没生效"、不是环境变了。
-/// ② 无边框之后同一个请求原样落地：内容尺寸 == 整屏、位置 == (0, -off_y)
-///    （y 从可见区上边量，负值 = 压到菜单栏上面那条）。两条合起来就是
-///    "窗口真正覆盖了整块屏"的几何证明。
+/// ② 无边框之后同一个请求原样落地：内容尺寸 == 整屏、位置 == (0, 0)（全局
+///    刻度、主屏物理顶边为原点；`T440` 起 `set_position` 与 `display_list`
+///    同一套）。两条合起来就是"窗口真正覆盖了整块屏"的几何证明。
 /// ③ 读回四位 == 15：无标题栏 / 无阴影 / 客户区铺满整窗 / 能成为 keyWindow。
 ///    最后那位钉的是"无边框窗默认接不住键盘"那个坑——不补这一位，Enter 保存、
 ///    Esc 退出、文字工具的输入法会全哑，而且判据以外的路径全看不出来。
@@ -6804,30 +6804,33 @@ test "原生后端：无边框窗能铺满整屏（T435）" {
   let h = win.handle()
   let (sw, sh) = @native-common.native_screen_bounds()
   let (_, oy) = @native-common.native_screen_work_area_origin()
-  // ① 有边框：同样的整屏请求，系统夹回可见区。
+  // ① 有边框：同样的整屏请求，系统夹回可见区。坐标是**全局刻度**（`T440` 起
+  //    `set_position` / `window_position` 与 `display_list` 同一套：主屏物理
+  //    顶边为原点、y 向下），整屏就是 `(0, 0)`。
   @native-common.native_window_set_content_size(h, sw, sh)
-  @native-common.native_window_set_position(h, 0, -oy)
+  @native-common.native_window_set_position(h, 0, 0)
   let (cw0, ch0) = @native-common.native_window_content_size(h)
   let bits0 = @native-common.native_window_frameless(h)
   // ② 开无边框后，同一个请求原样落。
   @native-common.native_window_set_frameless(h, true)
   @native-common.native_window_set_content_size(h, sw, sh)
-  @native-common.native_window_set_position(h, 0, -oy)
+  @native-common.native_window_set_position(h, 0, 0)
   let (cw1, ch1) = @native-common.native_window_content_size(h)
   let (px1, py1) = @native-common.native_window_position(h)
   let bits1 = @native-common.native_window_frameless(h)
-  // ④ 同一条"整屏摆位"再走一遍 **Core**：负 y 必须原样落。这一段盯的是
+  // ④ 同一条"整屏摆位"再走一遍 **Core**：负坐标必须原样落。这一段盯的是
   //    `T435` 的真根因——`Scale::to_physical_point` 是命中判定的口径，把负数
-  //    夹成 0；`NativeBackend::set_window_position` 以前用它，于是
-  //    `set_position(0, -off_y)` 静默变 `(0, 0)`，窗口上边永远差一条菜单栏。
-  //    只测 C 层的话这条 bug 照样绿（C 收 -50 就落 -50）。
+  //    夹成 0；`NativeBackend::set_window_position` 以前用它，于是负坐标静默
+  //    变 0。全局刻度里主屏整屏是 `(0, 0)` 不再带负数，改用 x 作等价负控制：
+  //    副屏挂在主屏左侧时 x 为负，AppKit 对没有屏覆盖的 x 也不裁剪（实测
+  //    -30pt 原样落），走的是同一条 `round().to_int()` 换算。
   let scale = @native-common.native_window_dpi(h).to_double() / 96.0
-  win.set_position(@moonui.LogicalPoint(0.0, -oy.to_double() / scale))
-  let (_, cy_core) = @native-common.native_window_position(h)
+  win.set_position(@moonui.LogicalPoint(-30.0, 0.0))
+  let (cx_core, _) = @native-common.native_window_position(h)
   b.terminate()
   assert_eq(@native-common.native_live_handles(), 0)
   println(
-    "T435 有边框 内容 \{cw0}×\{ch0} bits=\{bits0} / 无边框 内容 \{cw1}×\{ch1} 位 (\{px1},\{py1}) bits=\{bits1} / Core 摆位 y=\{cy_core}（整屏 \{sw}×\{sh}，y 应为 \{-oy}）",
+    "T435 有边框 内容 \{cw0}×\{ch0} bits=\{bits0} / 无边框 内容 \{cw1}×\{ch1} 位 (\{px1},\{py1}) bits=\{bits1} / Core 摆位 x=\{cx_core}（整屏 \{sw}×\{sh}，工作区顶边 off_y=\{oy}）",
   )
   // ① 有边框这张确实被夹：宽给到、高给不到。读回 8 = 只有"能成为 keyWindow"
   //    那一位（有标题栏 / 有阴影 / 客户区没有铺满）——顺带证明 getter 不是写死的 15。
@@ -6838,11 +6841,11 @@ test "原生后端：无边框窗能铺满整屏（T435）" {
   assert_eq(cw1, sw)
   assert_eq(ch1, sh)
   assert_eq(px1, 0)
-  assert_eq(py1, -oy)
+  assert_eq(py1, 0)
   // ③ 四位齐全。
   assert_eq(bits1, 15)
-  // ④ Core 那条换算没有把负 y 夹成 0。
-  assert_eq(cy_core, -oy)
+  // ④ Core 那条换算没有把负坐标夹成 0（x / y 共用同一行换算）。
+  assert_eq(cx_core, (-30.0 * scale).round().to_int())
 }
 
 ///|

@@ -226,6 +226,67 @@ int64_t moonui_native_screen_work_area(void) {
   return moonui_pack2(geo.width * scale, geo.height * scale);
 }
 
+/* 显示器枚举（`T440`）：布局见 adapter.h 的 `moonui_native_display_list`
+ * 段注。GDK4 的 monitor geometry 本来就是点（逻辑坐标）、同一桌面点空间；
+ * `scale_factor` 是该屏缩放整数倍。`is_main` 取列表首项——GDK4 没有
+ * primary monitor 概念，与 `moonui_display_scale` / `screen_bounds` 同一条
+ * 口径（已知边界，不是缺席：几何与缩放都是真读数）。 */
+moonbit_bytes_t moonui_native_display_list(void) {
+  GdkDisplay *d;
+  GListModel *mons;
+  guint n = 0;
+  guint i;
+  moonbit_bytes_t out;
+  int at = 0;
+  d = gdk_display_get_default();
+  if (d == NULL) return moonbit_make_bytes(0, 0);
+  mons = gdk_display_get_monitors(d);
+  if (mons == NULL) return moonbit_make_bytes(0, 0);
+  n = g_list_model_get_n_items(mons);
+  if (n == 0) return moonbit_make_bytes(0, 0);
+  out = moonbit_make_bytes((int)(4 + n * 24), 0);
+{
+#define MWRITE32(v)                                                            \
+  do {                                                                         \
+    int32_t _v = (int32_t)(v);                                                 \
+    out[at + 0] = (uint8_t)(_v & 0xFF);                                        \
+    out[at + 1] = (uint8_t)((_v >> 8) & 0xFF);                                 \
+    out[at + 2] = (uint8_t)((_v >> 16) & 0xFF);                                \
+    out[at + 3] = (uint8_t)((_v >> 24) & 0xFF);                                \
+    at += 4;                                                                   \
+  } while (0)
+  MWRITE32((int32_t)n);
+  for (i = 0; i < n; i++) {
+    GdkMonitor *m = (GdkMonitor *)g_list_model_get_item(mons, i);
+    GdkRectangle geo;
+    int scale = 1;
+    if (m == NULL) {
+      /* 取不到就当一块 1×1 的零屏不如直接跳过：条目数会与 count 不符，
+       * 读端按 count 严格解析就会判整包无效（见 ffi.mbt 的解析器）。 */
+      MWRITE32(0);
+      MWRITE32(0);
+      MWRITE32(0);
+      MWRITE32(0);
+      MWRITE32(1000);
+      MWRITE32(0);
+      continue;
+    }
+    gdk_monitor_get_geometry(m, &geo);
+    scale = gdk_monitor_get_scale_factor(m);
+    if (scale <= 0) scale = 1;
+    MWRITE32(geo.x);
+    MWRITE32(geo.y);
+    MWRITE32(geo.width);
+    MWRITE32(geo.height);
+    MWRITE32(scale * 1000);
+    MWRITE32(i == 0 ? 1 : 0);
+    g_object_unref(m);
+  }
+#undef MWRITE32
+}
+  return out;
+}
+
 /* 整块屏（含任务栏/Dock）的物理像素（`T432`）。Linux 这条本来就整屏量
  * （P6-7 的已知边界：任务栏不扣除），所以和 screen_work_area 同值——三端里
  * 只有 mac / Windows 上两条会不一样。别图省事写成转发 work_area：哪天有人

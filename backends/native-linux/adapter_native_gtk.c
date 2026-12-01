@@ -3005,6 +3005,14 @@ int moonui_native_system_dpi(void) {
 }
 
 int moonui_native_display_refresh_hz(void) { return 0; }
+moonbit_bytes_t moonui_native_window_list(void) {
+  return moonbit_make_bytes(0, 0);
+}
+
+moonbit_bytes_t moonui_native_window_capture_at(int x, int y) {
+  return moonbit_make_bytes(0, 0);
+}
+
 int moonui_native_host_platform(void) {
   /* 0 = 共享层降级 Unknown。Linux 既不是 mac 的红绿灯也不是 Windows 的
    * 自绘钮，本平台**没有**第三个宿主码可回（adapter.h 只定义 1=macOS、
@@ -3255,6 +3263,10 @@ void moonui_native_synth_mouse_mods_set(int mods) {
 }
 
 int64_t moonui_native_mouse_pos(void) { return moonui_pack2(moonui_mouse_px, moonui_mouse_py); }
+
+int64_t moonui_native_mouse_global(void) {
+  return moonui_pack2((int32_t)(-2147483647 - 1), (int32_t)(-2147483647 - 1));
+}
 
 int64_t moonui_native_mouse_delta(void) { return moonui_pack2(moonui_mouse_ldx, moonui_mouse_ldy); }
 
@@ -3884,9 +3896,12 @@ int moonui_native_window_is_key(moonui_ptr w) { return 0; }
 void moonui_native_window_set_traffic_light_position(moonui_ptr w, int x, int y) { }
 int64_t moonui_native_window_traffic_light_position(moonui_ptr w) { return 0; }
 moonbit_bytes_t moonui_native_screen_capture(int x, int y, int w, int h) { return 0; }
+moonbit_bytes_t moonui_native_screen_capture_display(int index, int x, int y,
+                                                     int w, int h) { return 0; }
 int64_t moonui_native_screen_work_area(void) { return 0; }
 int64_t moonui_native_screen_bounds(void) { return 0; }
 int64_t moonui_native_screen_work_area_origin(void) { return 0; }
+moonbit_bytes_t moonui_native_display_list(void) { return 0; }
 int64_t moonui_native_window_screen_origin(moonui_ptr w) { return 0; }
 int64_t moonui_native_window_screen_size(moonui_ptr w) { return 0; }
 int moonui_native_system_theme(void) { return 0; }
@@ -4037,6 +4052,7 @@ void moonui_native_control_raise(moonui_ptr child) { }
 int moonui_native_control_z_index(moonui_ptr child) { return 0; }
 moonbit_bytes_t moonui_native_clipboard_text(void) { return 0; }
 int moonui_native_clipboard_set_text(const char *text, int text_len) { return 0; }
+int moonui_native_clipboard_set_png(const char *png, int png_len) { return 0; }
 int moonui_native_dialog_message(const char *title, int title_len, const char *text,
                           int text_len) { return 0; }
 int moonui_native_dialog_confirm(const char *title, int title_len, const char *text,

@@ -1,11 +1,21 @@
 import {
   "wangmingfa/MoonUI/packages/moonui",
   "wangmingfa/MoonUI/packages/moonui-app",
+  // 托盘常驻（`T443`）：`set_tray_icon` / `set_tray_menu` 是 `T86⑥` 的平台
+  // 能力，住在独立包里；只 import 这一条就够，不碰后端类型。
+  "wangmingfa/MoonUI/packages/platform-services",
   "wangmingfa/MoonUI/backends/native-common",
   "moonbitlang/core/env",
   "moonbitlang/core/string",
   "moonbitlang/core/math",
 }
+
+// `T436` 的窗口列表字节包判据只在 wbtest 里自造：打包用 buffer、标题用 utf8，
+// 按 test-only import 挂，别让 `moon check` 把主包这边报成 unused。
+import {
+  "moonbitlang/core/buffer",
+  "moonbitlang/core/encoding/utf8",
+} for "wbtest"
 
 pkgtype(kind: "executable")
 

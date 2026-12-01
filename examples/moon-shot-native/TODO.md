@@ -18,8 +18,34 @@ X11 明确不做，诚实缺席）。
 `T434`（文字工具：接画布 IME 代理 + `window_ime_*` 句柄版封装），
 `T435`（窗口无边框 ABI：三端 + Core 负坐标修复；覆盖窗改真无边框整屏），
 `T436`（窗口自动框选：枚举窗口 ABI + 悬停命中预填选区），
-`T437`（覆盖窗不可拖动档：`window_set_movable`，免役 macOS 系统手势）。
-后续条目取新号，别复用。
+`T437`（覆盖窗不可拖动档：`window_set_movable`，免役 macOS 系统手势）、
+`T438`（窗口截图：`window_capture_at` 按窗口整窗抓）、
+`T439`（贴图置顶：`P` 钉一张无边框置顶窗，滚轮缩放 / Esc 双击关 / 级联），
+`T440`（多显示器：枚举 + 光标选屏 + 逐屏抓屏 + 坐标口径统一），
+`T441`（全局热键唤起重抓：接 `set_global_hotkeys`，无新 ABI），
+`T442`（设置面板：逐行 key=value 存档、主题换界面色、保存目录优先序，无新 ABI），
+`T443`（托盘常驻：`set_tray_icon`/`set_tray_menu` 接常驻菜单，常驻态保存只藏窗，
+无新 ABI）、`T444`（滚动长截图：签名匹配 + 拼接计划 + 真拼接，零新 ABI）、
+`T445`（录屏导出：GIF 编码 + APNG 容器，零新 ABI；WebP 另列）、
+`T446`（图片分割 / 拼合：纵向切 n 段与首尾相接，复用切片与拼接，零新 ABI）、
+`T447`（聚光灯：选区外四块压暗，预览与烧入共用同一份几何，零新 ABI）、
+`T448`（测距：主线 + 两端刻度 + 中点读数，几何抽成纯函数，零新 ABI）、
+`T449`（括号：长边一侧花括号折线，深度按线宽夹取，零新 ABI）、
+`T450`（角度：两条射线 + 圆弧 + 角平分线上的读数，零新 ABI）、
+`T451`（气泡：云朵轮廓 + 左下尾巴 + 框内正文，拖框后接文字输入，零新 ABI）、
+`T452`（标注选中模型：点选 / 拖动 / 方向键微调 / 删除，零新 ABI）、
+`T453`（多选 + 整组拖动 + 四向对齐 + 层级上/下移与置前/置后，零新 ABI）、
+`T454`（对齐/分布补完：居中两向 + 等距分布两向，零新 ABI）、
+`T455`（框选式多选：空白处拖框圈标注，零新 ABI）、
+`T456`（序号清零重排：`0` 键把序号按历史顺序重编 1..n，零新 ABI）、
+`T457`（截图历史：保存时追加一份索引，`I` 键开面板，点一条换回底图继续编辑，零新 ABI）、
+`T458`（画笔式马赛克：`Tool::MosaicBrush`，只盖笔画扫过的格，零新 ABI）、
+`T459`（文字字号档：四档 14/18/24/32pt，样式面板下排改成字号档，零新 ABI）、
+`T460`（图片分割/拼合的应用内入口：`⌘S` 开面板、`+`/`-` 调段数、Enter 切完落盘
+并顺手拼回一张记进历史，零新 ABI）、
+`T461`（贴图窗管理页：`⌘P` 开面板列每张贴图的尺寸与落点，点行提到最前、
+点 × 关闭，零新 ABI）。
+后续条目取新号（下一条 `T462`），别复用。
 
 ---
 
@@ -118,35 +144,75 @@ X11 明确不做，诚实缺席）。
   另加双击 = 选中整屏。顶部提示条按"有没有选区"切换文案。
   **证据**：`MOON_SHOT_AUTOSAVE_MS=400` 真跑存出 5120×2654 PNG（整屏）；带
   `MOON_SHOT_DEMO_REGION=1` 时存出 2048×1061（= 1024×530 逻辑 ×2，局部）。
-- [ ] **窗口自动框选（`T436`）**
+- [x] **窗口自动框选（`T436`，2026-11-30）**
   主流截图软件的第一印象：悬停（不按键）时按鼠标位置自动高亮/选中鼠标所在的
   外部应用窗口，`Enter` 一步保存。**不需要实时屏幕**——需要的是「窗口矩形列表 +
   鼠标位置」查表命中，静态快照不妨碍它（覆盖窗下面压的就是启动那张图，命中结果
   照样落回这张图的坐标系）。选中后把 `shot.rect` 预填成命中窗口矩形即可：
   保存只认 `save_target` 那个矩形，手柄/标注/烧入全链路不用动。
   分步（每步可独立验收）：
-  - [ ] **框架 ABI：枚举可见窗口**——返回（矩形 / 标题 / 进程层级 / z 序）数组。
+  - [x] **框架 ABI：枚举可见窗口**——返回（矩形 / 标题 / 进程层级 / z 序）数组。
     mac 用 `CGWindowListCopyWindowInfo`（滤掉自己这只覆盖窗、`layer != 0` 的
     桌面元素与空窗）；Windows 用 `EnumWindows` + `GetWindowRect`（`IsWindowVisible`
     且非 cloaked）；Linux Wayland **诚实缺席**（合成器不向客户端暴露全局窗口
     坐标，返回错误码，不许中性桩返回 0 谎报成功——`T398` 的教训；portal 的
     窗口选择器是另一条路，不在这里做）。
-  - [ ] **MoonBit 封装 + 纯函数命中**：`hit_window(x, y)` = z 序最上层的包含矩形；
+  - [x] **MoonBit 封装 + 纯函数命中**：`hit_window(x, y)` = z 序最上层的包含矩形；
     与几何一起进 `geom.mbt`，带判据（嵌套窗口取最上层、恰好压线算命中、
     空列表不命中）。
-  - [ ] **example 接线**：悬停节流（约 60ms 一次）查命中 → 预填 `shot.rect`；
+  - [x] **example 接线**：悬停节流（约 60ms 一次）查命中 → 预填 `shot.rect`；
     已有选区 / 拖拽中 / 按住工具时**不抢**（自动框选只在没有用户手势时生效）；
     预填后仍可用八向手柄微调。
-  - [ ] **判据 + 负控制 + 真机取证**：负控制改命中语义（如"压线不算"）必须红；
+  - [x] **判据 + 负控制 + 真机取证**：负控制改命中语义（如"压线不算"）必须红；
     真机用 `MOON_SHOT_DEMO_HOVER=x,y` 钉住悬停点、`SNAP_DIR` 拍高亮态快照。
+  **证据（2026-11-30）**：`moonui_native_window_list` 进 `adapter.h` 与三端
+  （mac 真实现 `CGWindowListCopyWindowInfo` 过滤 layer==0 与自身 pid、按 scale 换算
+  物理像素；Windows 真实现 `EnumWindows`+`GetWindowRect`，mingw 语法过；Linux
+  Wayland 按裁决**诚实缺席**返回空包，不是中性桩）。`abi-symbols.sh` 276/276、
+  `abi-coverage.js` 四态计数不变（macos real 276 / windows real 270 / linux stub 21）。
+  纯解析与命中 5 条判据在 `geom_wbtest.mbt`（z 序最上层、压线边界、空列表与退化
+  矩形、字节包解析、截断返回空），`moon test` 49/49。本机真跑：
+  `MOON_SHOT_DEMO_WINDOWS=1` 列出 20 个可见窗（含标题、物理矩形）；
+  `MOON_SHOT_DEMO_HOVER=800,500` 命中 `1104,700 3132x1904` 并打印读数；
+  `MOON_SHOT_DEMO_BG` + 离屏快照看到窗口选区、8 手柄、外圈暗化；
+  `MOON_SHOT_AUTOSAVE_MS=900` 落盘 3132×1904 —— 与命中窗口的物理尺寸逐像素相等。
+  **负控制（实测）**：`hit_window` 的 `x < x+w` 改成 `<=` → 「hit_window 边界压线」
+  当场红，还原后 49/49。**边界**：Windows 只有 mingw 语法，没有真机枚举读数；
+  Wayland 的预期行为是"返回空 → 悬停保持手动框选"，不是"功能坏了"。
+  **新增取证开关**：`MOON_SHOT_DEMO_WINDOWS=1` 只打印可见窗口列表就退出（不开窗）；
+  `MOON_SHOT_DEMO_BG=<png>` 拿磁盘上一张 PNG 当底图（锁屏/无授权时仍可核对覆盖层
+  与烧入落盘）。
   与下面「窗口截图」**共用同一份枚举 ABI**：先立这份，窗口截图在其上做
   "按窗口抓图"。
-- [ ] **窗口截图**
-  需要「枚举外部窗口 + 窗口矩形」的新 ABI（当前只有自己窗口的 `window_screen_*`；
-  `T436` 先立这份枚举，本条复用它）。
-  先立 ABI 条目再实现三端；mac 可用 `CGWindowListCopyWindowInfo` 或 SCK 的
-  `SCContentFilter` + 窗口选择器，Windows 用 `EnumWindows`，Linux Wayland 无通用窗口
-  枚举（诚实缺席，只能走 portal 的窗口选择器，那是另一条路）。
+- [x] **窗口截图**（`T438`，2026-12-01）
+  新 ABI `moonui_native_window_capture_at(x, y) -> PNG`：物理像素屏幕坐标，
+  抓"该点命中的最上层外部窗口"整窗，**不吃遮挡**。
+  枚举过滤与 `window_list` 逐字同源（layer==0 / 非本进程 / 尺寸为正），否则
+  "悬停框到的窗"和"这里抓到的窗"会是两只。
+  mac：`CGWindowListCopyWindowInfo` 找 `kCGWindowNumber` →
+  `SCContentFilter(desktopIndependentWindow:)` → `SCScreenshotManager`；
+  Windows：`EnumWindows` 命中 → `PrintWindow(PW_RENDERFULLCONTENT)`，失败退
+  `GetWindowDC`+`BitBlt`，编码复用抓屏那条 GDI+ PNG；Linux Wayland 诚实缺席
+  （空包，生成器 `ABSENT` 表一条）。
+  保存链路接在 `save_now` 最前面（⓪）：`use_window_capture(auto, from_capture,
+  annot_count)` 为真才试，平台返回空包就退回 ① 的烧入。三个前提缺一不可，
+  理由各是一条真跑会踩的坑（手拖矩形没有对应窗 / 换过底图没有"屏幕上那只窗" /
+  标注是屏幕坐标，套进窗口图要平移，这版不做）。
+  **判据**：`moon test` **55/55**（新增 `use_window_capture` 一条，钉三个前提）；
+  `bash scripts/abi-symbols.sh` **278/278** 三端全有定义；`abi-coverage.js`
+  mac real 278 / win real 272 / linux impl 169（`--update` 后绿，linux stub 22
+  里新增的是这条的缺席桩，与 `window_list` 同形）；mingw 交叉编译 rc=0；
+  `mock-gtk-check.sh` 688 项全绿。**可复现读数**：`MOON_SHOT_DEMO_WINDOWS=1`
+  现在会顺手抓头部那只窗并打印
+  `WINDOW_CAPTURE at=x,y bytes=N png=WxH`，配 `MOON_SHOT_WINCAP_OUT=<path>` 落盘。
+  **边界（诚实）**：①本轮取证全程**锁屏**（`CGSSessionScreenIsLocked=true`），
+  独立探针实测：SCK 能列出 432 只窗、按 windowNumber 也找得到 `SCWindow`，但
+  `captureImageWithFilter` 的 completion **一直不来**（超时、img=nil、err=nil）
+  ——与整屏抓屏同一条系统限制，所以窗口截图在本机这轮**读到 bytes=0**，走的是
+  退回烧入那条。解锁后重跑同一条开关即可补上正读数（已把超时从 10s 压到 4s，
+  锁屏时两次同步阻塞不再白等 20s）。②Windows 的 `PrintWindow` 只有编译级证据；
+  `PW_RENDERFULLCONTENT` 在 Win7 不存在，落到 BitBlt 那条会拍进遮挡物（已知
+  边界，代码注释里写明了）。③带标注 + 窗口选区目前**不**抓窗口（见三个前提）。
 - [x] **放大镜的几何与取色换算（纯计算部分）**
   光标周围 13×13 逻辑点、每点 10pt 的方块（≈13×），中心格红框标出，下方跟 HEX；
   方块默认落光标右下 20pt、越界翻到左上、翻不过去就夹回视口（`magnifier_origin`）。
@@ -163,13 +229,46 @@ X11 明确不做，诚实缺席）。
   **证据**：`MOON_SHOT_DEMO_REGION=1 MOON_SHOT_DEMO_CURSOR=1200,700` 的输出里，
   放大镜 13×13 格、中心红框、`#936C4F  C 复制` 标签都在，且格子颜色与周围背景一致
   （取色链路真的读到了那些像素）。
-- [ ] **`C` 复制的真机读数**
-  本机没有辅助功能授权，注入不了键盘（`osascript ... key code 36` 直接 -10004），
-  `C` 分支没法自动触发。代码在（`App::set_clipboard_text`），但**没有真机读数**，
-  别当成验过。
-- [ ] **多显示器**
-  当前 `screen_work_area` 只量主屏；跨屏选区要「显示器枚举 + 各自 frame/scale」新 ABI。
-  副屏原点是负数这点在 Windows 上尤其要小心。
+- [x] **`C` 复制的真机读数**（2026-12-01）
+  把取色复制抽成 `copy_color_now()`，加 `MOON_SHOT_DEMO_COPY_COLOR=x,y`
+  无人值守入口（启动 300ms 后按该点取色、写文本剪贴板、打印一行再退出）。
+  **证据**：`MOON_SHOT_DEMO_BG="/tmp/ms7/Moon Shot.png"
+  MOON_SHOT_DEMO_COPY_COLOR=1200,700` 真跑打印
+  `copied(color) #1E1E5A at 1200,700`，`pbpaste` 读回 `#1E1E5A`；对照底图
+  同点的物理像素 (2400,1400) 恰好也是 `#1E1E5A`——取色→剪贴板这条链两端对上。
+  **边界**：只证了"这条分支写出去的值对"，没证"用户按 C 键能到这条分支"
+  （按键注入仍要辅助功能授权）。
+- [x] **多显示器**（`T440`，2026-12-01）
+  `screen_work_area` 只量主屏那条限制拆掉了，但**不做跨屏拼图**：几块屏缩放不同时
+  （Retina 2x + 1x）"全局物理像素"这个坐标系不存在，一块窗口也只能有一个 backing
+  scale。做法是**光标在哪块屏就盖哪块**，逐像素正确。
+  **新 ABI（三端）**：①`moonui_native_display_list`：`[int32 count]` + 每块
+  `{x, y, w, h 逻辑点, scale_pm, is_main}`（24 字节），全局逻辑坐标、主屏左上原点、
+  y 向下，副屏在左/上时为负；②`moonui_native_mouse_global`：全局逻辑点光标，
+  读不到返回 `INT32_MIN` 哨兵（Wayland 诚实缺席）；③
+  `moonui_native_screen_capture_display(index, x, y, w, h)`：入参是该屏**自己的**
+  物理像素、原点在该屏左上，mac 走 NSScreen → NSScreenNumber → SCK displayID 匹配
+  （两份列表顺序不保证一致，按 ID 找），`sourceRect` 除 scale 后即屏内点坐标。
+  **坐标口径统一（`T440` 修正 `T435`）**：mac 的 `apply_origin` / `pack_frame` /
+  `window_screen_origin` 从"窗口当下所在屏的 visibleFrame"改成**主屏 frame 顶边
+  的全局刻度**——旧口径在副屏 origin≠0 时同一组坐标会被搬走一整条菜单栏，且
+  `display_list` 与 `set_position` 不是一套；整屏摆位随之从 `(0, -off_y)` 变成
+  `(0, 0)`（`T435` 判据重钉，负坐标控制改用 x=-30）。`window_work_area` 的段注
+  同步说明，Core `Window::center` 不受影响（读数与摆位同口径）。
+  **实施例**：`pick_display`（光标命中优先 → `is_main` → 0，全空退回老路径）、
+  `relocate_window_list`（窗口枚举的全局物理 px 按主屏 scale 换算，再搬到所选屏的
+  局部物理 px）、`region_display_px`（选区夹进所选屏、出屏返回零）。
+  `MOON_SHOT_DISPLAY=<下标>` 显式选屏（脚本入口），`MOON_SHOT_DISPLAY_LIST=1`
+  打印枚举 + 光标 + 选中屏后退出。
+  **证据**：mac 真跑副屏（1x，pos (2560,0)）：覆盖窗内容 2560×1440、scale 1；
+  副屏抓屏与 `screencapture -D 2` 逐像素一致（3685923/3686400 非黑，早前一轮的
+  读数；本轮只复跑窗口几何，没重跑像素比对）。主屏 `disp=0` 5120×2880、
+  `pos=(0,0)`；副屏 `disp=1` `pos=(2560,0)`，两次 `MOON_SHOT_SMOKE_MS=900`
+  的 `SMOKE` 行都在 `backends/native-macos` 104/104 同轮内复现。单测 `geom` 69/69
+  （`pick_display` / `display_px_wide|high` / `region_display_px` 含负数与出屏钳位）。
+  **边界**：Windows 的 `mouse_global` 走 `GetCursorPos`（虚拟屏绝对坐标，副屏在
+  左时为负）本机只做了源码级核对；Linux Wayland 的显示器枚举走 GDK4 monitors，
+  本机编不了 GTK4。判据可整段复制，差的是真机环境。
 
 ## 阶段 2：标注工具
 
@@ -245,6 +344,7 @@ X11 明确不做，诚实缺席）。
   **证据**：`moon test` 37/37 里三条（几何与位数自适应、取号规则、命令形状 = 一条 36 点
   多边形 + 一条水平居中的文本）；真跑落盘图里序号 1/2 的数字确实居中在圆内。
   **边界**：数字用系统字体，三端字形不同；判据只在"远离字形"的半径上取样，不咬字形。
+  （当时没有"清零重排"入口，已由 `T456` 补上。）
 - [x] **马赛克**（`T433`）
   `Tool::Mosaic`：拖一块矩形，按块取平均色铺回去。块边长存在 `Annot.width`（默认 12
   逻辑点）。**框架侧新增一条 ABI** `moonui_canvas_read_region(canvas, x, y, w, h, block)`：
@@ -264,10 +364,330 @@ X11 明确不做，诚实缺席）。
   在 C 里把整块区域的像素平均一遍（全屏 5120×2880 约 1400 万像素），拖一个**全屏**马赛克
   时会掉帧——块数上限只限"画多少块"，不限"读多少像素"。要优化就给 ABI 加采样步长，
   或把块色缓存在标注上（会让撤销/重画的内存变重，先不做）。
-- [ ] **裁剪（对已有标注图再裁）**
-- [ ] **样式面板**
-  颜色、粗细、字号；紧凑布局（用户偏好）。现在颜色/线宽写死在 `annot_color` /
-  `annot_width`（红 3pt、高亮 16pt）。
+- [x] **标注选中模型：点选 / 拖动 / 方向键微调 / 删除**（`T452`，2026-12-01）
+  选择工具下，点中一条已提交的标注即选中（`Shot::sel`）：拖动整体平移、方向键
+  1pt（Shift 10pt）微调、Delete/Backspace 删除、Esc 取消选中；选中时画蓝色外框
+  + 四角小块。**优先级**：选区手柄/内部先吃掉点击（拖边框时不会误选内部标注），
+  手柄都没中才做标注命中，再没中则取消选中并开始新框选。
+  命中分两档（`Annot::hit_test`）：线状（直线/箭头/测距/角度/画笔/高亮/括号）按
+  **点到折线距离**判，因为它们包围盒大而笔画只占一条；面状按包围盒加容差。
+  从后往前找第一条命中（后画的压在上面）。
+  历史加了 `remove_at`（按下标删、前移后续条目、清空重做栈）与 `replace_at`
+  （原地替换、不碰重做栈，删条数不变）。
+  **判据**：`annot_wbtest.mbt` 四条（按下标删除后旧下标指向下一条、越界安全、
+  替换不动条数、删除清空重做栈；面状命中按包围盒、斜线点 (90,10) 不中而
+  (50,51) 中、线宽进容差、延长线外侧判出；平移同时改包围盒与 `pts`、零位移恒等、
+  矩形平移尺寸不变）。
+  `moon test --target native examples/moon-shot-native` 123/123。
+  真跑：`MOON_SHOT_DEMO_ANNOT=1 MOON_SHOT_DEMO_SELECT=1` 离屏快照 5120×2880，
+  与无选中基线逐像素比对，新增蓝色像素 3872 个、bbox (1649,992)-(2241,1334)
+  （593×343），即第 2 条（矩形 0.06..0.34 × 0.12..0.40）外扩 3pt 的选中框。
+  **边界**：①撤销/重做不会把"移动"退回去（`replace_at` 不进撤销栈），撤销时
+  只放开选中；②拖拽/微调没有终点夹取，可以把标注推出画布；③不做事后调颜色
+  线宽；④气泡正文不能在选中后改。（③ 的多选/层级缺口已由 `T453` 补上。）
+- [x] **标注多选 / 整组拖动 / 对齐 / 层级**（`T453`，2026-12-01）
+  把 `T452` 的 `sel : Int32?` 换成 `sel : Array[Int32]`（末尾即**主选中项**），
+  `sel_start : Annot?` 换成与 `sel` 一一对应的 `sel_bases : Array[Annot]`。
+  交互：Shift/⌘/Ctrl + 点击 = 加选/减选（再点已选中的那条 = 减掉）；不按修饰键
+  点已选中的一条 = 保留整批并把它升为主选中项（按着组里一条拖就是整组走）。
+  整组拖动把**同一个增量**（当前指针 − 按下时指针）施加到每条上，组内相对位置
+  守恒；方向键/Shift+方向键 1pt/10pt 整批微调；Delete/Backspace 整批删除（**从大
+  到小**删，否则先删小下标会把它后面的旧下标全推偏）。
+  对齐（`align_annots`，纯函数）：`[`/`]` 左齐/右齐，Shift 时 `{`/`}` 上齐/下齐，
+  一律对齐到**选中的公共包围盒**边；`-`/`=` 是水平/垂直居中（对齐到公共框中线）。
+  分布（`distribute_annots`，纯函数）：Shift 的 `_`/`+` 垂直/水平等距分布，两端
+  不动、中间按**中心点**等差落点（按中心而不是按边距：截图标注大小不一，按间隙
+  匀分会让大块挤掉小块）；少于三条时只给状态行提示，不动历史。
+  层级（`History::raise_at`/`lower_at`/`raise_to_front`/`send_to_back`）：
+  PageUp/PageDown 换一层，Shift 时一次置前/置后；只作用于主选中项，下标交换后
+  选中集合同步改指，连按不丢。到头返回 `None`，状态行区分"已在最上层"。
+  选中框：每条描一圈蓝框，只有主选中项带四角小块。
+  **判据**：`annot_wbtest.mbt` 六条（上/下移一格与到头、越界安全；置前/置后保持
+  其余次序；`index_of_i32` 命中/未命中/空数组；对齐六向到公共包围盒边或中线且
+  尺寸不变，少于两条/轴越界原样返回；分布两端不动、中间按中心等差且按原下标
+  回写，三条以下/轴越界原样返回），`moon test --target native
+  examples/moon-shot-native` 128/128。
+  真跑：`MOON_SHOT_DEMO_SELECT=0 / 0,1 / 0,1,2` 三张 5120×2880 离屏快照，
+  相对上一张的**新增蓝色选中像素**依次 3864 / 3712 个，bbox 分别
+  (1649,992)-(2241,1334)（593×343）与 (2345,992)-(2897,1334)（553×343），
+  对应第 2、3 条标注外扩 3pt——说明加选是"多一圈框"而不是替换。
+  **边界**：①`-`/`=` 与 `_`/`+` 只在多选时生效，单选时这几颗键回落为无操作
+  （不与任何工具快捷键冲突）；②多选下的层级只动主选中项，不做"整组置前并保序"；
+  ③对齐/分布/层级同样不进撤销栈（与 `T452` 的移动一致）；④多选没有框选（拖出
+  一片选中范围内的全部），只有点选 + 修饰键累加。（④ 已由 `T455` 补上。）
+- [x] **框选式多选**（`T455`，2026-12-01）
+  `T453` 的边界④（只有点选 + 修饰键累加）现在补上：已有选区和标注时，在空白处
+  按下拖动会起一个**框选**（`Drag::Marquee`），松手把圈住的标注一次算进选中；
+  Shift 按下时并进已有选中，不按则替换。预览框拖动中实时画（半透填充 + 细边）。
+  判据用"包围盒**完全落在框内**"（`annots_in_rect`，纯函数），不是相交——相交式
+  拖一个小框会把半屏的线都选上；空框（宽或高为 0）返回空，拖一下没动不清屏。
+  没有选区或一条标注都没有时保持老语义（拖出新选区）——重画选区会让基于选区
+  坐标画的标注全落到框外。
+  **判据**：`annot_wbtest.mbt` 一条（完全包含才入列、压线不算、返回原下标与历史
+  同序、空框为空、反向拖由 `Rect::new` 归一后结果一致），`moon test --target
+  native examples/moon-shot-native` 129/129。
+  真跑：`MOON_SHOT_DEMO_ANNOT=1` 与再加 `MOON_SHOT_DEMO_MARQUEE=819.2,495.36,
+  1454.08,668.16` 两张 5120×2880 离屏快照逐像素比对：基线图 0 个选中蓝像素，
+  框选图 13867 个，bbox (1637,990)-(2908,1337)；其中矩形标注框 6088 个像素
+  bbox (1645,990)-(2246,1337)、椭圆标注框 5987 个 bbox (2340,990)-(2905,1337)，
+  与两条标注包围盒外扩 3pt 的预期位置吻合；框顶边逐点取样 64/64 命中蓝色。
+  **边界**：①框选只判包围盒（画笔/直线这类线状标注用它们的包围盒，不看笔画
+  实际走哪）；②框选不进撤销栈；③`MOON_SHOT_DEMO_MARQUEE` 只摆预览框与选中集合，
+  **验不了按下/拖动/松手那条鼠标链路**——本机没有辅助功能授权注入不了鼠标，
+  该链路由 `annots_in_rect` 判据 + `Marquee` 分支代码审阅覆盖。
+- [x] **图片分割 / 拼合的应用内入口**（`T460`，2026-12-01）
+  `T446` 把切分与拼接算法做通了，但入口只有环境变量（`MOON_SHOT_SPLIT_OUT`），
+  用户界面上按不到；上游这两个动作都是菜单项（`imageSplittingRequested` /
+  `imageStitchingRequested`）。这一条把入口补进应用内：模态面板 + 段数调节 +
+  一次 Enter 同时"切完落盘"和"拼回一张"。
+  `image.mbt`：`SplitSession { mut open, mut n, mut parts }`（面板态、段数、上次
+  切出的片段）、`split_clamp_n` 夹 2..9、`split_layout(vw,vh)` 出两行格子（绘制与
+  命中同一份几何，与设置/历史面板同口径）、`split_hit` 判行、`split_row_text`
+  出两行提示文案。`main.mbt`：`Shot.split` 字段；`draw_split_panel` 画模态卡片
+  （scrim + `ui.panel_bg` 卡身 + accent 描边，标题「图片分割 / 拼合（Esc 关闭）」
+  贴卡片上沿）；`⌘S`/`Ctrl+S` 开合面板（开时先关设置/历史）；鼠标点击第一行循环
+  段数（9→2）、Esc 关；面板开着时键位整段归它（`+`/`=`/`-`/`_` 调段数、Enter 落盘、
+  Esc 关），不落进工具快捷键；`split_commit` 取与保存同一份源图（有选区就
+  `bake_png` 烧入、没有就整屏那张），`split_png` 切 n 段写成
+  `<保存目录>/MoonShot_<时间>_split-<i>.png`，再把片段 `join_pngs` 拼回一张
+  `_join.png` 并 `record_recent`（切一次顺带验回环，用户也拿到拼好那张）。
+  取证开关：`MOON_SHOT_DEMO_SPLIT=<n>`（开面板定段数）、
+  `MOON_SHOT_DEMO_SPLIT_COMMIT=1`（起手直接走一次落盘，与按 Enter 同一函数）。
+  **判据**：`image_wbtest.mbt`「分割面板：段数夹在 2..9、格子能命中、提示分两行」，
+  **139/139**。
+  真跑：`MOON_SHOT_DEMO_SPLIT=3` 离屏快照（2560×1440）裁中心，卡片两行文字与标题
+  清晰可读、第一行显示「切分 3 段（点击 + / - 调整）· Enter 按此段数切分」；
+  `MOON_SHOT_DEMO_BG=<2560×1440 png> MOON_SHOT_DEMO_REGION=1
+  MOON_SHOT_DEMO_SPLIT=4 MOON_SHOT_DEMO_SPLIT_COMMIT=1` 真跑落盘：读数为
+  `SPLIT n=4 parts=4 src=1024x576`，磁盘上 4 张各 1024×144（源高 576 四等分）、
+  `_join.png` 1024×576（与源同高），且 `RECENT add` 记了一条。
+  **边界**：①只做纵向切（上游另有横向）；②面板没有"拼合已有文件"独立入口——
+  拼合是切分的附带产物（同一批片段首尾相接通），要拼别处的图仍走
+  `MOON_SHOT_SPLIT_OUT`；③底图不是 PNG 或选区落在图外时，`bake_png` 返回空，
+  状态栏报「没有可切的图」并打印 `SPLIT_NO_SRC`（真跑撞到过：拿 200×300 的图配
+  2560×1440 的演示选区就是这条）。
+- [x] **文字字号档**（`T459`，2026-12-01）
+  上游文字工具带"排版设置"，其中最影响观感的一档是**字号**；`T434` 落文字时
+  字号写死 18pt（`TEXT_FONT`），用户没法让一行批注当标题。这里补字号档；其余
+  排版项（对齐/换行/字重）仍缺，见 `PARITY.md` 的口径。
+  `annot.mbt`：`text_fonts()` = `[14, 18, 24, 32]`、`text_font_default()` = 1
+  （18pt，与 `TEXT_FONT` 同值）；`TextEdit` 多一个 `size` 字段（会话开始那一刻
+  定死——编辑中再改字号会让已打的那截和后头的字两个大小），`TextEdit::new` 收
+  四参，`to_annot` 把 `size` 写进 `Annot.width`（绘制与烧入本来就读
+  `Annot.width`，两链不用改）。`style_layout` 下排格子数取线宽表与字号表里
+  **长**的那个——文字工具下同一排画字号档，第 4 格 32pt 不能没有格子。
+  `main.mbt`：`Shot.style_font` 与 `style_width` 分开存（切走再切回，线宽档不被
+  字号覆盖）；`styled_font(st)` 夹下标后查表；`styled_width` 的 `Tool::Text`
+  分支改读它；样式面板 `Tool::Text` 时下排画四档 "A"（按比例 0.62、上限 19px，
+  **不**都夹成同一上限——24 与 32 若一样大就分不出档），高亮选中档并写
+  `style_font`；`text_start` 用当前档算 IME 代理的 `font_px`/`line_px`；
+  `draw_text_edit` 用 `e.size`。取证开关 `MOON_SHOT_DEMO_FONT=<0..3>`。
+  **判据**：`annot_wbtest.mbt` 三条（字号表四档严格递增且默认档 = `TEXT_FONT`、
+  会话把 32pt 带进 `Annot.width` 且包围盒高度按它估、下排格位覆盖字号表长度），
+  **138/138**。
+  真跑：`MOON_SHOT_DEMO_TOOL=t MOON_SHOT_DEMO_FONT=3` 5120×2880 离屏快照裁样式
+  面板：下排四格从左到右 "A" 由小到大（14/18/24/32 等比示意），选中框落在
+  **最右一格**（下标 3），颜色排与工具条高亮不受影响。
+  **边界**：①只有字号一档，没有对齐/换行/字重/斜体（上游"排版设置"是全景，
+  这里只补最影响读图的一档）；②字号档不写进设置文件（`T442` 的存/读仍只管
+  颜色/线宽/主题/保存目录），重启回默认 18pt；③编辑中不能再改字号，要改就
+  Esc 重开一段。
+- [x] **画笔式马赛克**（`T458`，2026-12-01）
+  上游 `brushFilter` 的收口：拿笔在敏感内容上涂，只盖**笔画扫过**的格，而不像
+  `T433` 的矩形马赛克那样盖满一个框。`Tool::MosaicBrush`（工具条第 9 格，标签
+  「涂抹」，热键 `k`），与矩形马赛克共用块算法与块色来源，差别只在"哪些格"。
+  `mosaic_brush_cells(pts, radius, block, iw, ih)`（纯函数）：按全局网格切格，
+  每个采样点把半径方框内的格标上，最后**按行序**输出（输出顺序即重放顺序，两条
+  渲染链吃同一份数组，不用再排序）；越界采样夹回图内，空笔画/非法块长返回空表。
+  `mosaic_cell_rgb(src, x, y, w, h)`：一个格一次 `canvas_read_region`（block 取
+  格长边），拿块平均色。`map_points_frac` 保住双精度坐标（`map_points` 是整型，
+  会把亚像素采样点吃掉）。预览与烧入两条臂同名同参，烧入仍从**只有底图**的画布
+  取色。
+  **判据**：`annot_wbtest.mbt` 一条（水平笔画只盖行 4..5、列 0..9，格对齐 10px
+  全局网格，重复采样格数不变，越界采样不产出图外格，空/非法输入返回空）、
+  `bake_wbtest.mbt` 一条（竖条纹底图：只有第 0 列块被盖，块内平均 0x6A6A6A；
+  右半边原样），**135/135**。
+  真跑：`MOON_SHOT_DEMO_ANNOT=1` + 纹理底图落盘 15 条标注，读出涂抹带的行：
+  y=550 一行 20 个连续 24px 同色块、列起点 72/96/120…（块对齐全局网格），
+  x=307 竖向连续 24 行同色（块高 24）——块状像素化肉眼可见；再对同一底图**不带
+  标注**存一张，同一行 0 个 ≥12px 的平直列（底图本身是连续渐变，不存在自然
+  生长出来的块），差异是涂抹带独有。
+  **边界**：①没有"橡皮擦"——预览层的底图是原生 Image 控件，不在 `DrawList` 里，
+  涂掉的格回不去；要做非破坏性橡皮擦得让后端把底图也画进 `DrawList`（新 ABI）。
+  ②块边长固定 12pt×scale；`Annot.width` 在这里是笔刷半径（默认 14pt），不读
+  样式面板的线宽档。③一格是覆盖笔刷方框，不是圆形笔尖：笔画端点会是方的。
+- [x] **截图历史**（`T457`，2026-12-01）
+  上游 `screenshotHistory*` 一族里最实的一块是"历史列表 + 历史再编辑"。这里不建
+  数据库、不扫目录：历史就是**一份索引文件**，每存一张追加一行（上限 50），每行
+  `stamp<TAB>w<TAB>h<TAB>绝对路径`。理由是只用现成的 `Fs::read_text` /
+  `write_text_atomic`，零新 ABI，也不依赖目录行走（`Fs::walk` 在 example 里没注入，
+  恒返回空）；索引坏掉最多丢历史，丢不了图。
+  `recent.mbt`（纯策略）：`RecentEntry`、`RECENT_CAP`、`to_line` / `recent_parse`
+  （坏行跳过而不是整份作废；路径里理论上还能有制表符时从第 4 段起拼回）/
+  `recent_to_text`、`recent_add`（最新在最前、同路径去重、超上限从尾部裁）、
+  `recent_layout`（居中卡，每行 40pt，最多 8 行，条数少时收缩）、`recent_hit`
+  （画与判共用一份坐标）、`recent_row_label`（`#n stamp WxH 文件名`，只留文件名、
+  过长截断带 `…`）。
+  `main.mbt`：保存成功后 `record_recent` 记一条（烧入 / 窗口抓取 / 原始回退三条
+  分支都调，同一张图重存不产生两条）；`I` 键开关面板（与设置面板互斥，开一个先关
+  另一个）；点一行 → `read_bytes` → `load_image` 换回底图继续编辑；Esc / 点面板外
+  关闭。
+  **判据**：`recent_wbtest.mbt` 三条（往返含空格/中文路径与坏行宽容、插入去重与
+  截断、布局/命中/行标签），**133/133**。
+  真跑：`MOON_SHOT_AUTOSAVE_MS` 两次保存 → `RECENT add n=1` / `n=2`，索引文件两行、
+  最新在前（`17-47-12` 在 `17-47-05` 之上）；`MOON_SHOT_DEMO_RECENT=3` 离屏快照
+  2560×1440 核对面板：三行标签 `#1/#2/#3 时间 2560×1440 文件名`、标题与 scrim；
+  `MOON_SHOT_DEMO_RECENT_CLICK=0` 打印 `RECENT_CLICK row=0 -> …png`，面板关闭、
+  底图换成历史那张（尺寸徽标与选区随之按新图重算）。
+  **边界**：①历史只记"本应用保存过的"（不扫目录、不认用户手动拷进来的图）；②上限
+  50 条，超了从最老的丢起；③面板只画最近 8 条，更多时卡片脚注写总数；④索引文件
+  路径可用 `MOON_SHOT_RECENT` 覆盖，默认 `~/.moon-shot-recent`。
+- [x] **序号清零重排**（`T456`，2026-12-01）
+  上游序号工具有"归零重排"。`next_number` 的口径是"最大值 + 1、已盖下的不重排"
+  （撤销中间一条不该让后面全改号），两条口径互斥，所以重排必须**用户主动**
+  触发：裸键 `0`（不占任何工具快捷键）。
+  `History::renumber_from_zero`（纯函数）：只扫 `done`、按历史顺序给序号重编
+  1,2,3…，其余标注一律不碰；圆心不动（由旧包围盒中心还原），包围盒与 `width`
+  按新位数重算（`badge_radius`：一位 12 / 两位 13.5 / 三位 15）——换号不换半径
+  会出现"11 顶满圆"或"2 缩在小弹壳里"。不碰 `undone`：那是撤掉的标注，改它
+  会让一次重做冒出一个突兀的号。返回重排条数，零序号时状态行说"没有序号可重排"
+  而不是静默成功。
+  **判据**：`annot_wbtest.mbt` 一条（5/9 两条序号重排后变 1/2、圆心与两轴中心和
+  保持、半径按位数、非序号标注的类型/坐标/编号不动、重排后 `next_number` 从
+  新最大值继续为 3、零序号返回 0 且不动历史），**130/130**。
+  真跑：`MOON_SHOT_DEMO_RENUMBER=0`（把两条序号改成 7 / 9 造出空洞）与
+  `=1`（空洞 + 重排）两张 5120×2880 离屏快照逐像素比对——5202 个差异像素
+  **全部**落在两处：状态行文字 4775 个、两个序号圆 194+233 个，圆外 0 个；
+  7→1 的挖空从 30 个白像素降到 19 个、9→2 从 45 降到 39（数字形状变了，圆的
+  外轮廓逐行一致）。两次同参数重跑 diff=0，排除渲染抖动。
+  **边界**：①只重排序号，不重排/不改其他标注；②不进撤销栈（与 `T452`/`T453`
+  的移动、对齐同一条）；③`0` 键只在设置面板关闭时生效，输入文字时不受影响。
+  **顺带**：`MOON_SHOT_DEMO_RENUMBER` 演示钩子只走 `renumber_from_zero` 这条
+  纯函数链，`0` 键本身的按键分发仍靠代码审阅覆盖（本机无辅助功能授权）。
+- [x] **气泡**（`T451`，2026-12-01）
+  `Tool::SpeechBubble`（热键 `W`，工具条第 15 格）：拖出气泡框，松手后自动进入
+  文字输入，回车落章。框是**云朵轮廓**（四条边各按 2r 节距布圆心、每个圆心画
+  半圈凸弧，角上是 3/4 圈），左下挂一个三角尾巴，正文在框内垂直居中。
+  白底 `0xFFFFFF` + 深灰描边 `0x2F3A4A`，正文 `0x1B2431`（不跟样式面板走：
+  气泡的语义是"白底黑字"，染成红字反而看不清）。
+  几何抽成四个纯函数：`bubble_bump`（鼓包半径 = 0.16×短边，夹 7..16pt）、
+  `bubble_outline`（闭合折线；宽或高 < 2r 时返回空——半圆圆心重叠会糊成圆饼）、
+  `bubble_tail`（两基点 + 外伸尖角，尺寸随框高夹取）、
+  `bubble_text_anchor`（框够高时垂直居中，不够高时贴顶 + pad）。
+  **判据**：`annot_wbtest.mbt` 三条（鼓包半径两档夹取、轮廓点全在框外 2r 内、
+  尾巴尖在框下方且横向在两基点之间、30pt 小框半径夹到 7、8pt 框返回空轮廓、
+  正文锚点居中/贴顶两档；空气泡不成立、框太小不成立；命令形状 = 2 条
+  FillPolygon + N 条关合描边 + 1 条正文，颜色逐条钉），`bake_wbtest.mbt` 一条
+  （物理像素：框内是大面积白、框外仍是原底图色）。
+  `moon test --target native examples/moon-shot-native` 119/119。
+  真跑：`MOON_SHOT_DEMO_ANNOT=1` 落盘 14 条标注，1024×576 图里选区右上
+  纯白像素 22967 个，bbox (666,13)-(972,106)，与演示坐标 `0.66..0.94 /
+  0.04..0.16` 的 306×93 块吻合。
+  **边界**：正文单行（无换行排版、框不会随字数长大）；尾巴位置固定左下，
+  不能指向上/右；框画完不能再调大小。
+- [x] **角度**（`T450`，2026-12-01）
+  `Tool::Angle`（热键 `G`，工具条第 14 格）：拖两点，顶点是按下点，画一条拖拽射线
+  + 一条**水平向右**的参考射线 + 中间一段圆弧 + 角平分线外侧的读数（`"53.1°"`）。
+  默认紫色 `0x8E7CF0`（与测距青、括号琥珀互不混淆），线宽走档位。
+  几何抽成三个纯函数：`angle_deg`（`atan2` 取绝对值夹到 0..180，朝左拖报 180 而不是
+  `-180`）、`angle_label`（一位小数带 `°`，负值夹 0、超 180 夹 180）、
+  `angle_geometry`（参考射线端点 = 顶点 + 射线长度沿 +x；弧半径 `min(28, 0.35×长度)`
+  封顶——不封顶时长射线上能到上百 pt 把画面糊掉；弧按每 2° 一段采样，零长度返回空弧）。
+  **判据**：`annot_wbtest.mbt` 两条（3-4-5 锐角 53.13°、朝上 90°、朝左 180°、朝左下
+  135°、读数四种格式、参考射线恒 +x 且长度随拖动、向左拖参考射线不反向、弧半径不超 28、
+  弧末点方向等于射线方向、读数在弧外、零长度空弧、<3pt 不成立；命令形状 = 2 条射线
+  + 26 段弧 + 1 条读数共 29 条），`bake_wbtest.mbt` 一条（物理像素：参考射线、拖拽
+  射线中点、弧上一点都是紫色，角外像素不变）。
+  `moon test --target native examples/moon-shot-native` 115/115。
+  真跑：`MOON_SHOT_DEMO_ANNOT=1` 落盘 13 条标注，2048×1152 图里紫色像素 3604 个，
+  bbox (1516,712)-(1927,899)：水平跨度 411px（参考射线）、竖直跨度 187px，与
+  演示坐标 `0.74..0.92 / 0.62..0.78` 的 26.6° 夹角一致。
+  **边界**：参考射线固定水平向右（上游可拖第二条射线决定朝向）；读数始终是 0..180 的
+  锐/钝角，不区分"内侧/外侧角"；不能事后调角度。
+- [x] **括号**（`T449`，2026-12-01）
+  `Tool::Bracket`（热键 `B`，工具条第 13 格）：包围盒高 >= 宽时在左侧画竖花括号
+  （开口朝右扣住内容），否则在顶侧画横花括号（开口朝下）。形状是两段 `sin`/`cos`
+  对称弧拼成的折线，每半 12 段；伸出深度 `bracket_depth = 线宽×2` 夹在 6..24pt。
+  退化（两边都为 0）返回空——画出来只会是叠在同一点的一堆线段。
+  **判据**：`annot_wbtest.mbt` 两条（竖/横方向选择、两端贴住包围盒角、中点
+  外伸 `depth`、所有点不越过内容边界、零尺寸返回空、深度夹取、<3pt 不成立；
+  命令形状 = 24 条线段且第一段起点在包围盒左上角）；
+  `moon test --target native examples/moon-shot-native` 112/112。
+  真跑：`MOON_SHOT_DEMO_ANNOT=1 MOON_SHOT_DEMO_TOOL=b` 落盘 12 条标注，
+  2048×1070 图里琥珀色像素 x=82..612 / y=620..636（横括号），与演示坐标
+  `0.04..0.30 / 0.55` 起、深度约 0.03 高一致。
+  **边界**：只有单层花括号（上游还有双层/方括号），不能调开口大小；
+  也不能像"选中后拉括号"那样事后调整。
+- [x] **测距**（`T448`，2026-12-01）
+  `Tool::Measure`（热键 `D`，工具条第 12 格）：拖两点量距离，画一条主线 + 两端
+  垂直刻度 + 中点读数（`measure_label` → `"123.4 px"`）。默认青色 `0x32ADE6`
+  （红黄在深浅底图上都容易混），线宽走档位，读数字号 `MEASURE_FONT=14`。
+  几何抽成三个纯函数：`measure_length`（端点距离）、`measure_ticks`（两端各一条
+  ±6pt 的法向短横，零长度返回空——除 0 会得到 NaN，画出来是看不见的命令）、
+  `measure_label_anchor`（中点沿法向偏 14pt，返回到文本左上角，宽度由调用方按
+  自己的字体度量减一半——预览与烧入字体不同，锚点吃中心会两边错位）。
+  **判据**：`annot_wbtest.mbt` 两条（3-4-5 距离、读数格式化 0/12/12.34/12.36/
+  负数、水平线刻度竖直且两端各 6pt、竖直线刻度水平、零长度无刻度、锚点在中点
+  上方；命令形状 = 3 条线 + 1 条文本，<3pt 不成立）；`bake_wbtest.mbt` 一条
+  （真画布：主线物理坐标、起点刻度、线外未染）。`moon test --target native
+  examples/moon-shot-native` 110/110。
+  真跑：`MOON_SHOT_DEMO_ANNOT=1 MOON_SHOT_DEMO_TOOL=d` 落盘 11 条标注，
+  1024×576 图里青色像素 x=122..880、y=500..523（读数在线上方），与
+  `0.12..0.86 / 0.90` 的演示坐标一致。
+  **边界**：只量直线距离（无角度/面积）；读数固定 px，不换算物理单位（截图上
+  没有可靠 DPI）；没有"拖动已落下的测距线"——那要选中模型。
+- [x] **聚光灯**（`T447`，2026-12-01）
+  `Tool::Spotlight`（热键 `S`）：在选区内拖一块"洞"，洞外整张图压暗。
+  **没有用"半透明大矩形挖洞"**：`fill_polygon` 没有带洞多边形，画布也没有混合
+  模式；等价做法是把"外框减洞"拆成**上/下/左/右四块**（`spotlight_bands`），
+  四块互不重叠也不留缝，洞本身一格不碰。压暗浓度是常量
+  `spotlight_alpha()=176`（约 69%），不跟样式面板走，线宽排对它置灰。
+  预览（`draw_annot`）与烧入（`draw_baked`）用同一份 `spotlight_bands`，只是
+  一个吃逻辑点一个吃物理像素——**分叉点只在取整**：烧入四舍五入到物理像素，
+  截断会让洞右边/下边各少一格，压暗块与亮洞之间出现 1px 暗线。
+  **判据**：`annot_wbtest.mbt` 两条（四块面积守恒 = 整块−洞、逐对求交面积为 0、
+  洞内采样点零覆盖、洞外四点各被覆盖一次、洞占满整块时返回空；命令形状 =
+  四条半透明黑 `FillRect` 且洞 <3pt 不成立）；`bake_wbtest.mbt` 一条
+  （真画布：洞外变暗但不是纯黑、洞内上下两半原样、洞左右边界各差一格可判）。
+  `moon test --target native examples/moon-shot-native` 107/107。
+  **边界**：只压暗整张截图范围（不做"只压暗选区外一圈"的柔化/羽化）；洞是
+  矩形，不支持椭圆/多边形洞；不支持事后再调浓度。
+- [x] **裁剪（对已有标注图再裁）**（`T432`，2026-12-01）
+  `⌘O` 打开一张 PNG 换底图，之后选区 / 手柄 / 标注 / 保存 / 复制全部沿用原链路
+  ——换掉的是 `Shot` 里同一组字段（`image` / `full` / `img` / `iw` / `ih` /
+  `scale`），**不存在第二套像素账**。没有单独的"裁剪模式"：对已有标注图再裁
+  就是"打开它、框一块、Enter"。
+  **换算口径（这次真正的地基）**：`Image` 控件按 `Contain` 等比铺满视口，所以
+  换图之后「逻辑点 → 图像素」是 `iw / 视口宽`，不是屏幕倍率。沿用屏幕 `scale`
+  会让取色/标注/烧入整块偏出画面（第一次真跑落盘了 2048×1152 整屏而不是裁块）。
+  抽成纯函数 `fit_scale`，退化输入退回 1.0。
+  **回落的边界**：`from_capture` 标记底图来源。换过底图之后"藏窗重抓屏幕"那条
+  回落**不准走**（重抓拿到的是桌面，不是用户打开的图），直接如实报
+  `保存失败（这张图没有可重抓的屏幕内容）`。
+  **只认 PNG**：宽高按 IHDR 固定偏移读，非 PNG 会在门口被 `is_png` 挡住并保持
+  原底图（真跑时一段 24 字节文本曾被读成 `774778414×774778414` 并"成功换图"）。
+  **判据**：`moon test --target native examples/moon-shot-native` **54/54**
+  （新增 `fit_scale` 与 `is_png` 两条）；
+  `MOON_SHOT_DEMO_OPEN=1024×516.png MOON_SHOT_DEMO_REGION=1 MOON_SHOT_AUTOSAVE_MS=1200`
+  → `saved(baked) 7017B ... `，落盘 409×230，与源图对应块**全像素逐点相同**
+  （94070/94070）；带标注跑 → 12842B / 409×230，与无标注版本有 377 个采样点不同；
+  连裁三轮 1024×516 → 409×230 → 163×92 → 65×36，每轮都是 `saved(baked)`；
+  `MOON_SHOT_NO_BAKE=1` → `save_failed(no_recapture)`，不落盘、不重抓。
+  **边界**：①「打开」走的是原生面板 + `MOON_SHOT_DEMO_OPEN` 预置，本机没有
+  辅助功能授权，`⌘O` 的**键盘注入**本身没验（同 `C` 那条）；②只有 PNG，JPEG /
+  WebP 要另解码；③换图不保留原标注（`History` 清空），"在已烧标注的图上继续
+  加标注"需要另设前提。
+- [x] **样式面板**（`T427`，2026-12-01）
+  八个颜色（红/橙/黄/绿/蓝/紫/黑/白）+ 四档线宽（2/3/5/8pt），两排紧凑格子
+  右对齐贴在工具条上方，选中的那格套白环；只在标注工具下出现（选择工具没有
+  可画的形状，摆着反而误导）。文本工具的字号仍是 `TEXT_FONT`，马赛克/序号/
+  高亮用各自固定的粗细（面板里那排线宽对它们置灰，不骗人）。
+  **判据与负控制**：`annot_wbtest.mbt` 三条（每格命中自己且颜色/线宽分两排、
+  面板外不命中 / 窄视口放弃绘制、默认下标 = 红的 3pt），
+  `moon test --target native examples/moon-shot-native` **52/52**；
+  `MOON_SHOT_DEMO_TOOL=m` 的真窗速照里能看到八格 + 白环 + 四根线宽条。
+  **边界**：字号还没开放可调（面板里没有"字号"那排），因为文字工具的量宽与
+  烧入都以 `TEXT_FONT` 为口径，开放字号要同时改这两处，单独立项。
 - [x] **标注烧入保存的 PNG**（`T430`，2026-11-30）
   保存链路改成：在启动那张画布上**重放标注** → 按选区裁出来 → 导出 PNG。不再
   藏窗、不再重抓屏幕，所以锁屏 / 别的全屏应用 / 慢合成器都不影响结果，落盘的
@@ -414,31 +834,294 @@ X11 明确不做，诚实缺席）。
   两者都落 `~/Desktop/moonui-shot.png`，900ms 后退出。
   **证据边界**：本机真跑过两条路（`saved(baked)` / `saved(raw)` 两行读数），但
   **文件名固定、不覆盖确认**。
-- [ ] **文件名带时间戳 + 保存目录可选**
-- [ ] **复制图片到剪贴板**
-  需要新 ABI `moonui_native_clipboard_set_image(png, len)`：mac `NSPasteboardTypePNG`、
-  Windows `CF_DIB`（PNG→DIB）、Linux GTK4 `gtk_clipboard_set_texture`。
-- [ ] **贴图置顶（pin）**
-  独立无边框置顶窗显示截图；拖动、缩放、关闭；多张贴图管理。层级已有
-  `window_set_level`；"无边框 + 无阴影"的窗口形态 `T435` 已落
-  （`window_set_frameless` + 读回四位），缺的只剩贴图窗本身的交互。
+- [x] **文件名带时间戳 + 保存目录可选**（`T432`，2026-12-01）
+  文件名 `MoonShot_YYYY-MM-DD_HH-MM-SS.png`；目录取 `MOON_SHOT_SAVE_DIR`，
+  没设就落 `~/Desktop`（无 HOME 时退到系统临时目录）。路径分隔符按平台
+  （HOME 缺席而 USERPROFILE 在场 = Windows）。
+  **证据**：真跑 `MOON_SHOT_SAVE_DIR=/tmp/ms-save` 落出
+  `/tmp/ms-save/MoonShot_2026-12-01_07-57-57.png`。
+  **边界**：没有图形化选目录（面板那条单独立项，见阶段 4「设置面板」）。
+- [x] **复制图片到剪贴板**（`T432`，2026-12-01）
+  新 ABI `moonui_native_clipboard_set_png(png, len)`，码表 0 成功 / -1 拿不到
+  剪贴板 / -2 拿住了没写进去（PNG 解不开也这档）/ -3 本平台没接。
+  mac `NSPasteboardTypePNG`；Windows 复用已有 WIC 解码 → `GetDIBits` 转 24bpp
+  自底向上 `CF_DIB`（剪贴板没有公认的 `CF_PNG`，画图/微信/QQ 只认 DIB）；
+  Linux 走 `gdk_texture_new_from_bytes` + `gdk_clipboard_set_texture`。
+  键位 **Shift+Enter**：裸 Enter 仍是存盘（存盘是默认动作，不能反过来）。
+  保存与复制共用 `bake_target`（同一份像素），两条路各烧一遍迟早一条带标注
+  一条不带。
+  **证据**：本机真跑（锁屏也成立，路径是离屏烧入）
+  `copied(png) 104998B annots=9 region=true`；随后 `osascript -e 'clipboard
+  info'` 读到 `«class PNGf», 104998`，把这份 PNGf 抽出来存盘是 2048×1152——
+  **与真截图同形**（锁屏 + 磁盘底图那次的图就是这张，字节数与读数一致）。
+  门禁：`abi-symbols.sh` 277/277 三端全有定义、`abi-coverage.js` 三列按新
+  实现 `--update` 后绿（mac real 277 / win real 271 / linux impl 169）、
+  mingw 交叉编译通过、`mock-gtk-check.sh` 688 项全绿、gtk4-sysroot-check 通过、
+  `moon test --target native examples/moon-shot-native` 52/52。
+  **边界**：mac 以外没有真机读数（Windows 的 WIC/DIB 与 Linux 的 GdkTexture
+  只有编译级证据）；`MOON_SHOT_AUTOSAVE_COPY=1` 是给取证用的无人值守入口。
+- [x] **贴图置顶（pin）**（`T439`，2026-12-01）
+  独立无边框置顶窗显示截图；拖动、缩放、关闭；多张贴图管理。层级用既有的
+  `window_set_level(1)`（mac `NSFloating`；参考图不该盖菜单栏，覆盖窗是 2）；
+  无边框用 `T435` 的 `set_frameless`，拖动用 `set_drag_band(窗高)`（mac 点开
+  `movableByWindowBackground`）。
+  **图走原生 `Widget::image`（`Contain`），覆盖层只画边框与提示**：第一版拿
+  `DrawList::image` 铺图，真跑快照整张上下颠倒——那条在 mac 上是 y 反的
+  （`T410` 契约），已改成与底图同一条路。
+  交互：滚轮每格 ±10%（`pin_zoom`，保比例/两轴夹/下限 32）、Esc 与双击关窗、
+  连钉按 24pt 级联（`pin_cascade`）。键位 `p`/`P`，**必须排在 `tool_by_key`
+  前面**（`p` 是画笔），与上游 snow-shot 同一颗键。
+  **判据**：`pin_wbtest.mbt` 5 条纯计算（尺寸/落点/缩放/Contain/级联）+
+  1 条形态（覆盖层不画位图），`moon test` 61/61；负控制往覆盖层塞
+  `dl.image(...)` 当场红 `1 != 0`。
+  **真跑（mac，解锁）**：`MOON_SHOT_DEMO_PIN=2`（配 `MOON_SHOT_SNAP_DIR`）
+  打印 `PIN #1/#2 size=2560x1440 at=(0,0) bits=15 movable=1 band=2880`、
+  `PIN_TOTAL 2`；`views.txt` 里贴图窗是 `NSImageView + MoonuiCustomView`，
+  快照图正立。
+  **边界**：①Linux GTK 的 `set_window_drag_band` 是空操作桩——贴图窗在
+  Linux 上拖不动（待 Linux 真机补，与 `T437` 的 movable 同一处）；②Windows
+  的拖动带只在无标题窗下被认，真机行为待验；③mac 的用户边缘缩放被 `T437`
+  否决，缩放只走滚轮（程序化 `set_size`）；④层级 1 的"真的压在普通窗上"
+  没有自动化读数，靠人看；⑤`MOON_SHOT_DEMO_PIN` 只证"窗开出来、形态对、
+  图正立"，按键 `P` 本身仍要辅助功能授权（与其它键位同一条边界）。
+- [x] **贴图窗管理页**（`T461`，2026-12-01）
+  `T439` 之后贴图能钉、能拖、能滚轮缩放，但钉了几张以后**没有总览**：不知道
+  哪张在哪，也没法把某张提到最前或关掉——只能一张张去点窗。上游有贴图窗
+  管理页，这一条补上，**零新 ABI**（窗位置读既有 `native_window_position`，
+  置顶用 `window_set_level(1)`）。
+  `pin.mbt`：`PIN_ROWS_VISIBLE=8`、`pinmgr_layout(vw,vh,n)` 出每行格子（画与
+  命中同一份几何，与设置/历史/分割面板同口径）、`pinmgr_hit` 判行、
+  `pinmgr_is_close` 只在行右端 40pt 算「×」、`pinmgr_row_text` 出
+  `#序号 · 宽×高 · @ (x, y)`。
+  `main.mbt`：`Shot.pinmgr_open` / `pin_rows`；`sync_pin_rows` 逐张读真实窗
+  位置；`draw_pinmgr_panel` 画模态卡片（scrim + `ui.panel_bg` + accent 描边，
+  标题「贴图窗管理 · 点一行提到最前 · 点 × 关闭（Esc / ⌘P 关闭）」），空态提示
+  「还没有贴图（P 钉一张）」，超 8 张提示「还有 N 张未列出（先关掉几张贴图）」；
+  `⌘P`/`Ctrl+P` 开合（开时先关设置/历史/分割），点行 → `show()` +
+  `set_level(1)` + 重读行、点 × → `forget_pin` + `close()`、点卡片外或 Esc 关。
+  取证开关：`MOON_SHOT_DEMO_PINMGR=1`（启动即开面板）。
+  **判据**：`pin_wbtest.mbt`「管理页行格与命中同源，关闭列在右端」——行高 40、
+  每行中心命中自己、行外不命中、右端 40pt 内才算 ×（行内偏左不算、越界下标
+  不算关闭）、20 张也最多列 8 行、行文案带序号/尺寸/落点，**140/140**。
+  真跑（mac，解锁）：`MOON_SHOT_DEMO_BG=<1600×1000 png>
+  MOON_SHOT_DEMO_REGION=800,450 MOON_SHOT_DEMO_PIN=3 MOON_SHOT_DEMO_PINMGR=1
+  MOON_SHOT_SNAP_DIR=…` → `PINMGR open=true rows=3 live=3`，三行读数
+  `#1 · 32×68 · @ (1536, 866)` / `#2 · 32×68 · @ (1584, 914)` /
+  `#3 · 32×68 · @ (1632, 960)` 与 `PIN #n at=(…)` 逐字一致（面板行读的就是
+  窗的实际位置，不是缓存）；离屏快照中心裁切，卡片三行、每行右侧 ×、标题一行
+  全清晰可读。
+  **边界**：①本机注入不了 `⌘P`，键位与鼠标那条链路靠代码审阅（与其它键位同
+  一条边界），`MOON_SHOT_DEMO_PINMGR` 只证"面板画得对、行读数取自真实窗"；
+  ②超过 8 张不滚动，超出部分只提示张数；③管理页只管"提到最前"和"关闭"，
+  不做贴图编辑（另立 `T462`）；④Linux 上 `set_window_drag_band` 仍是空操作桩
+  （本条目边界①），管理页的"提到最前"不受影响。
 - [ ] **拖拽输出**
   把结果图拖到其他应用（`on_file_drop` 是入向；出向要新 ABI）。
+  **阻塞**：缺出向注入 ABI（`NSDraggingSession` / `DoDragDrop` 两头都要新入口），
+  不是补一段 UI 能收的。
+- [ ] **贴图编辑**（`T462`，2026-12-01 记）
+  上游贴图窗里的图还能继续标注、再复制/保存。现在贴图窗（`T439`/`T461`）只是
+  `NSImageView` 显示一张已烧好的 PNG，窗口侧没有画布也没有历史——要做就得把
+  贴图窗升级成一只带 `Canvas` + `History` 的迷你 session（`pin.mbt` 里没有
+  任何绘制/历史字段）。
+  **阻塞**：无外部阻塞，是工作量与取舍问题——一枚贴图窗等于把主窗那套标注
+  层层复制一遍；先把接口面（工具栏/保存/复制/关闭）想清楚再动。
+- [ ] **文字排版：对齐 / 换行 / 字重 / 斜体**（`T463`，2026-12-01 记）
+  `T459` 只补了字号档。`DrawList::text` 只有 `bold` 一个样式参，没有对齐、
+  没有自动换行、没有斜体；`Annot::text` 也只存一行正文与一个字号
+  （`width` 复用为字号）。补法：`Annot` 加 `mut align`/`mut wrap_w`，
+  绘制端按 `measure_text` 逐行排；斜体需要后端新增 `italic` 参（`adapter.h`
+  的 `moonui_canvas_draw_text` 一串要跟着加）。
+  **阻塞**：斜体一项要动 ABI（三端 C 各加一条），其余三项零新 ABI 可做。
+- [ ] **录屏：应用内开始/停止 + 裁剪**（`T464`，2026-12-01 记）
+  `T445` 打通了"帧 → GIF/APNG"，但录制仍靠环境变量（`MOON_SHOT_REC_*`）：
+  应用内没有开始/停止按钮、没有录制中提示，也不能只录选区。
+  补法：`R` 起停一个 `RecSession`（复用 `ScrollSession` 那种"ticker 抓帧 +
+  状态栏计时"的形态），停止时按当前选区 `slice_png` 再编码；音频与摄像头
+  仍缺（要新 ABI 拿 `AVCaptureDevice` / WASAPI），不在这条里。
+  **阻塞**：本条本身零新 ABI，可直接做。
+- [ ] **快捷键可配置 + 冲突检测**（`T465`，2026-12-01 记）
+  设置面板（`T442`）只有颜色/线宽/主题/保存目录；`tool_by_key` 与全局热键
+  都是写死的表。补法：把"键 → 动作"抽成 `KeyMap`（默认表 + 存档覆盖），
+  设置面板加一页逐条改键，改的时候扫冲突。
+  **阻塞**：本条零新 ABI；改键要接"按键捕获"，本机注入不了按键，只能靠
+  `MOON_SHOT_DEMO_KEYMAP` 这类开关验解析与冲突检测，真按仍要辅助功能授权。
 
 ## 阶段 4：进阶（上游有、本轮不做）
 
-- [ ] **滚动长截图**
-  连续抓屏 + 重叠区匹配拼接（上游用 ORB / 相位相关）。纯 MoonBit 可行性待评估。
+- [x] **滚动长截图：匹配与拼接链**（`T444`，2026-12-01）
+  `scroll.mbt`：逐行签名（32 列灰度 `(3r+6g+b)/10`，一行 32 个 Int，比整帧
+  像素少三个数量级）→ `find_overlap` 从最大重叠往小试、命中区间必须"有结构"
+  （`region_informative`：相邻行差 > `scroll_tol()=10`）→ `stitch_plan` 出落点
+  （重叠接 = 上帧顶 + 上帧高 - 重叠；整帧相同算重复并跳过；无重叠直接接并计
+  接缝；超 `scroll_max_height()=12000` 整帧丢弃）→ `stitch_png` 用现成的
+  `canvas_draw_image_upright` / `canvas_export_png` 真拼。**零新 ABI**。
+  **为什么不用 ORB / 相位相关**：截图滚动拼接只有纵向位移一维，逐行签名 + 区间
+  比对够用，还能给出确定性读数（重叠几行、哪帧重复、几条接缝）；特征点法在纯
+  MoonBit 里只会多出浮点不稳定面。
+  **判据**：`scroll_wbtest.mbt` 6 条——签名采样列/灰度公式、坏输入、
+  重叠检测真值（`Some(18)/Some(27)/Some(30)/None/None`）、拼接计划五分支、
+  三帧真 PNG 逐行像素、整图回环（200×16 源图切片 → 拼回 → 逐像素 0 差）。
+  `moon test --target native examples/moon-shot-native` 90/90。
+  **真图取证**：`MOON_SHOT_DEMO_BG=/tmp/wincap.png MOON_SHOT_DEMO_SCROLL=4`
+  （4320×1934 真窗口截图）→ `SCROLL frames=2 offsets=[0,726] total_h=1693
+  matched=1 appended=0 dups=0 out=4320x1693 diff=90/7313760`：拼回的长图与源图
+  前 1693 行只有 90 个像素超 3 级差（PNG 编码往返量化）。另一张 5120×2880
+  桌面图 `matched=0 appended=1` 是**如实**结果——2880 行里只有 42 行有结构，
+  重叠带内没有可当锚点的行，`region_informative` 按设计拒绝。
+  **踩坑记录**：判据第一版用一维线性色阶 `(10+11y)%246`，在位移 92 处与自身
+  对齐（周期性别名），匹配器报 92 行重叠、长图少了 67 行；改成二维
+  `((y+1)*(x+7)*37)%251` 后逐位移验过（1..160 全部 14 级以上差）。
+  **边界**：①**不驱动滚动**——跨应用滚轮注入 / 全局滚轮监听两个 ABI 都没有
+  （`send_mouse_in_window` 只投给我们自己的控件，mac 半注释写明 NSScrollView
+  不消费合成滚轮），见下一条；②拼接假设帧内容只沿 y 平移，横向滚动 / 页面
+  动画 / 懒加载占位会制造接缝（如实计 `appended`，不修图）；③超 `max_h` 整帧
+  丢弃，不做像素级截断（截一半的帧在图上是一条断线）。
+- [ ] **滚动长截图：跨应用滚动驱动**
+  缺的是"替用户滚动那只被截的应用"：需要新 ABI——向指定窗口/全局注入滚轮
+  事件（mac `CGEvent` 的 wheel 能否被目标 NSScrollView 消费要真机验），或监听
+  全局滚动事件、在帧间自己抓屏。与「拖拽输出」同属"出向注入"缺口，一并裁决。
 - [ ] **离线 OCR**
   上游走 PaddleOCR / ONNX。MoonUI 无推理运行时；至少要接外部 worker 或先不做。
-- [ ] **录屏 / GIF / APNG / WebP**
-  需要帧捕获 + 编码器；与「抓单帧」是两套东西。
-- [ ] **全局热键唤起截图**
+- [x] **录屏 / GIF / APNG**（`T445`，2026-12-01）
+  `gif.mbt` + `apng.mbt`，两条导出链都**零新 ABI**：
+  - **GIF**：3-3-2 固定调色板（8×8×4=256 色）→ 调色板下标 → GIF 口径的 LZW
+    （最小码长 8、`前缀*256+字符` 的 4096×256 字典、每项带代际号，清表只换代际
+    ——一张 5120×2880 的帧有 1470 万像素，逐像素清 1M 项会把 LZW 变成性能灾难）
+    → `GIF89a` 封装（全局调色板、NETSCAPE2.0 无限循环、每帧 GCE 延时 + 图像
+    描述符）。`gif_frame_rgba` 把 PNG 解成紧打包 RGBA（与 `canvas_read_region`
+    同口径），`gif_frame_count` 按块结构数图像描述符（不裸找 `0x2C` 字节）。
+  - **APNG**：不做像素编码，"装"已有的 PNG——帧 0 的 IDAT 留着，后续帧的 IDAT
+    搬进 `fdAT` 加序号，补 `acTL`/`fcTL`，块 CRC 自己算。`apng_encode` 要求各帧
+    IHDR 完全一致且不是调色板图，`apng_frame_count` 读 `acTL`；另加
+    `apng_rgba_png`（stored deflate 的不压缩 PNG 包）把"手上只有像素"的帧
+    接进同一条链。
+  **判据**：`gif_wbtest.mbt` 5 条（调色板互逆、RGBA→下标、LZW 回环含 2000 字节
+  跨 9→10 位边界的伪随机串与 10000 字节纯色压缩、多帧结构与坏帧跳过、6×5 下标
+  图回环）；`apng_wbtest.mbt` 5 条（CRC 外部真值、三帧块序列/CRC/序号、单帧、
+  裸 RGBA→PNG 逐像素回环、坏输入）。`moon test --target native
+  examples/moon-shot-native` 100/100。
+  **真解码器取证**（编码器自己说"对"不算数）：
+  - GIF：`MOON_SHOT_GIF_OUT=/tmp/moonshot-demo.gif MOON_SHOT_GIF_FRAMES=4
+    MOON_SHOT_DEMO_BG=/tmp/wincap.png` → `GIF frames=4 want=4 size=4320x1934
+    bytes=403760`；ffprobe 4320×1934、`nb_read_frames=4`。
+  - APNG：同一次运行顺带出 `/tmp/moonshot-demo.gif.png` →
+    `APNG frames=4 want=4 size=4320x1934 bytes=133696317`；ffprobe 报
+    `codec_name=apng`，`-count_frames` 得 `nb_read_frames=4`；独立 Python 复查
+    9 个分块 CRC 全对（`IHDR/acTL/fcTL×4/IDAT/fdAT×3/IEND`）；ffmpeg 解第 2 帧
+    与源图同一坐标像素完全相同（`e4f2fe`）。
+  - 真抓屏连续帧：`MOON_SHOT_RECORD_OUT=/tmp/moonshot-record.gif
+    MOON_SHOT_RECORD_FRAMES=4 MOON_SHOT_RECORD_INTERVAL=300` →
+    `RECORD frames=4 captured=4 size=2560x1440 bytes=694617`；ffprobe
+    `nb_frames=4`。四帧采样灰阶差 0~1——**如实说明**：抓屏期间桌面静止，
+    不是节拍或编码缺陷；"画面在动"这一档还缺一次有人配合的真录屏。
+  **踩坑记录**（两条都是"自比对测不出来"的）：
+  ①GIF LZW 加宽时机。写成 `next_code == 1<<code_size` 时 40 万像素的图 `sips`
+  还能解，`ffmpeg` 直接 `LZW decode failed`；正确值是
+  `next_code == (1<<code_size)+1`（解码器每读一个码建一项，比编码器晚一格），
+  改完 400×400 随机图两套解码器都是 0/160000 差异。
+  ②APNG 的 CRC 少了末位取反，且 MoonBit 的 `Int` 是 **32 位有符号**、`crc >> 8`
+  会把符号位铺满——两个错叠在一起，自写自读的测试照样全绿，是 `sips` 说
+  "不是有效文件"才暴露。现在 CRC 全程 `Int64`，判据用外部真值
+  `crc32("IEND")=0xAE426082`。
+  **边界**：①没有应用内"开始/停止录屏"的交互与状态机（只有两个环境变量开关
+  的无人值守路径）；②节拍是 `post_animation` 周期回调 + 时间戳累计，不保证恒定
+  帧率，GIF 延时写标称值；③GIF 有损（3-3-2），要无损用同一次运行的 APNG；
+  ④APNG 不做帧间增量（dispose=none / blend=source），且 `apng_rgba_png` 不压缩，
+  4320×1934 四帧约 128MB。
+- [ ] **录屏 / WebP**
+  WebP 动画要 VP8L 无损 / VP8 有损编码器，MoonUI 里没有；判据可整段移植，
+  编码器本身要重写，与"能不能出动画"不是同一档工作量。
+- [x] **图片分割 / 拼合**（`T446`，2026-12-01）
+  `image.mbt`：`split_bands`（高 h 切 n 段，余数从前往后分，零高段丢弃）→
+  `split_png`（复用 `slice_png`，任一段失败整体返回空）→ `join_pngs`
+  （首尾相接算落点，复用 `stitch_png`）。只做纵向——截图工具的现实问题都是
+  纵向的，横向切分不做也不写进能力表。
+  **判据**：`image_wbtest.mbt` 4 条（分段表整除/不整除/段数超高度、7 段切了
+  再拼逐像素 0 差、坏输入不产出半套图、切 1 段是恒等）。
+  `moon test --target native examples/moon-shot-native` **104/104**。
+  **真图取证**：`MOON_SHOT_SPLIT_OUT=/tmp/msplit MOON_SHOT_SPLIT_N=3
+  MOON_SHOT_DEMO_BG=/tmp/wincap.png`（4320×1934 真窗口截图）→
+  `SPLIT parts=3 heights=[645,645,644] joined=4320x1934 diff=178/8354880`；
+  四张落盘 PNG 的 `sips` 尺寸逐个对上、`ffmpeg` 独立解出的像素与源图按
+  "每通道差 > 3" 比是 178/8354880——**这 178 个不是拼错**：源截图的 alpha 通道
+  里本来就有 300 多个非 255 的像素（编码器往返），而 `stitch_png` 的画布底色
+  不透明、导出后 alpha 全 255；按纯 RGB 逐像素比是 1/86133 采样差异。
+  **边界**：①不缩放——宽度不一致的图照贴，超出部分被裁；②不做横向切分；
+  ③没有应用内菜单入口（环境变量驱动，与录屏/滚动同一条"无人值守先通"的路子）。
+
+- [x] **全局热键唤起截图**（`T441`，2026-12-01）
   已有 `PlatformServices::set_global_hotkeys`（Wayland 走 GlobalShortcuts portal）。
-- [ ] **托盘常驻**
-  Linux 托盘是 stub/absent（`tray_probe` 等），要单独立项。
-- [ ] **设置面板**
+  本轮把它接进覆盖层：回调一律走 `recapture()`——藏窗 180ms、按**所选屏**
+  重抓一帧（逐屏口径同 `T440`）、换底图与画布、解出新的 `iw/ih`，框选/标注/
+  保存的链路一行不改。三个命令码（0/1/2）都映到同一个动作：这张表原本是媒体键
+  与热键共用的播放控制码，截图这边没有"上一个/下一个"；左右键不区分。
+  **没新增 ABI**：`moonui_native_hotkeys_set` / `moonui_native_hotkey_probe`
+  都是现成的（`T181`）。
+  **证据**：`MOON_SHOT_HOTKEY_PROBE=0,1,2 MOON_SHOT_DISPLAY=1` 真跑——
+  三颗码各 `HOTKEY_PROBE fire ... rc=0` → `HOTKEY code=n` →
+  `HOTKEY_RECAPTURE bytes=467694/467294/467321 img=2560x1440 disp=1`
+  （三次重抓的字节数不同 = 每次都是新抓的，不是缓存的同一张），
+  最后 `HOTKEY_PROBE done fired=3`。
+  **边界**：①真按键（⌘⌥Space 经 Carbon 到 handler）那段验不了——本机注入不了
+  键盘事件（辅助功能授权，与 `T432`/`T439` 同一条边界），探针从 handler 之后
+  灌命令码；②键位不可配置，`adapter.h` 热键段写明 C 半写死、无配置 UI
+  （要配置键位是新 ABI）；③Windows 空桩、Wayland 无 portal 时为"静默无热键"，
+  Linux 的 portal 授权流本机（xvfb）跑不了；④热键只在**进程还活着**时有用——
+  `T443` 之后可以靠托盘常驻把壳留着（热键照旧只在覆盖层开出来的进程里注册），
+  但**开机自启**没有（要 login item / 自启动那一套，未立项）。
+- [x] **托盘常驻**（`T443`，2026-12-01）
+  `MOON_SHOT_TRAY=1` 启动时装托盘图标 + 三项菜单（截取 / 设置 / 退出；原生
+  菜单里分隔符占一个下标，`tray_menu_index` 把这张表钉成判据）。菜单回调走
+  同一段 `tray_action`：截取 = 热键那个 `recapture()`、设置 = 叫回覆盖层并
+  开面板、退出 = `App::quit`。**零新 ABI**——`set_tray_icon` /
+  `set_tray_menu` 是 `T86⑥` 的平台能力（`packages/platform-services`）。
+  常驻语义：保存后 `TRAY_RESIDENT hidden`（藏窗不退出，画布留着给下一次
+  框选），Esc 同一条。脚本链（自动保存 / 快照 / 冒烟 / 贴图 / 热键探针 /
+  托盘点击探针）一律**不算常驻**，跑完照旧退出——`tray_resident` 的判据
+  钉着这条分界，否则 `moon run` 永远不返回。
+  **取证**：`MOON_SHOT_DISPLAY=1 MOON_SHOT_TRAY=1 MOON_SHOT_TRAY_CLICK=quit`
+  真跑 → `TRAY icon_call=true menu_call=true built=true icon=true menu=true
+  items=4 resident=false`（读的是 NSStatusBar 自己的状态）、
+  `TRAY_ACTION action=quit`；`..._CLICK=capture` → `TRAY_ACTION action=capture`
+  → `HOTKEY_RECAPTURE bytes=1260361 img=2560x1440 disp=1`（重抓的是新一帧）；
+  `..._CLICK=settings` → 面板开；`MOON_SHOT_TRAY_SAVE_MS=1200` 常驻链 →
+  `saved(fullscreen) 7232487B -> /tmp/...` 之后 `TRAY_RESIDENT hidden`。
+  `tray_wbtest.mbt` 5 条纯判据（索引正反/项数/标签/安装条件/常驻分界），
+  example 测试 83/83；`bash scripts/abi-symbols.sh` 281×3；
+  `node scripts/abi-coverage.js` 无漂移；`moon check --deny-warn` / `moon fmt` 净。
+  **边界**：①Linux GTK4 没有 StatusNotifierItem API（`tray_set_icon` /
+  `tray_set_menu` 显式返回 -1），那里的托盘是**真的没有**，程序照常跑、只是
+  不常驻——要托盘得另立 StatusNotifierItem + D-Bus 那一套；②真点击托盘图标
+  本机验不了（辅助功能授权），探针从菜单项回调之后灌；③托盘菜单没有勾选态
+  （`set_tray_menu` 的既有限制，整树重设才有新快照）；④`MOON_SHOT_TRAY` 只在
+  启动时读一次，运行中改不了。
+- [x] **设置面板**（`T442`，2026-12-01）
   快捷键、保存目录、默认标注样式、主题。
+  新文件 `settings.mbt`：`Settings`（save_dir / color / width / theme）+ 纯函数
+  `parse` / `to_text` / `settings_layout` / `settings_hit` / `settings_cycle`，
+  逐行 `key=value` 存档（坏值落默认、未知键忽略、值里允许再有 `=`），落点
+  `MOON_SHOT_SETTINGS` 或 `~/.moon-shot.conf`——**家目录一级文件**，因为框架
+  只有读写没有 `mkdir`，`~/Library/Application Support` 那条会写失败。
+  UI：`,` 开/关面板（`Esc` / 点面板外也关），4 行，点一行轮换；颜色/线宽/主题
+  当场写盘并生效，**保存目录那行只回显**（目录框是三端各一条 ABI，纯 MoonBit
+  约束下不做）。主题只换界面色（`chrome(Theme)`：顶栏/工具条/样式面板/保存
+  提示条），标注色与图上像素不动；默认深色与 `T427` 原值逐位相同，不设文件时
+  外观零变化。`save_dir` 生效序：`MOON_SHOT_SAVE_DIR` > 设置文件 > `~/Desktop`
+  （环境变量排最前，判据/CI 才不会被一次真跑永久改掉）。**无新 ABI。**
+  **取证**：`MOON_SHOT_DEMO_SETTINGS=1` 开面板离屏快照（浅色主题真跑，面板
+  白底 244,246,249、顶栏 225,230,234）；`MOON_SHOT_DEMO_SETTINGS_CLICK=<行>`
+  走同一段 `settings_cycle` + `persist_settings`，真跑
+  `SETTINGS row=3 color=0 width=1 theme=浅色 -> /tmp/moon-shot-test.conf`
+  且文件确实写成 `theme=light`；设置里的 `save_dir=/tmp/shot-out` 真跑落盘到
+  `/tmp/shot-out/MoonShot_2026-12-01_11-51-00.png`，再叠
+  `MOON_SHOT_SAVE_DIR=/tmp/shot-env` 时改落 `/tmp/shot-env`（优先序生效）。
+  `settings_wbtest.mbt` 9 条判据（空文本/全读/坏值/值含等号/往返/布局/
+  命中/轮换/n=0），example 测试 78/78。
+  **边界**：①快捷键不可配置——键位在 C 半与事件分支里写死，改成可配置要新
+  ABI（键盘映射表）+ 冲突检测，本版不做；②保存目录不能在面板里改（同上，
+  缺目录框 ABI），行尾回显当前值、状态栏给出设置文件路径；③面板是鼠标点行
+  切换，没有键盘导航（Tab/回车），真按键本机也验不了（辅助功能授权）。
 
 ## 阶段 5：工程与文档
 

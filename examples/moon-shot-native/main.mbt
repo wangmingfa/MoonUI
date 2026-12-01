@@ -25,6 +25,15 @@ enum Drag {
   /// 画标注中：起点（逻辑坐标）。与 `Drawing` 分开是因为松手后做的事完全
   /// 不同——框选要落选区，画标注要进历史。
   Annotating(Double, Double)
+  /// 拖一条已选中的标注（`T452`）：下标 + 按下点相对标注左上角的偏移。
+  /// 松手时按这个偏移整体平移，而不是每帧重算——每帧重算会累积浮点误差，
+  /// Retina 上会看到标注一点点漂。
+  MoveSel(Int32, Double, Double)
+  /// 框选式多选（`T455`）：从起点拖一个矩形圈标注。与 `Drawing` 分开是
+  /// 因为松手后做的事不同——框选不落选区，只把圈住的标注并进 `sel`。
+  /// 是否把框并进已有选中（Shift）在按下时定死，存进第一项，避免中途
+  /// 松开修饰键改变语义。
+  Marquee(Double, Double, Bool)
 }
 
 ///|
@@ -36,7 +45,7 @@ struct Shot {
   /// 当前工具（`Select` = 框选/调整，其余 = 画标注）。
   mut tool : Tool
   /// 已提交的标注 + 撤销/重做栈。
-  hist : History
+  mut hist : History
   /// 正在画的那一条（松手才进历史）；`None` = 没在画。
   mut pending : Annot?
   /// 画笔/高亮的采样点。与 `pending` 分开存是因为每来一个鼠标点都要往里
@@ -45,17 +54,25 @@ struct Shot {
   /// 光标位置（逻辑坐标）；`None` = 光标不在窗内，不画放大镜。
   mut cursor : (Double, Double)?
   /// 启动时抓到的整屏 PNG 解出来的画布（取色用）；解码失败时为 `None`。
-  img : @native-common.Canvas?
+  /// 可换：`T432` 起「对已有图再裁」会整份换掉底图（见 `load_image`）。
+  mut img : @native-common.Canvas?
   /// 画布尺寸（PNG 的物理像素宽高）。
-  iw : Int32
-  ih : Int32
-  scale : Double
+  mut iw : Int32
+  mut ih : Int32
+  /// 逻辑坐标 → 底图像素的换算（`T432` 裁剪）：抓屏那条恒等于屏幕 scale；
+  /// 换底图之后按"图铺满视口"重算（见 `load_image`），因为 Image 控件显示的
+  /// 永远是等比铺满视口的那张，取色/烧入必须与它同一口径，否则取色偏出画面。
+  mut scale : Double
   /// 窗口盖住的那块屏幕的 PNG（显示 / 放大镜取色用，与内容坐标 1:1）。
   /// `T435` 起窗口是无边框整屏窗，所以它就是整屏那张。
-  image : Bytes
+  mut image : Bytes
   /// 整屏 PNG（`T432`）：没选框时原样落盘，这样菜单栏与 Dock 也在文件里。
   /// `T435` 之后与 `image` 是同一批像素，留这个字段当"落盘走整屏"的读数。
-  full : Bytes
+  mut full : Bytes
+  /// 底图是不是**抓屏**来的（`T432` 裁剪）：换过底图之后 `false`。回落那条
+  /// "藏窗重抓屏幕"只对抓屏来的底图有意义；对一张打开的图重抓屏幕等于保存
+  /// 桌面，必须挡掉并如实报失败。
+  mut from_capture : Bool
   /// 内容坐标 → 屏幕坐标的偏移（物理像素）。`T435` 起窗口铺满整块屏，内容
   /// 原点就是屏幕原点，恒 `(0, 0)`；字段留着是因为换算点不止一处（取色、
   /// 回落重抓），删掉反而要满文件改常量。
@@ -67,7 +84,56 @@ struct Shot {
   /// 正在编辑的文字（`T434`）：一个落点 + 一段正文 + 插入点。`None` = 没在
   /// 编辑。代理接管时正文以原生隐形 `NSTextView` 为准，每帧镜像到这里。
   mut edit : TextEdit?
+  /// 正在等文字的气泡框（`T451`）：拖出框之后先不落章，等用户把话打完再
+  /// 连同正文一起进历史。`None` = 没有悬着的气泡。空正文按"空气泡"丢掉。
+  mut bubble : Annot?
+  /// 选中的标注下标（`T452` 单选 → `T453` 多选）：只在选择工具下有意义，
+  /// 空 = 没选中。按"最近点中的排最后"存放，最后一个就是**主选中项**
+  /// （状态行、层级这类只认一条的操作都作用在它上面）。
+  /// 任何会改历史条数的操作都要把它清空或整体重映射——否则下一次操作会
+  /// 指到别的标注上。
+  mut sel : Array[Int32]
+  /// 拖动开始时**每条**选中标注的快照（`T453`），下标与 `sel` 一一对应。
+  /// 位移始终按"快照 + 当前指针"算，不按当前值累加，避免每帧读回刚写进去
+  /// 的值把浮点误差滚大。
+  mut sel_bases : Array[Annot]
+  /// 框选式多选（`T455`）拖动中的框（逻辑坐标）；`Idle` 之外的拖拽状态里
+  /// 只有 `Drag::Marquee` 会用它。零尺寸 = 没在框选。
+  mut sel_preview : Rect
   mut status : String
+  /// 自动框选（`T436`）：当前选区是不是"悬停自动命中窗口"来的（而不是用户
+  /// 手拖的）。用户一旦按下鼠标就清掉，之后悬停不再抢——只在没有手势时生效。
+  mut auto : Bool
+  /// 悬停节流的时间戳（`native_time_ms`），约 60ms 一次重查命中。
+  mut hover_ms : Int32
+  /// 外部可见窗口缓存（`T436`）：命中查表用。启动时抓一次、悬停重查有节流；
+  /// 空 = 本平台缺席（Wayland）或没有可见窗，悬停保持手动框选。
+  windows : Array[@native-common.WindowInfo]
+  /// 样式面板当前选中的颜色 / 线宽下标（`T427`）：只影响**接下来**画的标注。
+  mut style_color : Int32
+  mut style_width : Int32
+  /// 文字字号档下标（`T459`）：文字工具下下排格子选的是它，不是线宽。与
+  /// `style_width` 分开存——切到文字再切回去，线宽档不该被字号覆盖。
+  mut style_font : Int32
+  /// 设置面板（`T442`）是否打开。打开时盖住画布与工具条，点面板外关闭。
+  mut settings_open : Bool
+  /// 当前主题（只影响界面色，`chrome(theme)`）。
+  mut theme : Theme
+  /// 截图历史（`T457`）：最近保存的条目（最新的在最前），读盘一次、保存时追加。
+  /// 面板（`H`）列出来、点一条就按 `load_image` 换回那张图继续编辑。
+  mut recent : Array[RecentEntry]
+  /// 历史面板是否打开。与设置面板一样是模态：点面板外关闭。
+  mut recent_open : Bool
+  /// 图片分割/拼合面板（`T460`）：⌘S 开关，段数在面板里调，Enter 落盘。
+  /// 与其它面板一样是模态。字段可变性在 `SplitSession` 里面，这层不必 `mut`。
+  split : SplitSession
+  /// 贴图窗管理页（`T461`）是否打开。⌘P 开关，与其它面板同级模态。
+  mut pinmgr_open : Bool
+  /// 贴图窗的只读镜像（`T461`）：`paint` 是顶层函数，拿不到 `main` 里的
+  /// 窗口数组；管理页要画"每张图的尺寸与落点"，所以在这里留一份每张的
+  /// `(w, h, x, y)`（逻辑点）。窗口句柄不进 `Shot`——动作（提到最前 / 关掉）
+  /// 都在 `main` 里按同一顺序的下标去做。
+  mut pin_rows : Array[(Double, Double, Double, Double)]
 }
 
 ///|
@@ -78,6 +144,25 @@ fn be32(b : Bytes, at : Int32) -> Int32 {
   (b[at + 1].to_int() << 16) |
   (b[at + 2].to_int() << 8) |
   b[at + 3].to_int()
+}
+
+///|
+/// 开头 8 字节是不是 PNG 签名（`89 50 4E 47 0D 0A 1A 0A`）。
+///
+/// 换底图只认 PNG：宽高按 IHDR 固定偏移读（`be32` 16/20），喂一个别的格式
+/// 会读出天文数字当尺寸（实测 24 字节文本文件读到 `774778414×774778414`），
+/// 后面"解码失败 → 烧入失败 → 回落"只好兜底。签名在门口挡掉最省事。真跑
+/// 判据：`MOON_SHOT_DEMO_OPEN=<非 PNG 文件>` 应打印拒绝并且**不换**底图。
+fn is_png(b : Bytes) -> Bool {
+  b.length() >= 24 &&
+  b[0] == 0x89 &&
+  b[1] == 0x50 &&
+  b[2] == 0x4E &&
+  b[3] == 0x47 &&
+  b[4] == 0x0D &&
+  b[5] == 0x0A &&
+  b[6] == 0x1A &&
+  b[7] == 0x0A
 }
 
 ///|
@@ -249,6 +334,21 @@ fn clampf(v : Double, lo : Double, hi : Double) -> Double {
 }
 
 ///|
+/// 找点 `(x, y)` 压住的那条标注（`T452`）：**从后往前**遍历，后画的在上面，
+/// 点到的就该是看得见的那条。`tol` 由调用方给（画布上取 7pt，与手柄同档）。
+fn annot_at(st : Shot, x : Double, y : Double, tol : Double) -> Int32? {
+  let items = st.hist.items()
+  let mut i = items.length() - 1
+  while i >= 0 {
+    if items[i].hit_test(x, y, tol) {
+      return Some(i)
+    }
+    i = i - 1
+  }
+  None
+}
+
+///|
 fn dragging(d : Drag) -> Bool {
   match d {
     Drag::Idle => false
@@ -272,23 +372,75 @@ fn annot_color(t : Tool) -> Int32 {
   match t {
     Tool::Highlighter => 0xFFE14D
     Tool::Mosaic => 0x000000
+    Tool::MosaicBrush => 0x000000
+    // 聚光灯压暗色恒黑，不跟样式面板走（见 `styled_color`）。
+    Tool::Spotlight => 0x000000
+    // 括号默认琥珀：它常被用来"批注一整段文字"，红/青会与正文撞色。
+    Tool::Bracket => 0xFF9500
+    // 角度用紫色：与测距（青）/括号（琥珀）区分，三者常同时出现。
+    Tool::Angle => 0x8E7CF0
+    // 气泡（`T451`）：框是白底，配色只用在描边上——深灰在深浅底图上都能看清。
+    Tool::SpeechBubble => 0x2F3A4A
+    // 测距默认青色：红/黄在深浅背景上都容易和底图混，青色（0x32ADE6）在
+    // 两种底上都有对比度，也是各类量尺工具的惯用色。
+    Tool::Measure => 0x32ADE6
     _ => 0xFF3B30
   }
 }
 
 ///|
-/// 线宽（或该工具的"唯一连续参数"）。高亮要粗（它是"划过一片区域"，不是画
-/// 线），马赛克这里是**块边长**（逻辑点，12pt 在 Retina 上约 24 物理像素，
-/// 与上游观感接近），其余 3pt——1pt 在 Retina 的整屏截图里细到几乎看不见。
-///
-/// 序号不用这个函数：它的半径跟编号位数走（`Annot::badge` 里定），1 和 12
-/// 要的圆不一样大。
-fn annot_width(t : Tool) -> Double {
+/// 实际落笔颜色（`T427`）：样式面板选中的颜色优先；两个例外保持工具语义——
+/// 马赛克恒黑（它要吃掉底下像素，染色没有意义）、高亮色同样走选中值（黄底
+/// 半透明仍然好看，选中别的色就按选中色画）。
+fn styled_color(st : Shot, t : Tool) -> Int32 {
+  if t == Tool::Mosaic || t == Tool::MosaicBrush || t == Tool::Spotlight {
+    return 0x000000
+  }
+  let n = style_colors().length()
+  let i = if st.style_color < 0 {
+    0
+  } else if st.style_color >= n {
+    n - 1
+  } else {
+    st.style_color
+  }
+  style_colors()[i]
+}
+
+///|
+/// 文字工具当前选中的字号（`T459`）：`style_font` 夹进合法区间后查 `text_fonts()`。
+fn styled_font(st : Shot) -> Double {
+  let n = text_fonts().length()
+  let i = clamp_i32(st.style_font, 0, n - 1)
+  text_fonts()[i]
+}
+
+///|
+/// 实际线宽（`T427`）：样式面板选中的档位优先，但三个"宽度另有含义"的工具
+/// 不读它——马赛克拿它当块边长（12 是块大小，不是线粗）、序号是圆半径、
+/// 文字是字号。让用户用"线宽"去调字号听起来对，实则一拖就把字号拖成 2pt。
+fn styled_width(st : Shot, t : Tool) -> Double {
   match t {
-    Tool::Highlighter => 16.0
     Tool::Mosaic => 12.0
-    Tool::Pen => 3.0
-    _ => 3.0
+    // 涂抹的"粗细"是笔刷半径（逻辑点），同样不读线宽档。
+    Tool::MosaicBrush => 14.0
+    Tool::Number => 12.0
+    Tool::Highlighter => 16.0
+    // 文字（`T459`）：下排选中的是字号档，不是线宽档。
+    Tool::Text => styled_font(st)
+    // 聚光灯没有粗细/字号：给 0 让样式面板的线宽对它保持不生效。
+    Tool::Spotlight => 0.0
+    _ => {
+      let n = style_widths().length()
+      let i = if st.style_width < 0 {
+        0
+      } else if st.style_width >= n {
+        n - 1
+      } else {
+        st.style_width
+      }
+      style_widths()[i]
+    }
   }
 }
 
@@ -393,6 +545,31 @@ fn draw_annot(
         }
         None => ()
       }
+    Tool::MosaicBrush =>
+      match img {
+        Some(src) =>
+          // 画笔式马赛克（`T458`）：与矩形马赛克同一块算法，只是格子由**笔画
+          // 覆盖**决定。块色取自底图画布，一个格一条 `fill_rect`。
+          for
+            b in mosaic_brush_cells(
+              map_points_frac(a.pts, 0.0, 0.0, scale),
+              a.width * scale,
+              mosaic_block_px(iw, ih, (12.0 * scale).to_int(), MAX_MOSAIC_CELLS),
+              iw,
+              ih,
+            ) {
+            let (bx, by, bw, bh) = b
+            let rgb = mosaic_cell_rgb(src, bx, by, bw, bh)
+            dl.fill_rect(
+              bx.to_double() / scale,
+              by.to_double() / scale,
+              bw.to_double() / scale + 0.5,
+              bh.to_double() / scale + 0.5,
+              rgb~,
+            )
+          }
+        None => ()
+      }
     Tool::Number =>
       if a.pts.length() >= 1 {
         let (cx, cy) = a.pts[0]
@@ -413,6 +590,100 @@ fn draw_annot(
       if a.text.length() > 0 {
         dl.text(a.text, a.x0, a.y0, size=a.width, rgb=a.rgb)
       }
+    // 角度（`T450`）：拖拽射线 + 水平参考射线 + 圆弧 + 角平分线读数。
+    Tool::Angle =>
+      if a.pts.length() >= 2 {
+        let (ax, ay) = a.pts[0]
+        let (bx, by) = a.pts[1]
+        let (ref_end, arc, anchor) = angle_geometry(ax, ay, bx, by)
+        dl.line(ax, ay, bx, by, width=a.width, rgb=a.rgb)
+        dl.line(ax, ay, ref_end.0, ref_end.1, width=a.width, rgb=a.rgb)
+        let mut i = 0
+        while i + 1 < arc.length() {
+          let (x0, y0) = arc[i]
+          let (x1, y1) = arc[i + 1]
+          dl.line(x0, y0, x1, y1, width=a.width, rgb=a.rgb)
+          i = i + 1
+        }
+        let label = angle_label(angle_deg(ax, ay, bx, by))
+        let (tw, _) = measure(label, MEASURE_FONT, true)
+        dl.text(
+          label,
+          anchor.0 - tw / 2.0,
+          anchor.1,
+          size=MEASURE_FONT,
+          bold=true,
+          rgb=a.rgb,
+        )
+      }
+    // 气泡（`T451`）：云朵轮廓 + 左下尾巴 + 框内正文。
+    Tool::SpeechBubble => {
+      let outline = bubble_outline(a)
+      if outline.length() >= 3 {
+        dl.fill_polygon(outline, rgb=0xFFFFFF)
+        dl.fill_polygon(bubble_tail(a), rgb=0xFFFFFF)
+        // 描边按轮廓走一圈：填充本身的边缘在多边形分离的角上会有锯齿，
+        // 一条同色描边把鼓包的切线缝盖住（与上游云朵"带边"的观感一致）。
+        let mut i = 0
+        while i < outline.length() {
+          let (x0, y0) = outline[i]
+          let (x1, y1) = outline[(i + 1) % outline.length()]
+          dl.line(x0, y0, x1, y1, width=1.5, rgb=a.rgb)
+          i = i + 1
+        }
+      }
+      if a.text.length() > 0 {
+        let (tx, ty) = bubble_text_anchor(a, TEXT_FONT)
+        dl.text(a.text, tx, ty, size=TEXT_FONT, rgb=0x1B2431)
+      }
+    }
+    // 括号（`T449`）：长边一侧的花括号折线。
+    Tool::Bracket => {
+      let pts = bracket_points(a, bracket_depth(a.width))
+      if pts.length() >= 2 {
+        let mut i = 0
+        while i + 1 < pts.length() {
+          let (x0, y0) = pts[i]
+          let (x1, y1) = pts[i + 1]
+          dl.line(x0, y0, x1, y1, width=a.width, rgb=a.rgb)
+          i = i + 1
+        }
+      }
+    }
+    // 测距（`T448`）：一条直线 + 两端刻度 + 中点读数。方向取 `pts`（原始
+    // 拖拽序）而不是归一包围盒——归一之后"从哪拖到哪"就没了，刻度会画在
+    // 包围盒角上而不是线端。
+    Tool::Measure =>
+      if a.pts.length() >= 2 {
+        let (ax, ay) = a.pts[0]
+        let (bx, by) = a.pts[1]
+        dl.line(ax, ay, bx, by, width=a.width, rgb=a.rgb)
+        for t in measure_ticks(ax, ay, bx, by) {
+          let (p, q) = t
+          dl.line(p.0, p.1, q.0, q.1, width=a.width, rgb=a.rgb)
+        }
+        let label = measure_label(measure_length(ax, ay, bx, by))
+        let (tw, _) = measure(label, MEASURE_FONT, true)
+        let (lx, ly) = measure_label_anchor(ax, ay, bx, by)
+        dl.text(
+          label,
+          lx - tw / 2.0,
+          ly,
+          size=MEASURE_FONT,
+          bold=true,
+          rgb=a.rgb,
+        )
+      }
+    // 聚光灯（`T447`）：选区外压暗。范围按整帧算（物理 → 逻辑），这样洞外的
+    // 四块一定铺满整张图，不会有"窗口边缘一圈没压暗"的缝。
+    Tool::Spotlight => {
+      let bw = iw.to_double() / scale
+      let bh = ih.to_double() / scale
+      for b in spotlight_bands(a, 0.0, 0.0, bw, bh) {
+        let (x, y, w, h) = b
+        dl.fill_rect(x, y, w, h, rgb=0x000000, alpha=spotlight_alpha())
+      }
+    }
     Tool::Select => ()
   }
 }
@@ -443,7 +714,7 @@ fn draw_text_edit(
   env : @moonui.PaintEnv,
   e : TextEdit,
 ) -> Unit {
-  let size = TEXT_FONT
+  let size = e.size
   let color = annot_color(Tool::Text)
   // 落点框：编辑态必须有视觉反馈，否则用户不知道自己在打字还是在改快捷键。
   let (tw, _) = env.measure_text(e.text, size, false)
@@ -508,6 +779,7 @@ fn draw_toolbar(
   let vh = env.size.height
   let cells = toolbar_layout(vw, vh)
   let tools = tool_all()
+  let ui = chrome(st.theme)
   let (fx, fy, _, fh) = cells[0]
   let (lx, _, lw, _) = cells[cells.length() - 1]
   dl.fill_rect(
@@ -516,7 +788,7 @@ fn draw_toolbar(
     lx + lw - fx + 16.0,
     fh + 16.0,
     radius=12.0,
-    rgb=0x11161F,
+    rgb=ui.panel_bg,
     alpha=225,
   )
   let mut i = 0
@@ -525,7 +797,7 @@ fn draw_toolbar(
     let t = tools[i]
     let active = t == st.tool
     if active {
-      dl.fill_rect(cx, cy, cw, ch, radius=8.0, rgb=0x2B6CB0)
+      dl.fill_rect(cx, cy, cw, ch, radius=8.0, rgb=ui.accent)
     }
     let label = t.label()
     // 窄视口（格宽被压到 50pt 以下）时字号退到 10pt：三字的"马赛克"在 62pt
@@ -538,8 +810,137 @@ fn draw_toolbar(
       cy + (ch - th) / 2.0 + 1.0,
       size=fs,
       bold=true,
-      rgb=if active { 0xFFFFFF } else { 0xB8C4D6 },
+      rgb=if active { 0xFFFFFF } else { ui.dim_text },
     )
+    i = i + 1
+  }
+  // 样式面板（`T427`）：只在"要画东西"的工具下显示——选中 `Select` 时面板
+  // 没有可作用的下一步动作，摆在那里只会让用户以为它能改已有标注。
+  if st.tool.is_annot() {
+    draw_style_panel(dl, env, st, vw, vh)
+  }
+}
+
+///|
+/// 样式面板（`T427`）：上排颜色、下排线宽，当前项描边高亮。
+///
+/// 马赛克 / 序号 / 文字三个工具宽度另有含义（`styled_width`），下排线宽对它们
+/// 无效，所以那三个工具仍画出线宽排但置灰——比"隐藏一条"更不容易让用户以为
+/// 面板高度在抖。保守取舍：先置灰，等有更贴切的参数（字号）再改。
+fn draw_style_panel(
+  dl : @moonui.DrawList,
+  env : @moonui.PaintEnv,
+  st : Shot,
+  vw : Double,
+  vh : Double,
+) -> Unit {
+  let cells = style_layout(vw, vh)
+  if cells.length() == 0 {
+    return
+  }
+  let n = style_colors().length()
+  let ui = chrome(st.theme)
+  // 底板
+  let (fx, fy, _, _) = cells[0]
+  let (lx, _, lw, lh) = cells[cells.length() - 1]
+  dl.fill_rect(
+    fx - 8.0,
+    fy - 8.0,
+    lx + lw - fx + 16.0,
+    lh + 16.0 + 32.0,
+    radius=10.0,
+    rgb=ui.panel_bg,
+    alpha=225,
+  )
+  // 下排活不活：马赛克 / 序号 / 聚光灯 / 高亮的下排没有意义，置灰；线条工具
+  // 选线宽、文字工具选字号（`T459`），都算活。
+  let width_live = !(st.tool == Tool::Mosaic ||
+    st.tool == Tool::Number ||
+    st.tool == Tool::Spotlight ||
+    st.tool == Tool::Highlighter)
+  // 下排画的是线宽还是字号档：只有文字工具走字号。
+  let font_row = st.tool == Tool::Text
+  let tier = if font_row { text_fonts() } else { style_widths() }
+  let tier_sel = if font_row {
+    clamp_i32(st.style_font, 0, tier.length() - 1)
+  } else {
+    clamp_i32(st.style_width, 0, tier.length() - 1)
+  }
+  let mut i = 0
+  while i < cells.length() {
+    let (cx, cy, cw, ch) = cells[i]
+    if i < n {
+      // 颜色格：底色方块 + 白色小边；选中项加 2pt 亮边和一圈外描边。
+      let rgb = style_colors()[i]
+      dl.fill_rect(cx + 2.0, cy + 2.0, cw - 4.0, ch - 4.0, radius=4.0, rgb~)
+      if i == st.style_color {
+        dl.stroke_rect(cx, cy, cw, ch, radius=5.0, width=2.0, rgb=0xFFFFFF)
+      } else {
+        dl.stroke_rect(
+          cx + 2.0,
+          cy + 2.0,
+          cw - 4.0,
+          ch - 4.0,
+          radius=4.0,
+          width=1.0,
+          rgb=0x2A3341,
+        )
+      }
+    } else {
+      // 下排格：线条工具画线宽的横杠（粗就是线宽本身，8pt 撑满 26 高的一格
+      // 会粗到盖住格子，所以压到 12pt 以内）；文字工具画字号档的"大 A"，
+      // 字号越大字越大——同一排同一个含义位，用户不用切换认知（`T459`）。
+      let k = i - n
+      let wd = if k < tier.length() { tier[k] } else { 2.0 }
+      let bar = minf(wd, 12.0)
+      let (tw, th) = env.measure_text("A", 11.0, true)
+      let _ = (tw, th)
+      dl.fill_rect(
+        cx + 2.0,
+        cy + 2.0,
+        cw - 4.0,
+        ch - 4.0,
+        radius=4.0,
+        rgb=ui.panel_row,
+      )
+      let color = if width_live { ui.bar_text } else { 0x59626F }
+      if font_row {
+        // 字号档：用 "A" 的高度示意档位。按比例缩（0.62）而不是截断到同一个
+        // 上限——24 与 32 若都被夹成 16px，两格看起来一模一样，用户不知道
+        // 自己点的是哪一档。
+        let shown = minf(wd * 0.62, 19.0)
+        let (tw2, th2) = env.measure_text("A", shown, true)
+        dl.text(
+          "A",
+          cx + (cw - tw2) / 2.0,
+          cy + (ch - th2) / 2.0,
+          size=shown,
+          rgb=color,
+        )
+      } else {
+        dl.fill_rect(
+          cx + (cw - bar) / 2.0,
+          cy + ch / 2.0 - bar / 2.0,
+          bar,
+          bar,
+          radius=minf(2.0, bar / 2.0),
+          rgb=color,
+        )
+      }
+      if k == tier_sel && width_live {
+        dl.stroke_rect(cx, cy, cw, ch, radius=5.0, width=2.0, rgb=0xFFFFFF)
+      } else {
+        dl.stroke_rect(
+          cx + 2.0,
+          cy + 2.0,
+          cw - 4.0,
+          ch - 4.0,
+          radius=4.0,
+          width=1.0,
+          rgb=0x2A3341,
+        )
+      }
+    }
     i = i + 1
   }
 }
@@ -701,6 +1102,60 @@ fn paint(dl : @moonui.DrawList, env : @moonui.PaintEnv, st : Shot) -> Unit {
     Some(a) => draw_annot(dl, measure, a, st.img, st.iw, st.ih, st.scale)
     None => ()
   }
+  // 选中框（`T452`）：画在标注之上、编辑层之下。虚线感靠外描边 + 四角小块，
+  // 不用虚线样式——`DrawList` 没有 dash 参数，硬加一条虚线通道只为这点装饰
+  // 不划算。颜色用选区同款蓝，让"选中"和"选区"在视觉上是一套。
+  // 多选（`T453`）：每条都描一圈；主选中项（最后一条）四角带小块，其余
+  // 只有框——一眼能看出"这批里哪一条是被状态行/层级操作认领的"。
+  // 框选预览框（`T455`）：拖动中画一条半透填充 + 细边，松手前就能看到会
+  // 圈住哪些位置。判的是框本身而不是 `drag`：演示取证时没有真拖拽，靠的
+  // 就是"摆一个 `sel_preview`"，两条路画同一份几何。
+  if st.sel_preview.width() > 0.0 && st.sel_preview.height() > 0.0 {
+    dl.fill_rect(
+      st.sel_preview.x0,
+      st.sel_preview.y0,
+      st.sel_preview.width(),
+      st.sel_preview.height(),
+      rgb=0x4C9AFF,
+      alpha=36,
+    )
+    dl.stroke_rect(
+      st.sel_preview.x0,
+      st.sel_preview.y0,
+      st.sel_preview.width(),
+      st.sel_preview.height(),
+      width=1.0,
+      rgb=0x4C9AFF,
+    )
+  }
+  let last_sel = st.sel.length() - 1
+  for si in 0..<st.sel.length() {
+    let idx = st.sel[si]
+    if idx >= 0 && idx < items.length() {
+      let a = items[idx]
+      let pad = 3.0
+      let (sx, sy) = (a.x0 - pad, a.y0 - pad)
+      let (sw, sh) = (a.x1 - a.x0 + pad * 2.0, a.y1 - a.y0 + pad * 2.0)
+      dl.stroke_rect(sx, sy, sw, sh, width=1.0, rgb=0x4C9AFF)
+      if si == last_sel {
+        let c = 4.0
+        let corners = [
+          (sx, sy),
+          (sx + sw, sy),
+          (sx, sy + sh),
+          (sx + sw, sy + sh),
+        ]
+        for (cx, cy) in corners {
+          dl.fill_rect(cx - c / 2.0, cy - c / 2.0, c, c, rgb=0x4C9AFF)
+        }
+      }
+    }
+  }
+  // 等文字的气泡框（`T451`）：先画空框当"落点提示"，正文由编辑层盖上去。
+  match st.bubble {
+    Some(a) => draw_annot(dl, measure, a, st.img, st.iw, st.ih, st.scale)
+    None => ()
+  }
   // 编辑中的文字（`T434`）：画在标注层之上、放大镜之下——它是最新的一层，
   // 但放大镜是"取色用的浮窗"，压住它更好（用户取色时要看清色值）。
   match st.edit {
@@ -720,7 +1175,8 @@ fn paint(dl : @moonui.DrawList, env : @moonui.PaintEnv, st : Shot) -> Unit {
     }
   }
   let bar_h = 40.0
-  dl.fill_rect(0.0, 0.0, w, bar_h, rgb=0x11161F, alpha=235)
+  let ui = chrome(st.theme)
+  dl.fill_rect(0.0, 0.0, w, bar_h, rgb=ui.bar_bg, alpha=235)
   let hint = if st.edit is Some(_) {
     // 编辑态的提示要写"输入法可用"：用户按了 T 点了画布却没反应时，第一反应
     // 就是"是不是不准打字"，这条文案是唯一的自解释。
@@ -732,17 +1188,23 @@ fn paint(dl : @moonui.DrawList, env : @moonui.PaintEnv, st : Shot) -> Unit {
   } else if st.tool.is_annot() {
     "Moon Shot · MoonUI    \{st.tool.label()}：在选区内拖拽绘制    ⌘Z 撤销    V/Esc 回到选择"
   } else if st.has_region {
-    "Moon Shot · MoonUI    拖角/边调整 · 拖内部平移    R/E/A/L/P/H/M/N/T 画标注    ⌘Z 撤销    Enter 保存"
+    "Moon Shot · MoonUI    拖角/边调整 · 拖内部平移    R/E/A/L/P/H/M/K/N/T/S/D/B/G/W 画标注    ⌘Z 撤销    Enter 保存    , 设置"
   } else {
     "Moon Shot · MoonUI    拖拽框选    Enter 保存整屏（或双击选整屏）    Esc 退出"
   }
-  dl.text(hint, 16.0, 12.0, size=13.0, bold=true, rgb=0xE8F0FC)
+  dl.text(hint, 16.0, 12.0, size=13.0, bold=true, rgb=ui.bar_text)
   if st.status.length() > 0 {
     let (tw, _) = env.measure_text(st.status, 12.0, false)
-    dl.text(st.status, maxf(16.0, w - tw - 16.0), 13.0, size=12.0, rgb=0x9FE6B8)
+    dl.text(
+      st.status,
+      maxf(16.0, w - tw - 16.0),
+      13.0,
+      size=12.0,
+      rgb=ui.ok_text,
+    )
   }
   if st.saved {
-    dl.fill_rect(0.0, h - 44.0, w, 44.0, rgb=0x14301F, alpha=240)
+    dl.fill_rect(0.0, h - 44.0, w, 44.0, rgb=ui.saved_bg, alpha=240)
     // 说清楚这次落盘的是哪一张：烧入成功 = 标注在图里；回落 = 只有原图。
     // 以前一律写"标注未烧入"，烧入落地之后那句话就成了谎报。
     let done = if st.baked && st.hist.count() > 0 {
@@ -754,12 +1216,411 @@ fn paint(dl : @moonui.DrawList, env : @moonui.PaintEnv, st : Shot) -> Unit {
     } else {
       "已保存，窗口即将关闭"
     }
-    dl.text(done, 16.0, h - 30.0, size=13.0, bold=true, rgb=0x9FE6B8)
+    dl.text(done, 16.0, h - 30.0, size=13.0, bold=true, rgb=ui.ok_text)
   }
   // 工具条最后画：它要压住标注与放大镜（点工具条时不该被自己的画挡住）。
   // 保存提示条那 44pt 与工具条重叠时把工具条让开，避免两个面板叠在一起。
   if !st.saved {
     draw_toolbar(dl, env, st)
+  }
+  // 设置面板（`T442`）最后画：它是模态的，压住工具条。
+  if st.settings_open {
+    draw_settings_panel(dl, env, st)
+  }
+  // 历史面板（`T457`）：与设置面板同一层，两者不会同时开（键位各自切换时
+  // 先关对方）。
+  if st.recent_open {
+    draw_recent_panel(dl, env, st)
+  }
+  // 分割/拼合面板（`T460`）：同一层模态。
+  if st.split.open {
+    draw_split_panel(dl, env, st)
+  }
+  // 贴图窗管理页（`T461`）：同一层模态。
+  if st.pinmgr_open {
+    draw_pinmgr_panel(dl, env, st)
+  }
+}
+
+///|
+/// 分割/拼合面板（`T460`）：两行——段数（可点）与操作提示。
+///
+/// 为什么做成面板而不是对话框：这一版没有通用对话框控件，面板与设置/历史同
+/// 一条"模态卡 + 点行"的路，键盘也能全走完（`+`/`-` 调段数、Enter 落盘、
+/// Esc 关）。
+fn draw_split_panel(
+  dl : @moonui.DrawList,
+  env : @moonui.PaintEnv,
+  st : Shot,
+) -> Unit {
+  let w = env.size.width
+  let h = env.size.height
+  let ui = chrome(st.theme)
+  let cells = split_layout(w, h)
+  if cells.length() == 0 {
+    return
+  }
+  dl.fill_rect(0.0, 0.0, w, h, rgb=0x000000, alpha=120)
+  let (fx, fy, _, _) = cells[0]
+  let (_, ly, lw, lh) = cells[cells.length() - 1]
+  dl.fill_rect(
+    fx - 8.0,
+    fy - 8.0,
+    lw + 16.0,
+    ly + lh - fy + 16.0,
+    radius=12.0,
+    rgb=ui.panel_bg,
+    alpha=248,
+  )
+  dl.stroke_rect(
+    fx - 8.0,
+    fy - 8.0,
+    lw + 16.0,
+    ly + lh - fy + 16.0,
+    radius=12.0,
+    width=1.0,
+    rgb=ui.accent,
+  )
+  dl.text(
+    "图片分割 / 拼合（Esc 关闭）",
+    fx,
+    fy - 30.0,
+    size=13.0,
+    bold=true,
+    rgb=ui.bar_text,
+  )
+  let mut i = 0
+  while i < cells.length() {
+    let (cx, cy, cw, ch) = cells[i]
+    if i > 0 {
+      dl.fill_rect(cx, cy - 1.0, cw, 1.0, rgb=ui.panel_row)
+    }
+    let label = if i == 0 {
+      split_row_text(st.split.n, st.split.parts.length())
+    } else {
+      "Enter 切分并落盘（保存目录）· + / - 调整段数"
+    }
+    dl.text(
+      label,
+      cx + 10.0,
+      cy + ch / 2.0 - 8.0,
+      size=12.0,
+      rgb=if i == 0 { ui.bar_text } else { ui.dim_text },
+    )
+    i = i + 1
+  }
+}
+
+///|
+/// 贴图窗管理页（`T461`）：与设置/历史/分割同一层模态。列出每张贴图的
+/// 尺寸与落点，点一行提到最前、点右侧 × 关掉、Esc 关页。
+///
+/// 上游的「贴图窗管理页」管的是贴图窗的可见形态；这里没有缩略图（贴图窗
+/// 在别的窗口里，`DrawList` 拿不到它们的内容），所以用"序号 + 尺寸 + 落点"
+/// 这三个用户认得出图的属性代替。
+fn draw_pinmgr_panel(
+  dl : @moonui.DrawList,
+  env : @moonui.PaintEnv,
+  st : Shot,
+) -> Unit {
+  let w = env.size.width
+  let h = env.size.height
+  let ui = chrome(st.theme)
+  let n = st.pin_rows.length()
+  dl.fill_rect(0.0, 0.0, w, h, rgb=0x000000, alpha=120)
+  if n == 0 {
+    let cw = clampf(w - 80.0, 380.0, 620.0)
+    let cx = (w - cw) / 2.0
+    let cy = h / 2.0 - 40.0
+    dl.fill_rect(cx, cy, cw, 80.0, radius=12.0, rgb=ui.panel_bg, alpha=248)
+    dl.stroke_rect(cx, cy, cw, 80.0, radius=12.0, width=1.0, rgb=ui.accent)
+    dl.text(
+      "还没有贴图（P 钉一张）",
+      cx + 18.0,
+      cy + 28.0,
+      size=13.0,
+      rgb=ui.bar_text,
+    )
+    dl.text(
+      "Esc / ⌘P 关闭",
+      cx + 18.0,
+      cy + 50.0,
+      size=12.0,
+      rgb=ui.dim_text,
+    )
+    return
+  }
+  let cells = pinmgr_layout(w, h, n)
+  let (fx, fy, _, _) = cells[0]
+  let (_, ly, lw, lh) = cells[cells.length() - 1]
+  dl.fill_rect(
+    fx - 8.0,
+    fy - 8.0,
+    lw + 16.0,
+    ly + lh - fy + 16.0,
+    radius=12.0,
+    rgb=ui.panel_bg,
+    alpha=248,
+  )
+  dl.stroke_rect(
+    fx - 8.0,
+    fy - 8.0,
+    lw + 16.0,
+    ly + lh - fy + 16.0,
+    radius=12.0,
+    width=1.0,
+    rgb=ui.accent,
+  )
+  dl.text(
+    "贴图窗管理 · 点一行提到最前 · 点 × 关闭（Esc / ⌘P 关闭）",
+    fx,
+    fy - 30.0,
+    size=13.0,
+    bold=true,
+    rgb=ui.bar_text,
+  )
+  let mut i = 0
+  while i < cells.length() {
+    let (cx, cy, cw, ch) = cells[i]
+    if i > 0 {
+      dl.fill_rect(cx, cy - 1.0, cw, 1.0, rgb=ui.panel_row)
+    }
+    let (pw, ph, px, py) = st.pin_rows[i]
+    dl.text(
+      pinmgr_row_text(i, pw, ph, px, py),
+      cx + 10.0,
+      cy + ch / 2.0 - 8.0,
+      size=12.0,
+      rgb=ui.bar_text,
+    )
+    dl.text(
+      "×",
+      cx + cw - 26.0,
+      cy + ch / 2.0 - 9.0,
+      size=14.0,
+      bold=true,
+      rgb=ui.dim_text,
+    )
+    i = i + 1
+  }
+  if n > cells.length() {
+    dl.text(
+      "还有 \{n - cells.length()} 张未列出（先关掉几张贴图）",
+      fx,
+      ly + lh + 12.0,
+      size=11.0,
+      rgb=ui.dim_text,
+    )
+  }
+}
+
+///|
+/// 历史面板（`T457`）：最近保存的图，一格一条，点一条就把它换回底图继续
+/// 编辑（走 `load_image`，与 `⌘O` 同一条路）。空历史时画一句提示而不是空卡。
+fn draw_recent_panel(
+  dl : @moonui.DrawList,
+  env : @moonui.PaintEnv,
+  st : Shot,
+) -> Unit {
+  let w = env.size.width
+  let h = env.size.height
+  let ui = chrome(st.theme)
+  dl.fill_rect(0.0, 0.0, w, h, rgb=0x000000, alpha=120)
+  let n = st.recent.length()
+  if n == 0 {
+    let cw = clampf(w - 80.0, 380.0, 620.0)
+    let cx = (w - cw) / 2.0
+    let cy = h / 2.0 - 40.0
+    dl.fill_rect(cx, cy, cw, 80.0, radius=12.0, rgb=ui.panel_bg, alpha=248)
+    dl.stroke_rect(cx, cy, cw, 80.0, radius=12.0, width=1.0, rgb=ui.accent)
+    dl.text(
+      "还没有截图历史（保存一张之后就有了）",
+      cx + 18.0,
+      cy + 30.0,
+      size=13.0,
+      rgb=ui.bar_text,
+    )
+    dl.text("Esc / I 关闭", cx + 18.0, cy + 52.0, size=12.0, rgb=ui.dim_text)
+    return
+  }
+  let cells = recent_layout(w, h, n)
+  let (fx, fy, _, _) = cells[0]
+  let (lx, ly, lw, lh) = cells[cells.length() - 1]
+  dl.fill_rect(
+    fx - 8.0,
+    fy - 8.0,
+    lw + 16.0,
+    ly + lh - fy + 16.0,
+    radius=12.0,
+    rgb=ui.panel_bg,
+    alpha=248,
+  )
+  let _ = lx
+  dl.stroke_rect(
+    fx - 8.0,
+    fy - 8.0,
+    lw + 16.0,
+    ly + lh - fy + 16.0,
+    radius=12.0,
+    width=1.0,
+    rgb=ui.accent,
+  )
+  dl.text(
+    "截图历史 · 点一条换回底图继续编辑（Esc / I 关闭）",
+    fx,
+    fy - 30.0,
+    size=13.0,
+    bold=true,
+    rgb=ui.bar_text,
+  )
+  let max_chars = ((lw - 20.0) / 7.0).to_int()
+  let mut i = 0
+  while i < cells.length() {
+    let (cx, cy, cw, ch) = cells[i]
+    if i > 0 {
+      dl.fill_rect(cx, cy - 1.0, cw, 1.0, rgb=ui.panel_row)
+    }
+    dl.text(
+      recent_row_label(i, st.recent[i], max_chars),
+      cx + 10.0,
+      cy + ch / 2.0 - 8.0,
+      size=12.0,
+      rgb=ui.bar_text,
+    )
+    i = i + 1
+  }
+  if n > RECENT_ROWS_VISIBLE {
+    dl.text(
+      "共 \{n} 条（只显示最近 \{RECENT_ROWS_VISIBLE} 条）",
+      fx,
+      ly + lh + 12.0,
+      size=12.0,
+      rgb=ui.dim_text,
+    )
+  }
+}
+
+///|
+/// 设置面板（`T442`）：4 行，点一行切换（目录那一行只回显）。面板打开时
+/// 整屏压一层 scrim、点面板外关闭——关闭逻辑在鼠标处理里（`settings_hit`
+/// 返回 `None` 即关），画这一半只管样子。
+fn draw_settings_panel(
+  dl : @moonui.DrawList,
+  env : @moonui.PaintEnv,
+  st : Shot,
+) -> Unit {
+  let w = env.size.width
+  let h = env.size.height
+  let ui = chrome(st.theme)
+  let cells = settings_layout(w, h)
+  if cells.length() == 0 {
+    return
+  }
+  dl.fill_rect(0.0, 0.0, w, h, rgb=0x000000, alpha=120)
+  let (fx, fy, _, _) = cells[0]
+  let (lx, ly, lw, lh) = cells[cells.length() - 1]
+  dl.fill_rect(
+    fx - 8.0,
+    fy - 8.0,
+    lw + 16.0,
+    ly + lh - fy + 16.0,
+    radius=12.0,
+    rgb=ui.panel_bg,
+    alpha=248,
+  )
+  let _ = lx
+  dl.stroke_rect(
+    fx - 8.0,
+    fy - 8.0,
+    lw + 16.0,
+    ly + lh - fy + 16.0,
+    radius=12.0,
+    width=1.0,
+    rgb=ui.accent,
+  )
+  dl.text(
+    "设置 · 点一行切换（Esc / 点面板外关闭）",
+    fx,
+    fy - 30.0,
+    size=13.0,
+    bold=true,
+    rgb=ui.bar_text,
+  )
+  let labels : Array[String] = [
+    "保存目录", "默认颜色", "默认线宽", "主题",
+  ]
+  let mut i = 0
+  while i < cells.length() {
+    let (cx, cy, cw, ch) = cells[i]
+    if i > 0 {
+      dl.fill_rect(cx, cy - 1.0, cw, 1.0, rgb=ui.panel_row)
+    }
+    dl.text(
+      labels[i],
+      cx + 10.0,
+      cy + ch / 2.0 - 8.0,
+      size=13.0,
+      rgb=ui.bar_text,
+    )
+    if i == 0 {
+      // 目录只回显：三端目录框各是一条 ABI（见 `save_dir` 段注），改法写在行尾。
+      let dir = save_dir()
+      let (tw, _) = env.measure_text(dir, 11.0, false)
+      let maxw = cw - 110.0
+      let shown = if tw > maxw && dir.length() > 3 {
+        "…" + dir[dir.length() - 3:].to_owned()
+      } else {
+        dir
+      }
+      dl.text(
+        shown,
+        cx + cw - 10.0 - minf(tw, maxw),
+        cy + ch / 2.0 - 7.0,
+        size=11.0,
+        rgb=ui.dim_text,
+      )
+    } else if i == 1 {
+      let rgb = style_colors()[clamp_i32(
+          st.style_color,
+          0,
+          style_colors().length() - 1,
+        )]
+      dl.fill_rect(
+        cx + cw - 34.0,
+        cy + ch / 2.0 - 9.0,
+        24.0,
+        18.0,
+        radius=4.0,
+        rgb~,
+      )
+    } else if i == 2 {
+      let wd = style_widths()[clamp_i32(
+          st.style_width,
+          0,
+          style_widths().length() - 1,
+        )]
+      let bar = minf(wd, 12.0)
+      dl.fill_rect(
+        cx + cw - 34.0,
+        cy + ch / 2.0 - bar / 2.0,
+        24.0,
+        bar,
+        radius=minf(2.0, bar / 2.0),
+        rgb=ui.bar_text,
+      )
+    } else {
+      let name = st.theme.name()
+      let (tw, _) = env.measure_text(name, 12.0, true)
+      dl.text(
+        name,
+        cx + cw - 10.0 - tw,
+        cy + ch / 2.0 - 8.0,
+        size=12.0,
+        bold=true,
+        rgb=ui.dim_text,
+      )
+    }
+    i = i + 1
   }
 }
 
@@ -776,69 +1637,493 @@ fn home_dir() -> String {
 }
 
 ///|
-/// 落盘路径：桌面目录 + `MoonShot_<本地时间>.png`（`T432`，对齐 PixPin 那种
-/// `PixPin_2026-09-24_11-31-58.png` 的形状）。
-///
-/// 以前是固定的 `moonui-shot.png`，第二次保存就静默覆盖第一张——截图工具里这
-/// 是最烦人的一种"数据丢失"（还没提示）。时间戳取自**本地时区**的
-/// `native_local_datetime`，不用 epoch 自己拼：拼出来的是 UTC，东八区差 8 小时。
-///
-/// 取不到本地时间（`None`）时退回 epoch 秒，仍然唯一、只是不好读——比给一个
-/// 固定名覆盖别人强。同秒连拍会撞名，这是可接受的：一次保存后 900ms 就退出。
-fn shot_path() -> String {
+/// 设置文件落点（`T442`）：`MOON_SHOT_SETTINGS` 优先，否则 `~/.moon-shot.conf`。
+/// 家目录一级文件——框架只有读写没有建目录，`~/Library/Application Support`
+/// 那条要先 `mkdir`（另一条 ABI），写进去只会失败（见 `settings.mbt` 段注）。
+fn settings_path() -> String {
+  match @env.get_env_var("MOON_SHOT_SETTINGS") {
+    Some(p) => if p.length() > 0 { p } else { settings_file_default() }
+    None => settings_file_default()
+  }
+}
+
+///|
+fn settings_file_default() -> String {
   let home = home_dir()
-  let stamp = match @native-common.native_local_datetime() {
-    Some(t) => t
-    None => "epoch-\{@native-common.native_time_ms() / 1000}"
-  }
-  let name = "MoonShot_" + stamp + ".png"
   if home.length() == 0 {
-    return @moonui.Fs::temp_dir() + name
+    return @moonui.Fs::temp_dir() + "moon-shot.conf"
   }
-  let sep = if @env.get_env_var("USERPROFILE") is Some(_) &&
+  home + path_sep() + ".moon-shot.conf"
+}
+
+///|
+/// 截图历史索引落点（`T457`）：`MOON_SHOT_RECENT` 优先，否则 `~/.moon-shot-recent`。
+/// 与设置文件同一处（家目录一级）——框架只有读写没有建目录。
+fn recent_path() -> String {
+  match @env.get_env_var("MOON_SHOT_RECENT") {
+    Some(p) => if p.length() > 0 { p } else { recent_file_default() }
+    None => recent_file_default()
+  }
+}
+
+///|
+fn recent_file_default() -> String {
+  let home = home_dir()
+  if home.length() == 0 {
+    return @moonui.Fs::temp_dir() + "moon-shot-recent"
+  }
+  home + path_sep() + ".moon-shot-recent"
+}
+
+///|
+/// 读历史（读不到就空列表，不 raise）。
+fn load_recent() -> Array[RecentEntry] {
+  let text = @moonui.Fs::read_text(recent_path()) catch { _ => None }
+  match text {
+    Some(t) => recent_parse(t)
+    None => []
+  }
+}
+
+///|
+/// 读 + 解析设置文件；读不到 / 解析失败都落默认值（不 raise，见 `settings.mbt`）。
+fn load_settings() -> Settings {
+  let base = Settings::default()
+  let text = @moonui.Fs::read_text(settings_path()) catch { _ => None }
+  match text {
+    Some(text) => Settings::parse(text, base)
+    None => base
+  }
+}
+
+///|
+/// 把设置整份写回（原子替换）。失败只打印——设置存不下不该让工具起不来。
+fn persist_settings(s : Settings) -> Unit {
+  @moonui.Fs::write_text_atomic(settings_path(), s.to_text()) catch {
+    _ => println("SETTINGS 写盘失败：\{settings_path()}")
+  }
+}
+
+///|
+/// 本轮保存目录（`T432`）：`MOON_SHOT_SAVE_DIR` 优先，再设置面板里的
+/// `save_dir`，否则 `~/Desktop`。环境变量排最前是因为判据/CI 靠它把落盘
+/// 钉进临时目录，设置文件排在它后面才不会被一次真跑永久改掉。
+///
+/// 用环境变量 / 设置文件而不是弹出目录选择框：原生目录框在三端各是一条不同的
+/// ABI（mac `NSOpenPanel` / Win `IFileDialog` / GTK `GtkFileChooser`），而这份
+/// example 的纯 MoonBit 约束不让它引 C。后期有目录框 ABI 再换。
+fn save_dir() -> String {
+  match @env.get_env_var("MOON_SHOT_SAVE_DIR") {
+    Some(d) => if d.length() > 0 { d } else { configured_save_dir() }
+    None => configured_save_dir()
+  }
+}
+
+///|
+fn configured_save_dir() -> String {
+  let d = load_settings().save_dir
+  if d.length() > 0 {
+    d
+  } else {
+    default_save_dir()
+  }
+}
+
+///|
+fn default_save_dir() -> String {
+  let home = home_dir()
+  if home.length() == 0 {
+    return @moonui.Fs::temp_dir()
+  }
+  let sep = path_sep()
+  home + sep + "Desktop"
+}
+
+///|
+/// 目录分隔符：`USERPROFILE` 有而 `HOME` 无 = Windows。
+fn path_sep() -> String {
+  if @env.get_env_var("USERPROFILE") is Some(_) &&
     @env.get_env_var("HOME") is None {
     "\\"
   } else {
     "/"
   }
-  home + sep + "Desktop" + sep + name
+}
+
+///|
+/// 落盘路径：保存目录 + `MoonShot_<本地时间>.png`（`T432`）。
+///
+/// 以前是固定名 `moonui-shot.png`，第二次保存就静默覆盖第一张——截图工具里
+/// 最烦人的一种"数据丢失"。时间戳取自**本地时区**（`native_local_datetime`），
+/// 不用 epoch 自己拼（那是 UTC，东八区差 8 小时）。取不到本地时间时退回
+/// epoch 秒，仍然唯一、只是不好读——同秒连拍会撞名，可接受（保存后 900ms 退出）。
+fn shot_path() -> String {
+  let stamp = match @native-common.native_local_datetime() {
+    Some(t) => t
+    None => "epoch-\{@native-common.native_time_ms() / 1000}"
+  }
+  let dir = save_dir()
+  let sep = path_sep()
+  let tail = if dir.has_suffix(sep) ||
+    dir.has_suffix("/") ||
+    dir.has_suffix("\\") {
+    ""
+  } else {
+    sep
+  }
+  dir + tail + "MoonShot_" + stamp + ".png"
 }
 
 ///|
 fn main raise {
   let app = @moonui-app.new_app()
   let b = app.backend()
+  // 取证开关：`MOON_SHOT_DEMO_WINDOWS=1` 只打印一次可见窗口列表就退出，**不开窗**。
+  // 用来在真机上挑一个能命中窗口的悬停点（`MOON_SHOT_DEMO_HOVER=x,y` 的 x,y 要
+  // 落在某条记录里），也顺手给人看一眼枚举结果对不对。
+  if @env.get_env_var("MOON_SHOT_DEMO_WINDOWS") is Some(_) {
+    let wins = @native-common.native_window_list()
+    println("WINDOWS \{wins.length()} 个")
+    for wi in wins {
+      println(
+        "  pid=\{wi.pid} rect=\{wi.x},\{wi.y} \{wi.w}x\{wi.h} title=\{wi.title}",
+      )
+    }
+    // 顺手抓头部那只窗的内容（`T438` 的可脚本化读数）：窗口截图这条链在锁屏 /
+    // 没屏幕录制授权时也应当能出图（`desktopIndependentWindow` 不吃遮挡、也不
+    // 依赖可交互桌面），这里给一条不用开窗就能跑的判据。
+    if wins.length() > 0 {
+      let wi = wins[0]
+      let cx = wi.x + wi.w / 2
+      let cy = wi.y + wi.h / 2
+      let png = @native-common.native_window_capture_at(cx, cy)
+      let dims = if png.length() >= 24 {
+        "\{be32(png, 16)}x\{be32(png, 20)}"
+      } else {
+        "-"
+      }
+      println(
+        "WINDOW_CAPTURE at=\{cx},\{cy} bytes=\{png.length()} png=\{dims}（0 = 没命中 / 平台缺席）",
+      )
+      match @env.get_env_var("MOON_SHOT_WINCAP_OUT") {
+        Some(path) =>
+          if png.length() > 0 {
+            @moonui.Fs::write_bytes_atomic(path, png) catch {
+              _ => println("WINDOW_CAPTURE 写盘失败：\{path}")
+            }
+            println("WINDOW_CAPTURE 落盘：\{path}")
+          }
+        None => ()
+      }
+    }
+    return
+  }
   // 整块屏（含菜单栏与 Dock / 任务栏），不是工作区（`T432`）：抓屏要连它们
   // 一起抓。用 `screen_work_area` 会两边各裁一条，存出来的图缺菜单栏和 Dock
   // ——用户人工体验时报的就是这个。
-  let (sw, sh) = @native-common.native_screen_bounds()
+  //
+  // 多显示器（`T440`）：光标在哪块屏就盖哪块。**不拼跨屏大图**——几块屏缩放
+  // 不同时（Retina 2x + 1x）"全局物理像素"这个坐标系不存在（见 `T440` 段注：
+  // 副屏像素区间会和主屏重叠），一块窗口也只能有一个 backing scale。单屏覆盖
+  // 是坐标口径下唯一能逐像素正确的选择；枚举缺席（Linux Wayland）时退回原
+  // "主屏 + screen_capture"路径。
+  let displays = @native-common.native_display_list()
+  let cursor_global = @native-common.native_mouse_global()
+  // 取证 / 显式选屏：`MOON_SHOT_DISPLAY=<下标>` 直接指定覆盖哪块屏（下标按
+  // `MOON_SHOT_DISPLAY_LIST` 打印的顺序）。给"第二块屏这条路"一条可复现的
+  // 真机入口——正常启动的光标在谁那儿就截谁，没法用脚本摆到副屏上去。
+  let picked = match @env.get_env_var("MOON_SHOT_DISPLAY") {
+    Some(v) => {
+      let idx = (@string.from_str(v[:]) : Int32) catch { _ => -1 }
+      if idx >= 0 && idx < displays.length() {
+        Some(idx)
+      } else {
+        println(
+          "MOON_SHOT_DISPLAY=\{v} 越界（共 \{displays.length()} 块），按光标选",
+        )
+        pick_display(displays, cursor_global)
+      }
+    }
+    None => pick_display(displays, cursor_global)
+  }
   // 覆盖窗是**无边框**的（`T435`），整块屏都是它的：窗口与底图都按整屏走，
   // 内容坐标 == 屏幕坐标（`off` 恒 0）。这条是 `T432` 那半边账的收尾——带
   // 标题栏的窗会被 AppKit 夹进可见区：本机请求整屏高 2880 只给到 2654，客户区
   // 更只剩 2598（还要减标题栏），菜单栏与 Dock 那两条永远盖不住。
   //
-  // 摆位仍按可见区左上量（ABI 坐标契约没变）：要窗顶压到屏幕顶，y 给
-  // `-off_y`；`off_y` 就是菜单栏那条（本机 50 物理像素）。x 同理，左边有
-  // Dock 时工作区原点不在 0。
+  // 摆位按**显示器全局逻辑坐标**（主屏物理顶边为原点、y 向下）：所选屏的
+  // `(d.x, d.y)` 就是它自己的左上角，铺到该点即整屏覆盖；`set_position` /
+  // `window_position` 在 `T440` 已统一成这套刻度（`moonui_native_apply_origin`
+  // 用主屏 frame 顶边换算），与 `display_list` 同源。
   let (off_x, off_y) = @native-common.native_screen_work_area_origin()
-  // 抓屏必须发生在建窗之前：窗口一旦落地（哪怕还没 show），有的平台会把它
-  // 画进合成层，快照里就多出一只自己的窗。scale 用进程 DPI 算，不依赖窗口。
   let dpi = @native-common.native_system_dpi().to_double()
-  let scale = if dpi < 96.0 { 1.0 } else { dpi / 96.0 }
-  let pw = maxi(1, sw)
-  let ph = maxi(1, sh)
+  let sys_scale = if dpi < 96.0 { 1.0 } else { dpi / 96.0 }
+  let mut scale = sys_scale
+  let mut pw = 0
+  let mut ph = 0
+  let mut disp_x = -off_x.to_double() / sys_scale
+  let mut disp_y = -off_y.to_double() / sys_scale
+  let mut display_index = -1
+  match picked {
+    Some(i) => {
+      let d = displays[i]
+      // scale_pm 异常（0/负）时不拿它做除数：退回系统 DPI，抓屏尺寸也按它算。
+      scale = if d.scale_pm > 0 {
+        d.scale_pm.to_double() / 1000.0
+      } else {
+        sys_scale
+      }
+      pw = display_px_wide(d)
+      ph = display_px_high(d)
+      disp_x = d.x.to_double()
+      disp_y = d.y.to_double()
+      display_index = i
+    }
+    None => {
+      let (sw, sh) = @native-common.native_screen_bounds()
+      pw = sw
+      ph = sh
+    }
+  }
+  let pw = maxi(1, pw)
+  let ph = maxi(1, ph)
   let lw = pw.to_double() / scale
   let lh = ph.to_double() / scale
   // 一张图两个身份：显示底图与"没选框时原样落盘"的整屏图现在是同一块像素
   // （窗口盖住的就是整屏）。`png_full` 留名是给落盘那条分支一个明确的读数。
-  let mut png = @native-common.native_screen_capture(0, 0, pw, ph)
+  let mut png = if display_index >= 0 {
+    @native-common.native_screen_capture_display(display_index, 0, 0, pw, ph)
+  } else {
+    @native-common.native_screen_capture(0, 0, pw, ph)
+  }
   let mut png_full = png
+  // 取证开关：`MOON_SHOT_DISPLAY_LIST=1` 打印显示器枚举结果与选中的屏再退出，
+  // 不开窗。给"枚举 + 选屏"这条新链留一条可脚本化的真机读数。
+  if @env.get_env_var("MOON_SHOT_DISPLAY_LIST") is Some(_) {
+    println("DISPLAYS \{displays.length()} 块：")
+    for d in displays {
+      println(
+        "  rect=\{d.x},\{d.y} \{d.w}x\{d.h} 点 scale=\{d.scale_pm}px1000 main=\{d.is_main}",
+      )
+    }
+    match cursor_global {
+      Some((cx, cy)) => println("CURSOR global=(\{cx},\{cy})")
+      None => println("CURSOR global=unknown（本平台读不到）")
+    }
+    match picked {
+      Some(i) =>
+        println("PICKED index=\{i} capture=\{pw}x\{ph}px scale=\{scale}")
+      None => println("PICKED none（退回归主屏路径）")
+    }
+    return
+  }
   // 取证开关：`MOON_SHOT_FORCE_NO_CAPTURE=1` 把抓到的图丢掉，走"没有底图"那条
   // 分支。本机有屏幕录制授权，真跑不出失败态；不做成可复现的，改完这段提示就
   // 只能靠别人在别的机器上截一张图来验。
   if @env.get_env_var("MOON_SHOT_FORCE_NO_CAPTURE") is Some(_) {
     png = b""
     png_full = b""
+  }
+  // 取证开关：`MOON_SHOT_DEMO_BG=<png 路径>` 拿磁盘上一张 PNG 当底图，不抓屏。
+  // 锁屏 / 没授权时抓不到屏，但"悬停预填选区、暗化、手柄"这段绘制照样要核对；
+  // 给一张现成的图就能在离屏快照里看到覆盖层落在图上的位置，也能配合
+  // `MOON_SHOT_AUTOSAVE_MS` 验"按命中矩形烧入落盘"的整条链路。
+  match @env.get_env_var("MOON_SHOT_DEMO_BG") {
+    Some(path) =>
+      match @moonui.Fs::read_bytes(path) {
+        Some(b) =>
+          if b.length() > 0 {
+            png = b
+            png_full = b
+          }
+        None => println("DEMO_BG 读不到：\{path}")
+      }
+    None => ()
+  }
+  // 取证开关（`T444`）：`MOON_SHOT_DEMO_SCROLL=<帧数>` 把这张底图切成互相
+  // 重叠的切片，再当"滚动抓到的连续帧"喂给拼接链，打印落点/总高/像素差，
+  // 不开窗。值通常是 4；`MOON_SHOT_SCROLL_OUT=<png>` 把拼出来的长图落盘。
+  //
+  // 为什么切自己而不是等外部喂帧：本机没有"驱动别的应用滚动"的 ABI（见
+  // `scroll.mbt` 文件头注）。切片来源是真抓屏图，验的是同一套签名/匹配/贴图
+  // 代码在真像素上的正确性——只有"帧从滚动中来"这一半不在这条判据里。
+  match @env.get_env_var("MOON_SHOT_DEMO_SCROLL") {
+    Some(v) => {
+      let n = ((@string.from_str(v[:]) : Int32) catch { _ => 4 }).to_int()
+      if png.length() < 24 {
+        println("SCROLL 没底图，跳过（读屏授权 / 锁屏）")
+      } else {
+        let (plan, out, diff) = scroll_selftest(png, n, scroll_cols())
+        let mut offs = ""
+        for o in plan.offsets {
+          if offs.length() > 0 {
+            offs = offs + ","
+          }
+          offs = offs + o.to_string()
+        }
+        println(
+          "SCROLL frames=\{plan.offsets.length()} offsets=[\{offs}] total_h=\{plan.total_h} matched=\{plan.matched} appended=\{plan.appended} dups=\{plan.dups} truncated=\{plan.truncated} out=\{png_w(out)}x\{png_h(out)} diff=\{diff.mismatched}/\{diff.compared}",
+        )
+        match @env.get_env_var("MOON_SHOT_SCROLL_OUT") {
+          Some(path) =>
+            if out.length() > 0 {
+              @moonui.Fs::write_bytes_atomic(path, out) catch {
+                _ => println("SCROLL 写盘失败：\{path}")
+              }
+              println("SCROLL 落盘：\{path}")
+            }
+          None => ()
+        }
+      }
+      return
+    }
+    None => ()
+  }
+  // 取证开关（`T445`）：`MOON_SHOT_GIF_OUT=<path>` 把这 1..N 帧（同一张底图
+  // 按不同亮度做 8 级渐变，模拟"画面在动"）编码成 GIF 落盘，不开窗。
+  // `MOON_SHOT_GIF_FRAMES` 帧数（默认 6）、`MOON_SHOT_GIF_DELAY` 每帧百分之一秒
+  // （默认 10）。
+  //
+  // 为什么帧是合成而不是真录屏：帧捕获那半边是现成的 `native_screen_capture*`，
+  // 缺的只有"按节拍连续抓 + 编码"——本开关验编码；真录屏需要新 ABI 起停与帧
+  // 节拍回调，单列欠账（见 TODO 的「录屏帧捕获」）。
+  match @env.get_env_var("MOON_SHOT_GIF_OUT") {
+    Some(path) => {
+      if png.length() < 24 {
+        println("GIF 没底图，跳过（读屏授权 / 锁屏）")
+      } else {
+        let n = match @env.get_env_var("MOON_SHOT_GIF_FRAMES") {
+          Some(v) =>
+            ((@string.from_str(v[:]) : Int32) catch { _ => 6 }).to_int()
+          None => 6
+        }
+        let delay = match @env.get_env_var("MOON_SHOT_GIF_DELAY") {
+          Some(v) =>
+            ((@string.from_str(v[:]) : Int32) catch { _ => 10 }).to_int()
+          None => 10
+        }
+        let w = png_w(png)
+        let h = png_h(png)
+        let base = gif_frame_rgba(png)
+        let frames : Array[Bytes] = []
+        if base.length() == w.to_int() * h.to_int() * 4 {
+          let mut f = 0
+          while f < n {
+            // 每帧整体加减一档亮度（-24..+24），肉眼可见且不改变结构。
+            let shift = (f - n / 2) * 8
+            let px : Array[Byte] = []
+            let mut i = 0
+            let total = w.to_int() * h.to_int()
+            while i < total {
+              let o = i * 4
+              let mut k = 0
+              while k < 3 {
+                let mut v = base[o + k].to_int() + shift
+                if v < 0 {
+                  v = 0
+                }
+                if v > 255 {
+                  v = 255
+                }
+                px.push(v.to_byte())
+                k = k + 1
+              }
+              px.push(base[o + 3])
+              i = i + 1
+            }
+            frames.push(Bytes::from_array(px))
+            f = f + 1
+          }
+        }
+        let gif = if frames.length() > 0 {
+          gif_encode(w.to_int(), h.to_int(), frames, delay)
+        } else {
+          b""
+        }
+        println(
+          "GIF frames=\{gif_frame_count(gif)} want=\{frames.length()} size=\{w}x\{h} bytes=\{gif.length()} delay=\{delay}cs",
+        )
+        if gif.length() > 0 {
+          @moonui.Fs::write_bytes_atomic(path, gif) catch {
+            _ => println("GIF 写盘失败：\{path}")
+          }
+          println("GIF 落盘：\{path}")
+          // 同一条链的下一步：同一批帧再封一份 APNG（`T445`）。GIF 是 3-3-2
+          // 调色板（有损），APNG 直接把每帧的原 PNG 装进去（无损）——两个文件
+          // 放一起，肉眼就能看出量化损失在哪。
+          let pngs : Array[Bytes] = []
+          for fr in frames {
+            let one = apng_rgba_png(w.to_int(), h.to_int(), fr)
+            if one.length() == 0 {
+              break
+            }
+            pngs.push(one)
+          }
+          let apng = apng_encode(pngs, 0)
+          if apng.length() > 0 {
+            let ap_name = "\{path}.png"
+            @moonui.Fs::write_bytes_atomic(ap_name, apng) catch {
+              _ => println("APNG 写盘失败：\{ap_name}")
+            }
+            println(
+              "APNG frames=\{apng_frame_count(apng)} want=\{pngs.length()} size=\{w}x\{h} bytes=\{apng.length()}",
+            )
+            println("APNG 落盘：\{ap_name}")
+          } else {
+            println("APNG 跳过（canvas 导 PNG 失败或帧不合格）")
+          }
+        }
+      }
+      return
+    }
+    None => ()
+  }
+  // 图片分割 / 拼合（`T446`）：`MOON_SHOT_SPLIT_OUT=<目录前缀>` 把这张图按
+  // `MOON_SHOT_SPLIT_N`（默认 3）段切开落盘，再原样拼回去写成 `<前缀>-join.png`
+  // 并打印回环差——一条命令同时验"切得对"和"拼得回"。
+  let split_out = @env.get_env_var("MOON_SHOT_SPLIT_OUT")
+  if png.length() >= 24 {
+    match split_out {
+      Some(prefix) => {
+        let n = match @env.get_env_var("MOON_SHOT_SPLIT_N") {
+          Some(v) =>
+            ((@string.from_str(v[:]) : Int32) catch { _ => 3 }).to_int()
+          None => 3
+        }
+        let parts = split_png(png, n)
+        let mut heights = ""
+        for p in parts {
+          heights = heights + "\{png_h(p)},"
+        }
+        let back = if parts.length() > 0 { join_pngs(parts) } else { b"" }
+        let diff = if back.length() > 0 {
+          png_diff(back, png, 3)
+        } else {
+          PngDiff::{ mismatched: -1, compared: 0, }
+        }
+        println(
+          "SPLIT parts=\{parts.length()} want=\{n} heights=[\{heights}] src=\{png_w(png)}x\{png_h(png)} joined=\{png_w(back)}x\{png_h(back)} diff=\{diff.mismatched}/\{diff.compared}",
+        )
+        let mut i = 0
+        while i < parts.length() {
+          let path = "\{prefix}-\{i + 1}.png"
+          @moonui.Fs::write_bytes_atomic(path, parts[i]) catch {
+            _ => println("SPLIT 写盘失败：\{path}")
+          }
+          println("SPLIT 落盘：\{path}")
+          i = i + 1
+        }
+        if back.length() > 0 {
+          let path = "\{prefix}-join.png"
+          @moonui.Fs::write_bytes_atomic(path, back) catch {
+            _ => println("SPLIT 合并落盘失败：\{path}")
+          }
+          println("SPLIT 合并落盘：\{path}")
+        }
+        return
+      }
+      None => ()
+    }
   }
   if png.length() == 0 {
     // 终端里也说一句：窗口那一大片灰对不上号时，先看这里。
@@ -852,8 +2137,27 @@ fn main raise {
     Some(v) => parse_point(v)
     None => None
   }
+  // 设置（`T442`）：启动读一次，颜色/线宽/主题/保存目录全部从这里来。退出时
+  // 不再回写——面板里每改一项当场写一次（见 `persist_settings`），这样设置
+  // 一致地"改了就算数"，也不会把启动后没动过的默认值覆盖用户手改的文件。
+  let settings = load_settings()
   let shot = Shot::{
     rect: Rect::new(0.0, 0.0, 0.0, 0.0),
+    windows: @native-common.relocate_window_list(
+      @native-common.native_window_list(),
+      disp_x,
+      disp_y,
+      sys_scale,
+      scale,
+    ),
+    style_color: clamp_i32(settings.color, 0, style_colors().length() - 1),
+    style_width: clamp_i32(settings.width, 0, style_widths().length() - 1),
+    style_font: text_font_default(),
+    settings_open: false,
+    theme: settings.theme,
+    recent: load_recent(),
+    recent_open: false,
+    split: SplitSession::new(),
     drag: Drag::Idle,
     has_region: false,
     saved: false,
@@ -876,15 +2180,24 @@ fn main raise {
     scale,
     image: png,
     full: png_full,
+    from_capture: true,
     off_x: 0,
     off_y: 0,
     baked: false,
     edit: None,
+    bubble: None,
+    sel: [],
+    sel_bases: [],
+    sel_preview: Rect::new(0.0, 0.0, 0.0, 0.0),
+    auto: false,
+    hover_ms: 0,
     status: if png.length() == 0 {
       "抓屏失败：检查屏幕录制授权"
     } else {
       ""
     },
+    pinmgr_open: false,
+    pin_rows: [],
   }
   // 底图：原生 Image 控件（平台解码/方向，Retina 由控件自己处理）。
   let bg = @moonui.Widget::image(b)
@@ -905,6 +2218,61 @@ fn main raise {
   face.set_expand(true) catch {
     _ => ()
   }
+  // 「对已有图再裁」（`T432` 阶段 3）：把一份 PNG 整份换成底图。
+  //
+  // 为什么不做"在已烧好的图上再裁一刀"的独立模式：底图在绘制、取色、烧入三条
+  // 路上是同一个 `Shot` 字段，换掉 `image` / `img` 这几项之后，往下走的选区、
+  // 手柄、标注、导出**一行都不用变**——"再裁一次"就是再走一次正常的出图，
+  // 不存在第二套像素账。尺寸（`iw/ih`）也跟着换：绘制与取色都以它为口径。
+  let load_image = fn(bytes : Bytes) -> Unit raise @moonui.UiError {
+    let w = if bytes.length() >= 24 { be32(bytes, 16) } else { 0 }
+    let h = if bytes.length() >= 24 { be32(bytes, 20) } else { 0 }
+    shot.image = bytes
+    shot.full = bytes
+    shot.from_capture = false
+    shot.img = decode_png(bytes)
+    shot.iw = w
+    shot.ih = h
+    // 换算口径必须跟着图走：Image 控件按 `Contain`（mac 默认档）等比铺满
+    // 视口，所以"逻辑点 → 图像素"是 `iw/lw`（竖向同理，两者相等才不乱）。
+    // 沿用抓屏那个 `scale` 会让取色/烧入按屏幕倍率去量一张 1024 宽的图，
+    // 读出来的位置整块偏出画面（第一次真跑就是这样：落盘 2048×1152）。
+    if w > 0 && h > 0 {
+      shot.scale = fit_scale(w, lw)
+    }
+    shot.has_region = false
+    shot.auto = false
+    // 没有 `History::clear`，也不新加一个只给这里用的方法：撤销栈与这里
+    // 无关，空历史就是"还没画"。把 `undone` 清掉，`done` 本身是空数组即可。
+    shot.hist = History::new()
+    shot.pending = None
+    shot.pen_pts = []
+    shot.edit = None
+    bg.set_image_bytes(bytes) catch {
+      _ => ()
+    }
+    face.repaint()
+  }
+  // 无人值守换底图：`MOON_SHOT_DEMO_OPEN=<png 路径>` 启动就按 `⌘O` 那条路换
+  // 底图（走同一个 `load_image`，不绕过面板逻辑之外另写一份），并打印尺寸。
+  // 取不了面板（无人值守）时这条就是「对已有图再裁」的可复现入口。
+  match @env.get_env_var("MOON_SHOT_DEMO_OPEN") {
+    Some(path) =>
+      match @moonui.Fs::read_bytes(path) {
+        Some(bytes) =>
+          if is_png(bytes) {
+            load_image(bytes)
+            shot.status = "已换底图：\{path}"
+            println(
+              "loaded(png) \{bytes.length()}B \{shot.iw}x\{shot.ih} -> \{path}",
+            )
+          } else {
+            println("DEMO_OPEN 不是 PNG（只认 PNG 底图）：\{path}")
+          }
+        None => println("DEMO_OPEN 读不到：\{path}")
+      }
+    None => ()
+  }
   let win = app.create_window("Moon Shot", @moonui.LogicalSize(lw, lh))
   win.set_title("Moon Shot")
   // 无边框（`T435`）：**先**换风格，再摆尺寸与位置——换风格之前，任何"整屏"
@@ -920,13 +2288,25 @@ fn main raise {
     _ => ()
   }
   win.set_size(@moonui.LogicalSize(lw, lh))
-  // 整屏钉到屏幕原点：y 给 `-off_y` 才压得住菜单栏那条（x 同理，左边有 Dock
-  // 时工作区原点不在 0）。**位置可以为负**——Core 那条换算以前把负数夹成 0，
-  // 于是 `(0, -off_y)` 静默变成 `(0, 0)`、上边总差一条菜单栏（`T432` 那次
-  // "试验"就是这么失败的；`T435` 修在 `NativeBackend::set_window_position`）。
-  win.set_position(
-    @moonui.LogicalPoint(-off_x.to_double() / scale, -off_y.to_double() / scale),
-  )
+  // 整屏覆盖：`(disp_x, disp_y)` 就是所选屏在**全局刻度**（主屏物理顶边为
+  // 原点、y 向下，`display_list` 同一套）里的左上角——`set_position` /
+  // `window_position` 在 `T440` 已统一成这套量尺（`apply_origin` 用主屏 frame
+  // 顶边换算），铺到该点就是整屏。旧口径的 `-off_y`（从可见区上边量）在这套
+  // 空间里等于把窗口顶出屏幕，AppKit 会夹回顶边、读回 0。
+  //
+  // 枚举缺席（Linux Wayland）时走老路径：`off_x/off_y` 是主屏工作区相对主屏
+  // 左上角的偏移（菜单栏 + 左侧 Dock），取负即工作区左上角在全局里的位置。
+  let cover_x = if display_index >= 0 {
+    disp_x
+  } else {
+    -off_x.to_double() / sys_scale
+  }
+  let cover_y = if display_index >= 0 {
+    disp_y
+  } else {
+    -off_y.to_double() / sys_scale
+  }
+  win.set_position(@moonui.LogicalPoint(cover_x, cover_y))
   let root = @moonui.Widget::stack(b, [bg, face])
   root.set_expand(true) catch {
     _ => ()
@@ -953,6 +2333,41 @@ fn main raise {
     shot.has_region = true
     shot.status = "演示选区（拖角/边调整，拖内部移动）"
   }
+  // 演示 / 取证开关：设 `MOON_SHOT_DEMO_HOVER=x,y`（逻辑坐标）时把命中点钉在
+  // 那里，模拟"用户把鼠标悬停在某窗口上"，验自动框选（`T436`）。本机注入不了
+  // 真鼠标，这条把"悬停 → 命中 → 预填选区"整段走一遍。
+  match @env.get_env_var("MOON_SHOT_DEMO_HOVER") {
+    Some(v) =>
+      match parse_point(v) {
+        Some((hx, hy)) => {
+          let dpx = (hx * scale).to_int()
+          let dpy = (hy * scale).to_int()
+          match @native-common.hit_window(shot.windows, dpx, dpy) {
+            Some(wi) => {
+              shot.rect = Rect::new(
+                wi.x.to_double() / scale,
+                wi.y.to_double() / scale,
+                (wi.x + wi.w).to_double() / scale,
+                (wi.y + wi.h).to_double() / scale,
+              ).clamp_inside(lw, lh)
+              shot.has_region = true
+              shot.auto = true
+              shot.cursor = Some((hx, hy))
+              shot.status = "悬停命中：\{wi.title}（\{wi.w}×\{wi.h} 物理像素）"
+              println(
+                "HOVER hit pid=\{wi.pid} rect=\{wi.x},\{wi.y} \{wi.w}x\{wi.h} title=\{wi.title}",
+              )
+            }
+            None => {
+              shot.status = "悬停未命中任何窗口（\{shot.windows.length()} 个可见窗）"
+              println("HOVER miss windows=\{shot.windows.length()}")
+            }
+          }
+        }
+        None => ()
+      }
+    None => ()
+  }
   // 演示 / 取证开关：设 `MOON_SHOT_DEMO_ANNOT=1` 时往选区里塞六条标注
   // （每种工具各一条）。本机注入不了鼠标（没有辅助功能授权），"点工具条 →
   // 拖一笔"这条链路没法用模拟输入验；把成品直接摆上去，至少能截图核对外观。
@@ -962,6 +2377,19 @@ fn main raise {
     let ry = shot.rect.y0
     let rw = shot.rect.width()
     let rh = shot.rect.height()
+    // 聚光灯（`T447`）摆在**第一位**：它压暗的是底图，后面画的标注应当压在
+    // 亮洞/暗场上可见——真实使用里聚光灯也通常是"先圈重点再补细节"。
+    shot.hist.push(
+      Annot::shape(
+        Tool::Spotlight,
+        rx + rw * 0.20,
+        ry + rh * 0.06,
+        rx + rw * 0.78,
+        ry + rh * 0.50,
+        0x000000,
+        0.0,
+      ),
+    )
     shot.hist.push(
       Annot::shape(
         Tool::Rect,
@@ -1048,9 +2476,292 @@ fn main raise {
         12.0,
       ),
     )
+    // 画笔式马赛克（`T458`）：在下面那条"涂抹"笔画上盖一行格。
+    let smear : Array[(Double, Double)] = []
+    let mut si = 0
+    while si <= 16 {
+      smear.push(
+        (rx + rw * (0.10 + si.to_double() / 16.0 * 0.42), ry + rh * 0.955),
+      )
+      si = si + 1
+    }
+    shot.hist.push(
+      Annot::stroke(Tool::MosaicBrush, dedupe(smear, 2.0), 0x000000, 10.0),
+    )
     shot.hist.push(Annot::badge(1, rx + rw * 0.06, ry + rh * 0.52, 0xFF3B30))
     shot.hist.push(Annot::badge(2, rx + rw * 0.72, ry + rh * 0.86, 0xFF3B30))
-    shot.status = "演示标注：9 条（矩形/椭圆/箭头/直线/画笔/高亮/马赛克/序号×2）"
+    // 测距（`T448`）：沿选区下半部分量一条水平距离，读数落在中点上侧。
+    shot.hist.push(
+      Annot::shape(
+        Tool::Measure,
+        rx + rw * 0.12,
+        ry + rh * 0.90,
+        rx + rw * 0.86,
+        ry + rh * 0.90,
+        0x32ADE6,
+        2.0,
+      ),
+    )
+    // 括号（`T449`）：扣住左侧那句/那块内容。
+    shot.hist.push(
+      Annot::shape(
+        Tool::Bracket,
+        rx + rw * 0.04,
+        ry + rh * 0.55,
+        rx + rw * 0.30,
+        ry + rh * 0.72,
+        0xFF9500,
+        3.0,
+      ),
+    )
+    // 角度（`T450`）：选框右下的两条射线夹一个 ~40° 角。
+    shot.hist.push(
+      Annot::shape(
+        Tool::Angle,
+        rx + rw * 0.74,
+        ry + rh * 0.62,
+        rx + rw * 0.92,
+        ry + rh * 0.78,
+        0x8E7CF0,
+        2.0,
+      ),
+    )
+    // 气泡（`T451`）：右上角一句"看这里"，云朵框 + 左下尾巴。
+    shot.hist.push(Annot::{
+      ..Annot::shape(
+        Tool::SpeechBubble,
+        rx + rw * 0.66,
+        ry + rh * 0.04,
+        rx + rw * 0.94,
+        ry + rh * 0.16,
+        0x2F3A4A,
+        2.0,
+      ),
+      text: "看这里",
+    })
+    shot.status = "演示标注：15 条（聚光 + 测距 + 括号 + 角度 + 气泡 + 矩形/椭圆/箭头/直线/画笔/高亮/马赛克/涂抹/序号×2）"
+  }
+  // 取证开关（`T456`）：先伪造"删过序号留下的空洞"（把两条序号改成 7 和 9），
+  // 再按取值决定是否清零重排：`0` = 只留空洞，`1` = 空洞 + 重排。两档各出一
+  // 张快照，逐像素差应只落在两个序号圆内——这就是"重排真的改了号"的读数。
+  match @env.get_env_var("MOON_SHOT_DEMO_RENUMBER") {
+    Some(v) => {
+      let items = shot.hist.items()
+      let fake : Array[Int32] = [7, 9]
+      let mut k = 0
+      for i in 0..<items.length() {
+        let a = items[i]
+        if a.kind == Tool::Number {
+          let cx = (a.x0 + a.x1) / 2.0
+          let cy = (a.y0 + a.y1) / 2.0
+          if k < fake.length() {
+            let _ = shot.hist.replace_at(
+              i,
+              Annot::badge(fake[k], cx, cy, a.rgb),
+            )
+          }
+          k = k + 1
+        }
+      }
+      if v == "1" {
+        let n = shot.hist.renumber_from_zero()
+        shot.status = "序号重排（演示）：\{n} 个，编号 1..\{n}"
+      } else {
+        shot.status = "序号空洞（演示）：7 / 9"
+      }
+    }
+    None => ()
+  }
+  // 取证开关：`MOON_SHOT_DEMO_RECENT=<n>` 把历史面板摆出来（`T457`）。历史是
+  // 一份索引文件，本机注入不了点击；直接把 n 条假记录塞进内存态，至少能截图
+  // 核对面板布局、行标签与模态遮罩。落盘那一半由 `recent_*` 判据与真跑
+  // `RECENT add ...` 读数覆盖。
+  match @env.get_env_var("MOON_SHOT_DEMO_RECENT") {
+    Some(v) => {
+      let n = (@string.from_str(v.trim()[:]) : Int32).to_int() catch { _ => 3 }
+      let cnt = if n < 1 { 1 } else { n }
+      let fake : Array[RecentEntry] = []
+      let mut i : Int32 = 0
+      while i < cnt {
+        let hh = 20 + i
+        fake.push(RecentEntry::{
+          stamp: "2026-12-01_10-\{hh}-00",
+          w: 2560,
+          h: 1440,
+          path: "/tmp/ms-demo/MoonShot_2026-12-01_10-\{hh}-00.png",
+        })
+        i = i + 1
+      }
+      shot.recent = fake
+      shot.recent_open = true
+      shot.status = "历史（演示）：\{cnt} 条"
+    }
+    None => ()
+  }
+  // 取证开关：`MOON_SHOT_DEMO_SELECT=<下标>` 启动就选中第 N 条标注（`T452`）。
+  // 本机注入不了鼠标点击，"点中一条 → 看到选中框"这条链路没法用模拟输入验；
+  // 把选中态直接摆上去，至少能截图核对选中框的位置与颜色。
+  // **它验不了命中测试**——那部分由 `hit_test` 的判据覆盖。
+  match @env.get_env_var("MOON_SHOT_DEMO_SELECT") {
+    Some(v) => {
+      // 多选（`T453`）：逗号分隔，如 `0,2` 选第 1 与第 3 条。
+      let picked : Array[Int32] = []
+      for part in v.split(",") {
+        let s = part.trim()
+        if s.length() > 0 {
+          let n = (@string.from_str(s[:]) : Int32).to_int() catch { _ => -1 }
+          if n >= 0 && n < shot.hist.count() {
+            picked.push(n)
+          } else {
+            shot.status = "演示选中越界：\{s}（共 \{shot.hist.count()} 条）"
+          }
+        }
+      }
+      if picked.length() > 0 {
+        shot.sel = picked
+        shot.status = "已选 \{picked.length()} 条（演示）"
+      }
+    }
+    None => ()
+  }
+  // 取证开关（`T455`）：`MOON_SHOT_DEMO_MARQUEE=x0,y0,x1,y1` 启动就摆一个
+  // 框选预览框，并把 `annots_in_rect` 圈到的标注塞进选中。本机注入不了
+  // 鼠标，"空白处拖一个框 → 圈住几条"这条链路没法用模拟输入验；把落点直接
+  // 摆上去，至少能截图核对预览框与选中集合的**同一份**几何。
+  match @env.get_env_var("MOON_SHOT_DEMO_MARQUEE") {
+    Some(v) => {
+      let nums : Array[Double] = []
+      for part in v.split(",") {
+        let s = part.trim()
+        if s.length() > 0 {
+          let d = (@string.from_str(s[:]) : Double) catch { _ => -1.0e9 }
+          if d > -1.0e9 {
+            nums.push(d)
+          }
+        }
+      }
+      if nums.length() == 4 {
+        let box = Rect::new(nums[0], nums[1], nums[2], nums[3])
+        let hits = annots_in_rect(shot.hist.items(), box)
+        shot.sel = hits
+        shot.sel_preview = box
+        shot.status = "框选（演示）：圈住 \{hits.length()} 条"
+      } else {
+        shot.status = "演示框选参数坏：要四个数（x0,y0,x1,y1）"
+      }
+    }
+    None => ()
+  }
+  // 取证开关：`MOON_SHOT_DEMO_TOOL=<键>` 启动就把工具切成该键对应的那个
+  // （`r`/`e`/`a`/`l`/`p`/`h`/`m`/`k`/`n`/`t`）。样式面板（`T427`）只在标注工具下
+  // 画，而本机注入不了点击，不切工具的快照里看不到面板。
+  match @env.get_env_var("MOON_SHOT_DEMO_TOOL") {
+    Some(k) =>
+      match tool_by_key(k) {
+        Some(t) =>
+          if t != Tool::Select {
+            shot.tool = t
+            shot.status = "工具：\{t.label()}（演示）"
+          }
+        None => ()
+      }
+    None => ()
+  }
+  // 取证开关（`T459`）：`MOON_SHOT_DEMO_FONT=<0..3>` 启动就选中字号档，
+  // 配合 `MOON_SHOT_DEMO_TOOL=t` 的快照能看到下排字号档的高亮与字级差。
+  match @env.get_env_var("MOON_SHOT_DEMO_FONT") {
+    Some(k) => {
+      let n = (@string.from_str(k[:]) : Int32) catch { _ => -1 }
+      if n >= 0 && n < text_fonts().length() {
+        shot.style_font = n
+        shot.status = "字号：\{styled_font(shot).to_int()}pt（演示）"
+      }
+    }
+    None => ()
+  }
+  // 取证开关（`T442`）：`MOON_SHOT_DEMO_SETTINGS=1` 启动就开设置面板（本机
+  // 注入不了 `,` 键，离屏快照要靠这条拍到它）。`MOON_SHOT_DEMO_SETTINGS_CLICK=
+  // <行号>` 再走一次**面板那一行**的点击逻辑（与鼠标处理同一段代码路径之外
+  // 的纯函数 `settings_cycle` + `persist_settings`），用于验"点了就写盘"。
+  if @env.get_env_var("MOON_SHOT_DEMO_SETTINGS") is Some(_) {
+    shot.settings_open = true
+    shot.status = "设置（演示）"
+  }
+  // 取证开关（`T461`）：`MOON_SHOT_DEMO_PINMGR=1` 启动就开贴图窗管理页
+  // （本机注入不了 ⌘P）。贴图本身由 `MOON_SHOT_DEMO_PIN` 那条链创建。
+  if @env.get_env_var("MOON_SHOT_DEMO_PINMGR") is Some(_) {
+    shot.pinmgr_open = true
+    shot.status = "贴图管理（演示）"
+  }
+  // 取证开关（`T460`）：`MOON_SHOT_DEMO_SPLIT=<段数>` 启动就打开分割面板并
+  // 定段数（本机注入不了 ⌘S）。
+  match @env.get_env_var("MOON_SHOT_DEMO_SPLIT") {
+    Some(v) => {
+      let n = (@string.from_str(v[:]) : Int32) catch { _ => 3 }
+      shot.split.open = true
+      shot.split.n = split_clamp_n(n)
+      shot.status = split_row_text(shot.split.n, 0)
+    }
+    None => ()
+  }
+  match @env.get_env_var("MOON_SHOT_DEMO_SETTINGS_CLICK") {
+    Some(v) => {
+      let row = (@string.from_str(v[:]) : Int32) catch { _ => -1 }
+      match
+        settings_cycle(
+          settings,
+          row,
+          style_colors().length(),
+          style_widths().length(),
+        ) {
+        Some((c, wd, th)) => {
+          settings.color = c
+          settings.width = wd
+          settings.theme = th
+          shot.style_color = c
+          shot.style_width = wd
+          shot.theme = th
+          persist_settings(settings)
+          println(
+            "SETTINGS row=\{row} color=\{c} width=\{wd} theme=\{th.name()} -> \{settings_path()}",
+          )
+        }
+        None =>
+          println(
+            "SETTINGS row=\{row} 不是可轮换的行（0 = 保存目录）",
+          )
+      }
+    }
+    None => ()
+  }
+  // 取证开关：`MOON_SHOT_DEMO_RECENT_CLICK=<行号>` 走一遍**历史面板那一行**的
+  // 点击逻辑（与鼠标处理同一条路：`recent_hit` 判中 → 读盘 → `load_image`），
+  // 用于验"点了就换底图"。只走 `load_image` 与 `recent_hit`，不再造一套假数据。
+  match @env.get_env_var("MOON_SHOT_DEMO_RECENT_CLICK") {
+    Some(v) => {
+      let idx = (@string.from_str(v.trim()[:]) : Int32).to_int() catch {
+        _ => -1
+      }
+      match recent_hit(lw, lh, shot.recent.length(), lw / 2.0, lh / 2.0) {
+        Some(_) if idx >= 0 && idx < shot.recent.length() => {
+          let path = shot.recent[idx].path
+          let bytes_opt = @moonui.Fs::read_bytes(path) catch { _ => None }
+          match bytes_opt {
+            Some(bytes) =>
+              if png_w(bytes) > 0 && png_h(bytes) > 0 {
+                load_image(bytes)
+                shot.recent_open = false
+                println("RECENT_CLICK row=\{idx} -> \{path}")
+              } else {
+                println("RECENT_CLICK row=\{idx} 不是 PNG：\{path}")
+              }
+            None => println("RECENT_CLICK row=\{idx} 读不到：\{path}")
+          }
+        }
+        _ => println("RECENT_CLICK row=\{idx} 越界或面板未开")
+      }
+    }
+    None => ()
   }
   // 取证开关：`MOON_SHOT_NO_BAKE=1` 强制走"藏窗重抓"那条老路。留着是为了
   // A/B 对照——两条路落盘的是两张不同的图（一张含标注、一张只有原图），
@@ -1059,10 +2770,41 @@ fn main raise {
     Some(_) => true
     None => false
   }
+  // 托盘常驻（`T443`）：`MOON_SHOT_TRAY=1` 时进程留在后台，托盘菜单是唯一
+  // 入口（截取 / 设置 / 退出）。**脚本链不算常驻**——自动保存、快照、冒烟、
+  // 贴图、热键探针、托盘点击探针这些开关一旦设了，跑完必须退出，否则
+  // `moon run` 永远不返回（`tray_resident` 的判据钉着这条分界）。
+  let tray_opt = @env.get_env_var("MOON_SHOT_TRAY")
+  // `MOON_SHOT_TRAY_SAVE_MS` 是**常驻链**的取证开关（见下面的探针），它故意
+  // 不算进 `scripted`：那一条要证的正是"常驻态下保存只藏窗、不退出"，把
+  // 它算成脚本链就永远走不到那条分支。探针自己负责最后退出。
+  let tray_save_ms = match @env.get_env_var("MOON_SHOT_TRAY_SAVE_MS") {
+    Some(v) => (@string.from_str(v[:]) : Int32) catch { _ => 0 }
+    None => 0
+  }
+  let scripted = @env.get_env_var("MOON_SHOT_AUTOSAVE_MS") is Some(_) ||
+    @env.get_env_var("MOON_SHOT_SMOKE_MS") is Some(_) ||
+    @env.get_env_var("MOON_SHOT_SNAP_DIR") is Some(_) ||
+    @env.get_env_var("MOON_SHOT_DEMO_PIN") is Some(_) ||
+    @env.get_env_var("MOON_SHOT_DEMO_PINMGR") is Some(_) ||
+    @env.get_env_var("MOON_SHOT_HOTKEY_PROBE") is Some(_) ||
+    @env.get_env_var("MOON_SHOT_TRAY_CLICK") is Some(_)
+  let resident = tray_resident(tray_opt, scripted) ||
+    (tray_opt is Some(_) && tray_save_ms > 0)
   // 保存收尾：把覆盖窗放回去、重画一次，再等 900ms 让提示条被看见后退出。
   // 烧入与回落两条路共用这一段（两条各写一份的话，退出与画布销毁迟早只在
   // 一条上改）。
+  //
+  // 常驻（`T443`）：存完不退出，只把覆盖层藏起来回到托盘待命——再点托盘
+  // 「截取」就是同一个 `recapture()` 重抓一帧。画布不销毁：它还要给下一次
+  // 框选/标注当底图。
   let finish = fn() -> Unit raise @moonui.UiError {
+    if resident {
+      win.hide()
+      shot.saved = false
+      println("TRAY_RESIDENT hidden annots=\{shot.hist.count()}")
+      return
+    }
     win.show()
     face.repaint()
     let _ = app.post_animation(ticker, 900, fn(_f) {
@@ -1074,11 +2816,134 @@ fn main raise {
       false
     })
   }
+  // 截图历史（`T457`）：一张图真正落盘成功后记一条。放在闭包里而不是顶层
+  // 函数，是因为它要改 `shot.recent`（本函数的局部态）。
+  let record_recent = fn(path : String, png : Bytes) -> Unit {
+    let stamp = match @native-common.native_local_datetime() {
+      Some(t) => t
+      None => "epoch-\{@native-common.native_time_ms() / 1000}"
+    }
+    let e = RecentEntry::{ stamp, w: png_w(png), h: png_h(png), path, }
+    let next = recent_add(shot.recent, e, RECENT_CAP)
+    shot.recent = next
+    @moonui.Fs::write_text_atomic(recent_path(), recent_to_text(next)) catch {
+      _ => println("RECENT 写盘失败：\{recent_path()}")
+    }
+    println("RECENT add n=\{next.length()} \{path}")
+  }
+  // 分割/拼合落盘（`T460`）：源图与保存同一条口径（有选区就烧入，没有就整屏
+  // 那张），切完落成 `<保存目录>/MoonShot_<时间>_split-<i>.png`；切出的片段
+  // 同时拼回一张 `_join.png` 记进历史——切一次就顺带验了回环，用户也拿到拼好
+  // 的那张。
+  let split_commit = fn() -> Unit raise @moonui.UiError {
+    let target = save_target(shot.has_region, shot.rect, lw, lh)
+    let src = if shot.has_region {
+      bake_png(
+        shot.image,
+        shot.iw,
+        shot.ih,
+        target,
+        shot.scale,
+        shot.hist.items(),
+      )
+    } else {
+      shot.full
+    }
+    if src.length() == 0 {
+      shot.status = "没有可切的图"
+      println(
+        "SPLIT_NO_SRC region=\{shot.has_region} img=\{shot.iw}x\{shot.ih} full=\{shot.full.length()} rect=\{shot.rect.x0},\{shot.rect.y0},\{shot.rect.x1},\{shot.rect.y1} scale=\{shot.scale}",
+      )
+      face.repaint()
+      return
+    }
+    let n = split_clamp_n(shot.split.n)
+    let parts = split_png(src, n)
+    if parts.length() == 0 {
+      shot.status = "切分失败（图太小或不是 PNG）"
+      face.repaint()
+      return
+    }
+    let base = shot_path()
+    let stem = if base.has_suffix(".png") {
+      base[:base.length() - 4].to_owned()
+    } else {
+      base
+    }
+    let mut written = 0
+    let mut i = 0
+    while i < parts.length() {
+      let path = stem + "_split-" + (i + 1).to_string() + ".png"
+      let mut fail = false
+      @moonui.Fs::write_bytes_atomic(path, parts[i]) catch {
+        _ => fail = true
+      }
+      if !fail {
+        written = written + 1
+      }
+      i = i + 1
+    }
+    let joined = join_pngs(parts)
+    if joined.length() > 0 {
+      let jpath = stem + "_join.png"
+      let mut jfail = false
+      @moonui.Fs::write_bytes_atomic(jpath, joined) catch {
+        _ => jfail = true
+      }
+      if !jfail {
+        record_recent(jpath, joined)
+        println("SPLIT join \{parts.length()} 片 -> \{jpath}")
+      }
+    }
+    shot.split.parts = parts
+    shot.status = "已切 \{written}/\{parts.length()} 段：\{stem}_split-*.png"
+    shot.saved = false
+    println(
+      "SPLIT n=\{n} parts=\{parts.length()} src=\{png_w(src)}x\{png_h(src)}",
+    )
+    face.repaint()
+  }
+  // 取证开关（`T460`）：`MOON_SHOT_DEMO_SPLIT_COMMIT=1` 起手就走一次落盘，
+  // 与面板里按 Enter 是同一个函数（本机注入不了回车）。
+  if @env.get_env_var("MOON_SHOT_DEMO_SPLIT_COMMIT") is Some(_) {
+    split_commit()
+  }
   let save_now = fn() raise @moonui.UiError {
     // 没选区就等于"存整屏"：决策在 `save_target`（纯函数，带判据），这里
     // 只拿结果。上游 snow-shot 也是这个口径（Enter 一步到位）。
     let target = save_target(shot.has_region, shot.rect, lw, lh)
     let path = shot_path()
+    // ⓪ 窗口截图（`T438`）：选区是"悬停命中窗口"来的、且还没画标注时，直接抓
+    // **那只窗自己的内容**（`native_window_capture_at`，mac/Windows 不吃遮挡），
+    // 而不是从整屏快照里裁——后者会把压在窗口上的别的东西一起裁进来。
+    //
+    // 有标注时仍走烧入那条：标注落在屏幕逻辑坐标上，要套到这张窗口图得先做一次
+    // 平移（窗口原点与屏幕原点不是一个），这一版不做，如实退到屏幕口径。平台
+    // 缺席（Wayland）也返回空包，同样退回下面 ①。
+    if use_window_capture(shot.auto, shot.from_capture, shot.hist.count()) {
+      let cx = ((shot.rect.x0 + shot.rect.width() / 2.0) * scale).to_int()
+      let cy = ((shot.rect.y0 + shot.rect.height() / 2.0) * scale).to_int()
+      let wpng = @native-common.native_window_capture_at(cx, cy)
+      println(
+        "window_capture at=\{cx},\{cy} bytes=\{wpng.length()}（0 = 没命中 / 平台缺席）",
+      )
+      if wpng.length() > 0 {
+        let mut wfail = false
+        @moonui.Fs::write_bytes_atomic(path, wpng) catch {
+          _ => wfail = true
+        }
+        if wfail {
+          shot.status = "保存失败（路径不可写）"
+        } else {
+          shot.status = "已保存（窗口内容）：\{path}"
+          shot.saved = true
+          record_recent(path, wpng)
+          println("saved(window) \{wpng.length()}B -> \{path}")
+        }
+        finish()
+        return
+      }
+    }
     // ① 烧入（首选）：在启动那张画布上重放标注、按选区导出。不需要藏窗、
     // 不需要重抓屏幕，所以锁屏 / 别人抢焦点 / 慢合成器都不影响结果，而且
     // 落盘的就是用户看到的那张。
@@ -1090,7 +2955,14 @@ fn main raise {
     let baked = if no_bake {
       b""
     } else if shot.has_region {
-      bake_png(shot.image, shot.iw, shot.ih, target, scale, shot.hist.items())
+      bake_png(
+        shot.image,
+        shot.iw,
+        shot.ih,
+        target,
+        shot.scale,
+        shot.hist.items(),
+      )
     } else {
       shot.full
     }
@@ -1112,6 +2984,7 @@ fn main raise {
         }
         shot.baked = true
         shot.saved = true
+        record_recent(path, baked)
         // 读数是取证的一半：`baked` = 带标注烧入 / `fullscreen` = 整屏原样写。
         let how = if shot.has_region { "baked" } else { "fullscreen" }
         println(
@@ -1123,10 +2996,17 @@ fn main raise {
     }
     // ② 回落：藏窗重抓（老路径）。只有"画布解不出 / 导出失败"才会走到这里，
     // 而这条路上的**标注不在图里**——状态栏必须如实写，不许当成保存成功。
-    let x0 = target.x0 * scale
-    let y0 = target.y0 * scale
-    let rw = maxf(1.0, target.width()) * scale
-    let rh = maxf(1.0, target.height()) * scale
+    //
+    // 换过底图（`T432` 裁剪）之后这条**不能走**：重抓屏幕拿到的是桌面，不是
+    // 用户打开的那张图。走到这里就是真的保存失败，如实报。
+    if !shot.from_capture {
+      shot.status = "保存失败（这张图没有可重抓的屏幕内容）"
+      // 读数：状态栏只有人看得见，无人值守跑要靠这行证明"拒绝回落"真的发生了。
+      println("save_failed(no_recapture) annots=\{shot.hist.count()}")
+      finish()
+      return
+    }
+    let (cx0, cy0, cw, chh) = region_display_px(target, scale, pw, ph)
     win.hide()
     let wait_start = @native-common.native_time_ms()
     let _ = app.post_animation(ticker, 60, fn(
@@ -1135,18 +3015,17 @@ fn main raise {
       if @native-common.native_time_ms() - wait_start < 180 {
         return true
       }
-      let px = clampf(x0, 0.0, pw.to_double()).to_int()
-      let py = clampf(y0, 0.0, ph.to_double()).to_int()
-      let pwd = clampf(rw, 1.0, pw.to_double() - px.to_double()).to_int()
-      let phd = clampf(rh, 1.0, ph.to_double() - py.to_double()).to_int()
-      // 加回窗口相对屏幕的偏移（`T432`）：`target` 是内容坐标，屏幕抓屏要的是
-      // 屏幕坐标；漏了这一条，回落路径存下来的图会整块上移一个菜单栏。
-      let out = @native-common.native_screen_capture(
-        px + shot.off_x,
-        py + shot.off_y,
-        pwd,
-        phd,
-      )
+      // `region_display_px` 已经把选区换成所选屏的物理像素（`T440`）。多屏
+      // 覆盖下**不能**再加 `off_x/off_y`：那是"窗口相对主屏"的偏移，对副屏
+      // 是错的（会把整块区域平移出屏）。单屏时窗口铺满整屏、off 恒 0。
+      let (px, py, pwd, phd) = (cx0, cy0, cw, chh)
+      let out = if display_index >= 0 {
+        @native-common.native_screen_capture_display(
+          display_index, px, py, pwd, phd,
+        )
+      } else {
+        @native-common.native_screen_capture(px, py, pwd, phd)
+      }
       if out.length() == 0 {
         shot.status = "抓屏失败（授权 / 区域无效；烧入也没成）"
       } else {
@@ -1163,6 +3042,7 @@ fn main raise {
             "已保存：\{path}"
           }
           shot.saved = true
+          record_recent(path, out)
           println(
             "saved(raw) \{pwd}×\{phd} annots=\{shot.hist.count()} -> \{path}",
           )
@@ -1171,6 +3051,295 @@ fn main raise {
       finish()
       false
     })
+  }
+  // 出图：把"当前这张图"按选区 + 标注烧好，交给调用方（保存 / 复制共用）。
+  //
+  // 与 `save_now` 里那段同源，抽出来是为了让"复制到剪贴板"和"存盘"走**同一份**
+  // 像素：两条路各烧一遍的话，迟早一条带标注一条不带，而用户只有在粘贴之后才
+  // 发现。空 bytes = 这次出不了图（没底图 / 解码失败），调用方自己决定报什么。
+  let bake_target = fn() -> Bytes {
+    if shot.image.length() == 0 {
+      return b""
+    }
+    let target = save_target(shot.has_region, shot.rect, lw, lh)
+    if no_bake {
+      return b""
+    } else if shot.has_region {
+      bake_png(
+        shot.image,
+        shot.iw,
+        shot.ih,
+        target,
+        shot.scale,
+        shot.hist.items(),
+      )
+    } else {
+      shot.full
+    }
+  }
+  // 复制图片（`T432`）：Shift+Enter。选 Enter 系是因为上游 snow-shot 的"复制"
+  // 也在 Enter 这条手上，而**裸 Enter 保持存盘**——存盘是这里的默认动作，
+  // 复制是第二个动作，不能反过来把默认改了。
+  //
+  // 与取色的 `C` 不冲突：`C` 复制的是一个 `#RRGGBB` 文本，这里复制的是整张图。
+  let copy_now = fn() -> Unit raise @moonui.UiError {
+    let png = bake_target()
+    if png.length() == 0 {
+      shot.status = "复制失败（没有可复制的图）"
+      face.repaint()
+      return
+    }
+    let mut failed = false
+    @native-common.native_clipboard_set_png(png) catch {
+      _ => failed = true
+    }
+    if failed {
+      shot.status = "复制失败（剪贴板写不进去）"
+    } else {
+      shot.status = "已复制图片（\{shot.hist.count()} 条标注）：\{png.length()}B"
+      // 读数是取证的一半：与存盘那行一样打一行，谁来复跑都能对上"复制的是哪张"。
+      println(
+        "copied(png) \{png.length()}B annots=\{shot.hist.count()} region=\{shot.has_region}",
+      )
+    }
+    face.repaint()
+  }
+  // 取色复制（`C`）：值来自启动时那张图（同 `draw_loupe` 的取样），所以复制的
+  // 就是放大镜中心格显示的那个颜色，不会因为多抓一次屏而漂。
+  //
+  // 抽成函数是为了让真机读数可脚本化：`MOON_SHOT_DEMO_COPY_COLOR=x,y` 启动就
+  // 按这颗点取色复制一次（`T432` 之前这条分支注入不了按键，一直是空账）。
+  let copy_color_now = fn() -> Unit {
+    match shot.cursor {
+      Some((cx, cy)) =>
+        match shot.img {
+          Some(img) => {
+            let c = sample_color(img, shot.iw, shot.ih, cx, cy, shot.scale)
+            if c >= 0 {
+              let hex = color_hex(c)
+              let mut failed = false
+              app.set_clipboard_text(hex) catch {
+                _ => {
+                  failed = true
+                  shot.status = "剪贴板写入失败"
+                }
+              }
+              if !failed {
+                shot.status = "已复制 \{hex}"
+                println("copied(color) \{hex} at \{cx},\{cy}")
+              }
+            }
+          }
+          None => ()
+        }
+      None => ()
+    }
+  }
+  // ---- 贴图置顶（`T439`）----
+  //
+  // 一只贴图 = 一只**独立无边框置顶窗**（`app.create_window` 登记进 `App.windows`，
+  // 所以事件路由/重绘/焦点全走既有路径），内容是一块自绘面，只把定死的 PNG
+  // 按 Contain 画出来。层级用 `window_set_level(1)`（浮动档：压住普通窗、不压
+  // 菜单栏与屏保——贴图是"参考图"，不该盖住系统面板）。
+  //
+  // 拖动靠 AppKit 的 `movableByWindowBackground`：把拖动带设成整窗高之后，
+  // `syncMovableByBackground` 会点开那个开关，按住窗内任意处即可拖（见
+  // adapter_native.m 段注）。这条**只解决 mac**：Windows 的拖动带只在沉浸式
+  // 档被认成 `HTCAPTION`，而贴图窗是无边框 `WS_POPUP`——那是如实边界（见
+  // TODO 里判据下沉那一格）；GTK 的 `set_window_drag_band` 至今是空桩。
+  //
+  // 缩放走 `pin_zoom` 的程序化改尺寸：`T437` 之后无边框档的窗口拒绝用户拖边
+  // 缩放（程序化 `setContentSize` 不受影响），而且 `NSWindowStyleMaskResizable`
+  // 被剥掉了，热区本来也不会出现。滚轮按"往下一格"的 120 逻辑像素档位换，
+  // 一倍向上、一格向下——滚轮细增量（触控板）按符号取，不按幅度取，否则一次
+  // 轻扫会连缩好几级。
+  // 贴图账：按序号存"这只窗 + 当下逻辑尺寸"，顺序即级联次序。`Array::remove`
+  // 就地摘，ID 与窗口句柄一一对应。
+  // 贴图账：按序号存"这只窗 + 当下逻辑尺寸"，顺序即级联次序。`Array::remove`
+  // 就地摘，ID 与窗口句柄一一对应。
+  let pins : Array[
+    (@moonui.Window[@native-common.NativeBackend], Double, Double),
+  ] = []
+  // 贴图窗的独立节拍（与主 ticker 分开：`post_animation` 在同一只 ticker 上
+  // 只认一条链，共用会把自动保存那条挤掉）。
+  let pin_ticker = @moonui.Ticker()
+
+  let pin_count = fn() -> Int32 { pins.length() }
+  // 管理页的只读镜像（`T461`）：每张的 (w, h, x, y)。位置与尺寸都在真窗口
+  // 上读，不另记一份账——贴图窗会被拖动/滚轮缩放，独立账本很快就与窗口对不上。
+  let sync_pin_rows = fn() -> Unit {
+    let rows : Array[(Double, Double, Double, Double)] = []
+    for p in pins {
+      let (pwin, pw, ph) = p
+      let (px, py) = @native-common.native_window_position(pwin.handle()) catch {
+        _ => (0, 0)
+      }
+      rows.push((pw, ph, px.to_double(), py.to_double()))
+    }
+    shot.pin_rows = rows
+  }
+  let forget_pin = fn(
+    w : @moonui.Window[@native-common.NativeBackend],
+  ) -> Unit {
+    let mut i = 0
+    while i < pins.length() {
+      let (p, _, _) = pins[i]
+      if p.handle() == w.handle() {
+        let _ = pins.remove(i)
+        break
+      }
+      i = i + 1
+    }
+    sync_pin_rows()
+  }
+  let note_pin_size = fn(
+    w : @moonui.Window[@native-common.NativeBackend],
+    nw : Double,
+    nh : Double,
+  ) -> Unit {
+    let mut i = 0
+    while i < pins.length() {
+      let (p, _, _) = pins[i]
+      if p.handle() == w.handle() {
+        pins[i] = (p, nw, nh)
+        break
+      }
+      i = i + 1
+    }
+    sync_pin_rows()
+  }
+  // 建一张贴图窗。`bytes` 是已经烧好的 PNG（与存盘/复制同一条 `bake_target`
+  // 口径，标注一起带过去）；`(px, py)` 是屏幕逻辑坐标。
+  let create_pin = fn(
+    bytes : Bytes,
+    px : Double,
+    py : Double,
+    pw : Double,
+    ph : Double,
+  ) -> Unit raise @moonui.UiError {
+    let pin = app.create_window("Moon Shot 贴图", @moonui.LogicalSize(pw, ph))
+    // 无边框 + 无阴影（`T435` 的窗口形态）：贴图窗只要内容本身。
+    @native-common.native_window_set_frameless(pin.handle(), true) catch {
+      _ => ()
+    }
+    pin.set_size(@moonui.LogicalSize(pw, ph))
+    pin.set_position(@moonui.LogicalPoint(px, py))
+    @native-common.native_window_set_level(pin.handle(), 1) catch {
+      _ => ()
+    }
+    // 拖动带 = 整窗高（mac 上这会点开 `movableByWindowBackground`，见段注）。
+    pin.set_drag_band(ph) catch {
+      _ => ()
+    }
+    // 图走原生 Image 控件（方向/解码归平台）——`DrawList::image` 在 mac 上
+    // 是 y 反的（`T410`），第一版真跑贴出来是上下颠倒的。覆盖层只画边框与
+    // 提示，鼠标事件也挂在它上面（原生 Image 不吃点击）。
+    let img = @moonui.Widget::image(b)
+    img.set_image_bytes(bytes) catch {
+      _ => ()
+    }
+    img.set_fit(@moonui.Fit::Contain) catch {
+      _ => ()
+    }
+    img.set_expand(true) catch {
+      _ => ()
+    }
+    let content = @moonui.Widget::custom(
+      b,
+      @moonui.LogicalSize(pw, ph),
+      fn(dl, env) { paint_pin(dl, env) },
+      focusable=true,
+    )
+    content.set_expand(true) catch {
+      _ => ()
+    }
+    let panel = @moonui.Widget::stack(b, [img, content])
+    panel.set_expand(true) catch {
+      _ => ()
+    }
+    pin.set_content(panel)
+    // Esc / 滚轮 / 双击关窗。滚轮按"一格"的档位缩：细增量（触控板）按符号取，
+    // 不按幅度取；一格 120 逻辑像素 → 每格 ±10%。
+    let _ = app.on_event(pin.target(), fn(ev) -> Unit raise @moonui.UiError {
+      match ev {
+        @moonui.KeyDown(_, kp) =>
+          if kp.key == "Escape" {
+            forget_pin(pin)
+            pin.close()
+            shot.status = "已取消贴图（剩 \{pin_count()} 张）"
+            face.repaint()
+          }
+        @moonui.DoubleClick(_) => {
+          forget_pin(pin)
+          pin.close()
+          shot.status = "已取消贴图（剩 \{pin_count()} 张）"
+          face.repaint()
+        }
+        @moonui.Scroll(_, d) =>
+          if d.y != 0.0 {
+            let factor = if d.y > 0.0 { 1.1 } else { 1.0 / 1.1 }
+            let cur = pin.size() catch { _ => @moonui.LogicalSize(pw, ph) }
+            let (nw, nh) = pin_zoom(cur.width, cur.height, factor, lw, lh)
+            pin.set_size(@moonui.LogicalSize(nw, nh))
+            note_pin_size(pin, nw, nh)
+            shot.status = "贴图缩放：\{nw.to_int()}×\{nh.to_int()}"
+            content.repaint()
+            face.repaint()
+          }
+        _ => ()
+      }
+    })
+    pins.push((pin, pw, ph))
+    sync_pin_rows()
+    pin.show()
+    // 图上屏可能要异步解码（与底图控件同一条），补一拍重绘，免得第一帧是空底。
+    let t = @moonui.Ticker()
+    let start = @native-common.native_time_ms()
+    let _ = app.post_animation(t, 60, fn(_f) -> Bool raise @moonui.UiError {
+      if @native-common.native_time_ms() - start < 150 {
+        return true
+      }
+      content.repaint()
+      false
+    })
+  }
+  // `P`：把"当前这张图"钉成贴图。走 `bake_target`（与存盘/复制同一条口径），
+  // 贴回选区位置；连按几张按 24pt 级联，不原样叠在一起。
+  let pin_now = fn() raise @moonui.UiError {
+    if shot.image.length() == 0 {
+      shot.status = "贴图失败（没有可贴的图）"
+      face.repaint()
+      return
+    }
+    let png = bake_target()
+    if png.length() == 0 {
+      shot.status = "贴图失败（烧入没成）"
+      face.repaint()
+      return
+    }
+    let iw = if png.length() >= 24 { be32(png, 16) } else { 0 }
+    let ih = if png.length() >= 24 { be32(png, 20) } else { 0 }
+    let (bw, bh) = pin_size(iw, ih, scale, lw, lh)
+    // 贴回选区左上角（用户刚看过那里）；没选区就落原点附近。
+    let (rx, ry) = if shot.has_region {
+      (shot.rect.x0, shot.rect.y0)
+    } else {
+      (0.0, 0.0)
+    }
+    let (bx, by) = pin_place(rx, ry, bw, bh, lw, lh)
+    let n = pin_count()
+    let (px, py) = if n == 0 {
+      (bx, by)
+    } else {
+      pin_cascade(bx, by, bw, bh, n, lw, lh)
+    }
+    create_pin(png, px, py, bw, bh)
+    shot.status = "已贴图 #\{(n + 1)}：\{bw.to_int()}×\{bh.to_int()} @ \{px.to_int()},\{py.to_int()}"
+    // 读数：贴图这条链在无人值守跑里唯一可核对的就是这几样。
+    println(
+      "pinned #\{(n + 1)} \{bw.to_int()}x\{bh.to_int()} at=\{px.to_int()},\{py.to_int()} bytes=\{png.length()} pins=\{pin_count()}",
+    )
+    face.repaint()
   }
   // ---- 文字编辑会话（`T434`）----
   //
@@ -1197,12 +3366,26 @@ fn main raise {
           )
           @native-common.window_ime_end(win.handle())
         }
-        match e.to_annot(annot_color(Tool::Text)) {
-          Some(a) => {
-            shot.hist.push(a)
-            shot.status = "已加文字（\{a.text.length()} 字）"
+        match shot.bubble {
+          Some(b) => {
+            // 气泡（`T451`）：正文写进框里。空正文 = 空气泡，连同框一起丢掉
+            // （落一块白框比"没落下"更让人困惑）。
+            shot.bubble = None
+            if e.text.length() > 0 {
+              shot.hist.push(Annot::{ ..b, text: e.text, })
+              shot.status = "已加气泡（\{e.text.length()} 字）"
+            } else {
+              shot.status = "空气泡，没落下"
+            }
           }
-          None => shot.status = "空文字，没落下"
+          None =>
+            match e.to_annot(styled_color(shot, Tool::Text)) {
+              Some(a) => {
+                shot.hist.push(a)
+                shot.status = "已加文字（\{a.text.length()} 字）"
+              }
+              None => shot.status = "空文字，没落下"
+            }
         }
         shot.edit = None
         shot.saved = false
@@ -1218,6 +3401,9 @@ fn main raise {
           @native-common.window_ime_end(win.handle())
         }
         shot.edit = None
+        // 取消文字也一并丢掉悬着的气泡框（`T451`）：留下一个没有正文的白框
+        // 是最糟的中间态——既不是用户要的，也不在历史里，撤销还撤不掉。
+        shot.bubble = None
         shot.status = "已取消这段文字"
         face.repaint()
       }
@@ -1225,10 +3411,12 @@ fn main raise {
   }
   let text_start = fn(x : Double, y : Double) -> Unit raise @moonui.UiError {
     let handle = win.handle()
-    // 代理框是**客户区物理像素、左上原点**（与 `canvas_*` 同尺），逻辑坐标
-    // 必须乘 scale；宽度只决定候选窗的水平位置，给一个字宽就够。
-    let font_px = maxi(8, (TEXT_FONT * scale + 0.5).to_int())
-    let line_px = maxi(8, (TEXT_FONT * TEXT_LINE * scale + 0.5).to_int())
+    // 字号在会话开始那一刻定死（`T459`）：编辑中再改会让已打的那截与后面的
+    // 字两个大小。代理框是**客户区物理像素、左上原点**（与 `canvas_*` 同尺），
+    // 逻辑坐标必须乘 scale；宽度只决定候选窗水平位置，给一个字宽就够。
+    let size = styled_font(shot)
+    let font_px = maxi(8, (size * scale + 0.5).to_int())
+    let line_px = maxi(8, (size * TEXT_LINE * scale + 0.5).to_int())
     let rc = @native-common.window_ime_begin(
       handle,
       (x * scale).to_int(),
@@ -1245,7 +3433,7 @@ fn main raise {
       // 清空的话，新会话一开就会读到上一段文字。
       @native-common.window_ime_set_state(handle, "", 0)
     }
-    shot.edit = Some(TextEdit::new(x, y, proxy))
+    shot.edit = Some(TextEdit::new(x, y, proxy, size))
     shot.status = if proxy {
       "输入文字…"
     } else {
@@ -1255,10 +3443,144 @@ fn main raise {
   }
   let _ = face.on_any(fn(ev) -> Unit raise @moonui.UiError {
     match ev {
-      @moonui.MouseDown(_, @moonui.Left, p, _) => {
+      @moonui.MouseDown(_, @moonui.Left, p, mods) => {
         // 点任何地方都先给正在编辑的文字收尾：点空白 = 确认、点工具条 = 确认
         // 之后切工具。不先收尾的话那段字会跟着会话一起消失（用户已经看见它了）。
         text_commit()
+        // 贴图窗管理页（`T461`）：与设置/历史/分割同级模态。点右侧 × 关掉
+        // 那张贴图，点其它部位把它提到最前（重设位置 + 置顶层级），点面板外关页。
+        if shot.pinmgr_open {
+          let n = pins.length()
+          match pinmgr_hit(lw, lh, n, p.x, p.y) {
+            Some(i) =>
+              if i >= 0 && i < n {
+                let (pwin, _, _) = pins[i]
+                if pinmgr_is_close(lw, lh, n, i, p.x) {
+                  forget_pin(pwin)
+                  pwin.close()
+                  shot.status = "贴图 #\{(i + 1)} 已关闭，剩 \{pins.length()} 张"
+                } else {
+                  // "提到最前"：置顶层级已经在 `create_pin` 里给过（1 级），
+                  // 再 show 一次把它拿到同层最前，并把位置回读进镜像。
+                  pwin.show()
+                  @native-common.native_window_set_level(pwin.handle(), 1) catch {
+                    _ => ()
+                  }
+                  sync_pin_rows()
+                  shot.status = "贴图 #\{(i + 1)} 已提到最前"
+                }
+              }
+            None => {
+              shot.pinmgr_open = false
+              shot.status = ""
+            }
+          }
+          face.repaint()
+          return
+        }
+        // 设置面板（`T442`）：模态。点行 → 轮换该项并当场写盘；点面板外 →
+        // 关闭并吃掉这次点击（否则关面板这一下会在背后起一个框选）。
+        if shot.split.open {
+          // 分割/拼合面板（`T460`）：与设置/历史同级模态。点第一行调段数，
+          // 点面板外关闭；Enter 落盘（键处理里）。
+          match split_hit(lw, lh, p.x, p.y) {
+            Some(0) => {
+              shot.split.n = if shot.split.n >= 9 {
+                2
+              } else {
+                shot.split.n + 1
+              }
+              shot.status = split_row_text(
+                shot.split.n,
+                shot.split.parts.length(),
+              )
+            }
+            Some(_) => ()
+            None => shot.split.open = false
+          }
+          shot.saved = false
+          face.repaint()
+          return
+        }
+        if shot.recent_open {
+          // 历史面板（`T457`）：与设置面板同级模态。点一条 → 把那张图换回底图
+          // 继续编辑；点面板外 → 关闭并吃掉这次点击。
+          let n = shot.recent.length()
+          match recent_hit(lw, lh, n, p.x, p.y) {
+            Some(idx) => {
+              let path = shot.recent[idx].path
+              let bytes_opt = @moonui.Fs::read_bytes(path) catch { _ => None }
+              match bytes_opt {
+                Some(bytes) =>
+                  if png_w(bytes) > 0 && png_h(bytes) > 0 {
+                    load_image(bytes)
+                    shot.recent_open = false
+                    shot.status = "已换回底图：\{path}"
+                  } else {
+                    shot.status = "历史里的文件不是 PNG：\{path}"
+                  }
+                None => shot.status = "读不到：\{path}"
+              }
+            }
+            None => shot.recent_open = false
+          }
+          shot.saved = false
+          face.repaint()
+          return
+        }
+        if shot.settings_open {
+          match settings_hit(lw, lh, p.x, p.y) {
+            Some(row) =>
+              match
+                settings_cycle(
+                  settings,
+                  row,
+                  style_colors().length(),
+                  style_widths().length(),
+                ) {
+                Some((c, wd, th)) => {
+                  settings.color = c
+                  settings.width = wd
+                  settings.theme = th
+                  shot.style_color = c
+                  shot.style_width = wd
+                  shot.theme = th
+                  persist_settings(settings)
+                  shot.status = "设置已保存：\{settings_path()}"
+                }
+                None =>
+                  shot.status = "保存目录靠环境变量 / 设置文件改：\{settings_path()}"
+              }
+            None => shot.settings_open = false
+          }
+          shot.saved = false
+          face.repaint()
+          return
+        }
+        // 样式面板（`T427`）比工具条更靠上、且只在标注工具下显示：先判它，
+        // 命中就改样式并直接返回，不落进画布逻辑（否则点面板会在背后起一个
+        // 框选/落一个序号）。
+        if shot.tool.is_annot() {
+          match style_hit(lw, lh, p.x, p.y) {
+            Some((kind, idx)) => {
+              if kind == 0 {
+                shot.style_color = idx
+                shot.status = "颜色已选（下一笔生效）"
+              } else if shot.tool == Tool::Text {
+                // 文字工具下下排是字号档（`T459`）。
+                shot.style_font = clamp_i32(idx, 0, text_fonts().length() - 1)
+                shot.status = "字号已选：\{styled_font(shot).to_int()}pt（下一段生效）"
+              } else {
+                shot.style_width = idx
+                shot.status = "线宽已选（下一笔生效）"
+              }
+              shot.saved = false
+              face.repaint()
+              return
+            }
+            None => ()
+          }
+        }
         // 工具条优先：命中就切工具，不落进画布逻辑（否则点工具条会顺便
         // 把选区清掉、开始一个新框选，看起来像"点一下就丢选区"）。
         match toolbar_hit(lw, lh, p.x, p.y) {
@@ -1287,7 +3609,9 @@ fn main raise {
                 let px = clampf(p.x, 0.0, lw)
                 let py = clampf(p.y, 0.0, lh)
                 let n = shot.hist.next_number()
-                shot.hist.push(Annot::badge(n, px, py, annot_color(shot.tool)))
+                shot.hist.push(
+                  Annot::badge(n, px, py, styled_color(shot, shot.tool)),
+                )
                 shot.status = "已加序号 \{n}（继续点可加下一个）"
               } else {
                 let px = clampf(p.x, 0.0, lw)
@@ -1301,8 +3625,8 @@ fn main raise {
                     py,
                     px,
                     py,
-                    annot_color(shot.tool),
-                    annot_width(shot.tool),
+                    styled_color(shot, shot.tool),
+                    styled_width(shot, shot.tool),
                   ),
                 )
                 shot.status = ""
@@ -1312,8 +3636,14 @@ fn main raise {
             } else {
               // 命中热区 7pt：手柄方块 7pt 宽 + 手抖余量。放大到 10 会让 20×20
               // 的小选区整块变成热区，永远判不到 Body（也就永远平移不了）。
+              // 用户一旦按下鼠标，自动框选（`T436`）就交还给用户：命中手柄/
+              // 内部照常调整，没命中就开始手拖——`auto` 清掉后悬停不再覆盖。
+              shot.auto = false
               let tol = 7.0
               let mut started = false
+              // 选中模型（`T452`）：先让选区手柄/内部吃掉点击——选区是外壳，
+              // 用户拖着边框时不会想顺带选中里面某条线；手柄都没中才去看
+              // 标注，再没中就取消选中并开始一次新框选。
               if shot.has_region {
                 match shot.rect.hit(p.x, p.y, tol) {
                   Hit::Body => {
@@ -1333,12 +3663,84 @@ fn main raise {
                 }
               }
               if !started {
-                shot.drag = Drag::Drawing(p.x, p.y)
-                shot.rect = Rect::new(p.x, p.y, p.x, p.y)
-                shot.has_region = false
+                match annot_at(shot, p.x, p.y, tol) {
+                  Some(idx) => {
+                    // 多选（`T453`）：Shift/⌘/Ctrl 点击 = 加选/减选。
+                    // 没按修饰键 = 单选（点到已选中的那条则保留整批，但它
+                    // 升为**主选中项**——用户按着一组里的一条拖，是想整组走）。
+                    let additive = mods.shift || mods.meta || mods.ctrl
+                    if additive {
+                      match index_of_i32(shot.sel, idx) {
+                        Some(at) => {
+                          let _ = shot.sel.remove(at)
+                          if shot.sel.length() == 0 {
+                            shot.status = "已取消选中"
+                          } else {
+                            shot.status = "已选 \{shot.sel.length()} 条"
+                          }
+                        }
+                        None => {
+                          shot.sel.push(idx)
+                          shot.status = "已选 \{shot.sel.length()} 条"
+                        }
+                      }
+                    } else {
+                      match index_of_i32(shot.sel, idx) {
+                        Some(at) => {
+                          // 已经在组里：提到末尾当主选中项。
+                          let _ = shot.sel.remove(at)
+                          shot.sel.push(idx)
+                        }
+                        None => shot.sel = [idx]
+                      }
+                      shot.status = "已选 \{shot.sel.length()} 条（拖动移动 / 方向键微调 / Delete 删除）"
+                    }
+                    if shot.sel.length() > 0 {
+                      // 只要还有选中项就允许拖动，快照按**当前**选中项抓——
+                      // 加/减选之后再拖，拖的是加完/减完的那一批。
+                      let bases : Array[Annot] = []
+                      for si in shot.sel {
+                        match shot.hist.items().get(si) {
+                          Some(x) => bases.push(x)
+                          None => ()
+                        }
+                      }
+                      shot.sel_bases = bases
+                      // 增量的起点是**指针按下点**，不是某条标注的左上角：
+                      // 整组拖动时每条都加同一个增量，锚到某一条上会把它
+                      // 当成"组原点"，一按就跳。
+                      shot.drag = Drag::MoveSel(idx, p.x, p.y)
+                    }
+                    started = true
+                  }
+                  None =>
+                    // 点空白处=取消选中。不清的话，用户改完一条去框选，
+                    // 方向键还会把那条第"看不见选中"的标注挪走。
+                    shot.sel = []
+                }
+              }
+              if !started {
+                // 框选式多选（`T455`）：已经有选区和标注时，在空白处拖是
+                // "圈标注"，不是"重画选区"——此时重画选区会连带丢选区上的
+                // 标注（它们按选区坐标画的，换个选区就全在框外），代价太大。
+                // 还没有选区（或一条标注都没有）时保持老语义：拖出新选区。
+                // Shift 按下表示并进已有选中，不按则替换。
+                if shot.has_region && shot.hist.count() > 0 {
+                  shot.drag = Drag::Marquee(p.x, p.y, mods.shift)
+                  shot.sel_preview = Rect::new(p.x, p.y, p.x, p.y)
+                  shot.status = if mods.shift {
+                    "框选：圈住的加进选中（松开完成）"
+                  } else {
+                    "框选：圈住的选中（松开完成）"
+                  }
+                } else {
+                  shot.drag = Drag::Drawing(p.x, p.y)
+                  shot.rect = Rect::new(p.x, p.y, p.x, p.y)
+                  shot.has_region = false
+                  shot.status = ""
+                }
               }
               shot.saved = false
-              shot.status = ""
               face.repaint()
             }
         }
@@ -1371,10 +3773,40 @@ fn main raise {
             shot.rect = start.resize(hd, px, py)
             face.repaint()
           }
+          Drag::Marquee(x0, y0, _) => {
+            // 框选拖动（`T455`）：只更新预览框，选中集合在松手时一次算完——
+            // 每帧改 `sel` 会让整组拖动快照（`sel_bases`）反复失效。
+            shot.sel_preview = Rect::new(
+              x0,
+              y0,
+              clampf(p.x, 0.0, lw),
+              clampf(p.y, 0.0, lh),
+            )
+            face.repaint()
+          }
+          Drag::MoveSel(_, x0, y0) =>
+            // 整组拖动（`T453`）：位移只算一次（当前指针 − **按下时的指针**），
+            // 再把这同一个增量施加到每条选中项上。每条各自换算会毁掉组内
+            // 相对位置；按当前值累加则会滚浮点误差。
+            if shot.sel_bases.length() == shot.sel.length() {
+              let px = clampf(p.x, 0.0, lw)
+              let py = clampf(p.y, 0.0, lh)
+              let dx = px - x0
+              let dy = py - y0
+              for si in 0..<shot.sel.length() {
+                let _ = shot.hist.replace_at(
+                  shot.sel[si],
+                  shot.sel_bases[si].translated(dx, dy),
+                )
+              }
+              face.repaint()
+            }
           Drag::Annotating(x0, y0) => {
             let px = clampf(p.x, 0.0, lw)
             let py = clampf(p.y, 0.0, lh)
-            if shot.tool == Tool::Pen || shot.tool == Tool::Highlighter {
+            if shot.tool == Tool::Pen ||
+              shot.tool == Tool::Highlighter ||
+              shot.tool == Tool::MosaicBrush {
               // 采样去重放在这里（而不是只在提交时做）是为了让预览也不出现
               // 零长度线段——鼠标停住时后端仍持续报同一个坐标。
               let (lx, ly) = shot.pen_pts[shot.pen_pts.length() - 1]
@@ -1387,8 +3819,8 @@ fn main raise {
                 Annot::stroke(
                   shot.tool,
                   shot.pen_pts,
-                  annot_color(shot.tool),
-                  annot_width(shot.tool),
+                  styled_color(shot, shot.tool),
+                  styled_width(shot, shot.tool),
                 ),
               )
             } else {
@@ -1400,8 +3832,8 @@ fn main raise {
                   y0,
                   px,
                   py,
-                  annot_color(shot.tool),
-                  annot_width(shot.tool),
+                  styled_color(shot, shot.tool),
+                  styled_width(shot, shot.tool),
                 ),
               )
             }
@@ -1409,6 +3841,39 @@ fn main raise {
           }
           Drag::Idle => {
             shot.cursor = Some((p.x, p.y))
+            // 自动框选（`T436`）：没有用户手势时，按鼠标位置命中外部窗口，
+            // 把选区预填成那个窗口（物理像素 → 逻辑坐标，除 scale）。只在
+            // "当前没有选区"或"选区本身就是自动来的"时覆盖——用户手拖的选区
+            // 不能被悬停抢走。节流约 60ms，避免每帧枚举窗口。
+            let now = @native-common.native_time_ms()
+            let want_hit = now - shot.hover_ms >= 60 &&
+              shot.tool == Tool::Select &&
+              (!shot.has_region || shot.auto)
+            if want_hit {
+              shot.hover_ms = now
+              let hpx = (p.x * shot.scale).to_int()
+              let hpy = (p.y * shot.scale).to_int()
+              match @native-common.hit_window(shot.windows, hpx, hpy) {
+                Some(wi) => {
+                  shot.rect = Rect::new(
+                    wi.x.to_double() / shot.scale,
+                    wi.y.to_double() / shot.scale,
+                    (wi.x + wi.w).to_double() / shot.scale,
+                    (wi.y + wi.h).to_double() / shot.scale,
+                  ).clamp_inside(lw, lh)
+                  shot.has_region = true
+                  shot.auto = true
+                  shot.status = "窗口：\{wi.title}（Enter 保存 / 拖动手柄微调）"
+                }
+                None =>
+                  if shot.auto {
+                    // 光标移到没有窗口的地方：撤掉自动选区，回到"等待框选"。
+                    shot.has_region = false
+                    shot.auto = false
+                    shot.status = ""
+                  }
+              }
+            }
             face.repaint()
           }
         }
@@ -1455,18 +3920,57 @@ fn main raise {
             shot.drag = Drag::Idle
             face.repaint()
           }
+          Drag::Marquee(_, _, additive) => {
+            // 框选松手（`T455`）：圈住的并进/替换选中集合。空框（拖一下没
+            // 动）按"点空白"处理——清掉选中，与点空白同一语义。
+            let hits = annots_in_rect(shot.hist.items(), shot.sel_preview)
+            let next : Array[Int32] = if additive {
+              let acc : Array[Int32] = []
+              for i in shot.sel {
+                acc.push(i)
+              }
+              for i in hits {
+                if index_of_i32(acc, i) is None {
+                  acc.push(i)
+                }
+              }
+              acc
+            } else {
+              hits
+            }
+            shot.sel = next
+            shot.sel_bases = []
+            shot.sel_preview = Rect::new(0.0, 0.0, 0.0, 0.0)
+            shot.status = if next.length() == 0 {
+              "框选没圈到标注"
+            } else {
+              "已选 \{next.length()} 条（拖动移动 / 方向键微调 / Delete 删除）"
+            }
+            shot.drag = Drag::Idle
+            face.repaint()
+          }
+          Drag::MoveSel(idx, _, _) => {
+            // 位移在移动过程中已经写进历史了，松手只收尾。点一下不拖（原地
+            // 松手）也算"选中"——状态行在按下时已经写好，这里不再覆盖。
+            let _ = idx
+            shot.drag = Drag::Idle
+            shot.sel_bases = []
+            face.repaint()
+          }
           Drag::Annotating(x0, y0) => {
             let px = clampf(p.x, 0.0, lw)
             let py = clampf(p.y, 0.0, lh)
-            let a = if shot.tool == Tool::Pen || shot.tool == Tool::Highlighter {
+            let a = if shot.tool == Tool::Pen ||
+              shot.tool == Tool::Highlighter ||
+              shot.tool == Tool::MosaicBrush {
               // 提交时再 `dedupe` 一次并**拷成新数组**：`pending` 里存的是
               // `shot.pen_pts` 本身，直接把同一个数组交给历史，下一笔 push
               // 进去会把已提交的标注也改长。
               Annot::stroke(
                 shot.tool,
                 dedupe(shot.pen_pts, 1.5),
-                annot_color(shot.tool),
-                annot_width(shot.tool),
+                styled_color(shot, shot.tool),
+                styled_width(shot, shot.tool),
               )
             } else {
               Annot::shape(
@@ -1475,11 +3979,22 @@ fn main raise {
                 y0,
                 px,
                 py,
-                annot_color(shot.tool),
-                annot_width(shot.tool),
+                styled_color(shot, shot.tool),
+                styled_width(shot, shot.tool),
               )
             }
-            if a.is_meaningful() {
+            if shot.tool == Tool::SpeechBubble {
+              // 气泡（`T451`）：框先悬着等正文。这里不落章——落一条空气泡就是
+              // 一块白框，用户会以为工具坏了。正文由 `text_commit` 补上再进历史。
+              if a.x1 - a.x0 >= 8.0 && a.y1 - a.y0 >= 8.0 {
+                shot.bubble = Some(a)
+                let (tx, ty) = bubble_text_anchor(a, TEXT_FONT)
+                text_start(tx, ty)
+                shot.status = "输入气泡正文…"
+              } else {
+                shot.status = "气泡太小，重新拖一次"
+              }
+            } else if a.is_meaningful() {
               shot.hist.push(a)
               shot.status = "已加 \{shot.tool.label()}（撤销 ⌘Z / Ctrl+Z）"
             } else {
@@ -1504,6 +4019,30 @@ fn main raise {
         // ⌘ / Ctrl 都认：mac 用 ⌘Z，Windows/Linux 用 Ctrl+Z；截图上没人愿意
         // 为这个记两套。
         let mod = kp.meta || kp.ctrl
+        // 分割/拼合面板（`T460`）开着时整段键位归它：`+`/`-` 调段数、
+        // Enter 落盘、Esc 关。不能落进下面的工具键——面板是模态的。
+        if shot.split.open {
+          if k == "Escape" {
+            shot.split.open = false
+            shot.status = ""
+          } else if k == "+" || k == "=" || k == "plus" {
+            shot.split.n = split_clamp_n(shot.split.n + 1)
+            shot.status = split_row_text(
+              shot.split.n,
+              shot.split.parts.length(),
+            )
+          } else if k == "-" || k == "_" || k == "minus" {
+            shot.split.n = split_clamp_n(shot.split.n - 1)
+            shot.status = split_row_text(
+              shot.split.n,
+              shot.split.parts.length(),
+            )
+          } else if k == "Enter" || k == "Return" {
+            split_commit()
+          }
+          face.repaint()
+          return
+        }
         // 编辑态优先：整段键位都归这段文字。代理接管时字符由 AppKit 送进代理
         // （我们只是镜像），这里只收尾（Enter 确认 / Esc 取消）；裸键回落时
         // 才自己插字符。**不能让下面的工具快捷键生效**——打字打到 "t" 就把
@@ -1527,6 +4066,85 @@ fn main raise {
               }
             }
           }
+        } else if (k == "Delete" || k == "Backspace") && shot.sel.length() > 0 {
+          // 删除选中（`T452` 单条 → `T453` 整批）。不连带撤销栈——用户选的
+          // 是"这些不要了"，不是"撤一步"。
+          //
+          // 从**大到小**删：先删小下标会把它后面所有下标整体前移，接着按旧
+          // 下标删就会误删别的一条。
+          let idxs : Array[Int32] = []
+          for i in shot.sel {
+            idxs.push(i)
+          }
+          idxs.sort()
+          for i in 0..<idxs.length() {
+            let j = idxs.length() - 1 - i
+            let _ = shot.hist.remove_at(idxs[j])
+          }
+          shot.sel = []
+          shot.sel_bases = []
+          shot.status = "已删除，剩 \{shot.hist.count()} 条标注"
+          face.repaint()
+        } else if (k == "Left" || k == "Right" || k == "Up" || k == "Down") &&
+          shot.sel.length() > 0 {
+          // 方向键微调（`T452` 单条 → `T453` 整批）：1 逻辑点，Shift 加速到 10。
+          // 按整点挪而不是亚像素——Retina 上 0.5 点的累计漂移会让描边糊掉。
+          // 注意这里的 Shift 是"加速"不是"加选"，加选只在鼠标上。
+          let step = if kp.shift { 10.0 } else { 1.0 }
+          let (dx, dy) = if k == "Left" {
+            (-step, 0.0)
+          } else if k == "Right" {
+            (step, 0.0)
+          } else if k == "Up" {
+            (0.0, -step)
+          } else {
+            (0.0, step)
+          }
+          for idx in shot.sel {
+            match shot.hist.items().get(idx) {
+              Some(a) => {
+                let _ = shot.hist.replace_at(idx, a.translated(dx, dy))
+              }
+              None => ()
+            }
+          }
+          shot.status = "已移动 \{shot.sel.length()} 条（\{dx.to_int()}, \{dy.to_int()}）"
+          face.repaint()
+        } else if (k == "Enter" || k == "Return") && kp.shift {
+          // Shift+Enter 复制图片（`T432`）。必须排在裸 Enter 前面：两个分支
+          // 的键名一样，只差 shift，顺序反了 Shift+Enter 会被存盘吃掉。
+          copy_now() catch {
+            _ => {
+              shot.status = "复制失败"
+              face.repaint()
+            }
+          }
+        } else if mod && (k == "s" || k == "S") {
+          // ⌘S / Ctrl+S（`T460`）：图片分割/拼合面板。与 ⌘O 同一族修饰键，
+          // 不占任何工具裸键（`s` 是聚光灯）。
+          shot.split.open = !shot.split.open
+          shot.recent_open = false
+          shot.settings_open = false
+          shot.status = if shot.split.open {
+            split_row_text(shot.split.n, shot.split.parts.length())
+          } else {
+            ""
+          }
+          face.repaint()
+        } else if mod && (k == "p" || k == "P") {
+          // ⌘P / Ctrl+P（`T461`）：贴图窗管理页。裸 `p` 是画笔、裸 `P` 是钉图，
+          // 这一档只收带修饰键的，不抢那两颗。
+          shot.pinmgr_open = !shot.pinmgr_open
+          if shot.pinmgr_open {
+            shot.settings_open = false
+            shot.recent_open = false
+            shot.split.open = false
+            sync_pin_rows()
+            shot.status = "贴图管理：\{pins.length()} 张（点一行提到最前 · × 关闭）"
+          } else {
+            shot.status = ""
+          }
+          face.repaint()
         } else if k == "Enter" || k == "Return" {
           // 没有底图时无可存之物：`bake_png` 只会返回空，回落那条又藏窗重抓
           // （拿不到就再失败一次），白闪一下窗口。只留 Esc。
@@ -1542,6 +4160,10 @@ fn main raise {
           // Shift+⌘Z 是重做（mac 与 Windows 的老习惯），Ctrl+Y 也收——两种
           // 都有人用，收两个比让用户猜便宜。
           let ok = if kp.shift { shot.hist.redo() } else { shot.hist.undo() }
+          // 撤销/重做会改条数与下标（`T452`）：选中必须放开，否则下次
+          // 方向键会挪到另一条标注上。
+          shot.sel = []
+          shot.sel_bases = []
           shot.status = if ok {
             "当前 \{shot.hist.count()} 条标注"
           } else if kp.shift {
@@ -1558,42 +4180,223 @@ fn main raise {
             "没有可重做的"
           }
           face.repaint()
-        } else if mod == false && (k == "c" || k == "C") {
-          // 取色复制：值来自启动时那张图（同 `draw_loupe` 的取样），所以复制的
-          // 就是放大镜中心格显示的那个颜色，不会因为多抓一次屏而漂。
-          match shot.cursor {
-            Some((cx, cy)) =>
-              match shot.img {
-                Some(img) => {
-                  let c = sample_color(
-                    img,
-                    shot.iw,
-                    shot.ih,
-                    cx,
-                    cy,
-                    shot.scale,
-                  )
-                  if c >= 0 {
-                    let hex = color_hex(c)
-                    app.set_clipboard_text(hex) catch {
-                      _ => shot.status = "剪贴板写入失败"
-                    }
-                    shot.status = "已复制 \{hex}"
-                  }
+        } else if (k == "PageUp" || k == "PageDown") &&
+          shot.sel.length() > 0 &&
+          !mod {
+          // 层级（`T453`）：PageUp/PageDown 是各设计工具"置前/置后"的惯用键，
+          // 且不占任何工具快捷键；Shift 时是一次到头（置前/置后）。
+          // 只作用在**主选中项**（最后一条）——多选下"把这几条一起置前"要
+          // 保持组内相对次序，是另一件事，这里先不猜。
+          let idx = shot.sel[shot.sel.length() - 1]
+          let n = shot.hist.count()
+          let moved : Int32? = if kp.shift {
+            if k == "PageUp" {
+              shot.hist.raise_to_front(idx)
+            } else {
+              shot.hist.send_to_back(idx)
+            }
+          } else if k == "PageUp" {
+            shot.hist.raise_at(idx)
+          } else {
+            shot.hist.lower_at(idx)
+          }
+          match moved {
+            Some(ni) => {
+              // 下标交换了：组里指向"那条"的项也要跟着改，否则下一次操作
+              // 会作用到被换过来的邻居上。
+              for i in 0..<shot.sel.length() {
+                if shot.sel[i] == idx {
+                  shot.sel[i] = ni
                 }
-                None => ()
+              }
+              shot.status = "层级：第 \{ni + 1} / \{n} 层"
+            }
+            None =>
+              shot.status = if k == "PageUp" {
+                "已在最上层"
+              } else {
+                "已在最下层"
+              }
+          }
+          face.repaint()
+        } else if (
+            k == "LeftBracket" ||
+            k == "RightBracket" ||
+            k == "[" ||
+            k == "]" ||
+            k == "{" ||
+            k == "}"
+          ) &&
+          shot.sel.length() > 1 {
+          // 对齐（`T453`）：`[` 左齐、`]` 右齐；Shift 时 `{`/`}` 是上齐/下齐。
+          // 六向单键不够分，取"左右一对 + 上下由 Shift 同位"，是各家画图
+          // 工具的常见折中。居中与分布不占键位，见 `PARITY.md` 的说明。
+          // 两种键名都收：mac 上报的是打得出来的字符（Shift 时就是 `{`），
+          // 有的后端报物理键名，不能只认一种。
+          let axis = if k == "{" {
+            3
+          } else if k == "}" {
+            5
+          } else if k == "[" || k == "LeftBracket" {
+            if kp.shift {
+              3
+            } else {
+              0
+            }
+          } else if kp.shift {
+            5
+          } else {
+            2
+          }
+          let picked : Array[Annot] = []
+          for i in shot.sel {
+            match shot.hist.items().get(i) {
+              Some(a) => picked.push(a)
+              None => ()
+            }
+          }
+          let aligned = align_annots(picked, axis)
+          for i in 0..<shot.sel.length() {
+            if i < aligned.length() {
+              let _ = shot.hist.replace_at(shot.sel[i], aligned[i])
+            }
+          }
+          shot.status = match axis {
+            0 => "左对齐"
+            2 => "右对齐"
+            3 => "上对齐"
+            _ => "下对齐"
+          }
+          face.repaint()
+        } else if (k == "-" || k == "_" || k == "=" || k == "+") &&
+          shot.sel.length() > 1 {
+          // 居中与分布（`T454`）：`-` 水平居中、`=` 垂直居中（两条相邻的普通
+          // 键，直觉是"收到中线"）；Shift 的 `_`/`+` 是垂直/水平等距分布。
+          // 分布要三条起步，两条时给一句状态而不是静默无效。
+          let picked : Array[Annot] = []
+          for i in shot.sel {
+            match shot.hist.items().get(i) {
+              Some(a) => picked.push(a)
+              None => ()
+            }
+          }
+          let centered = k == "-" || k == "="
+          if !centered && picked.length() < 3 {
+            shot.status = "分布至少要选 3 条（当前 \{picked.length()} 条）"
+          } else {
+            let next = if centered {
+              align_annots(picked, if k == "-" { 1 } else { 4 })
+            } else {
+              distribute_annots(picked, if k == "_" { 1 } else { 0 })
+            }
+            for i in 0..<shot.sel.length() {
+              if i < next.length() {
+                let _ = shot.hist.replace_at(shot.sel[i], next[i])
+              }
+            }
+            shot.status = if centered {
+              if k == "-" {
+                "水平居中"
+              } else {
+                "垂直居中"
+              }
+            } else if k == "_" {
+              "垂直等距分布"
+            } else {
+              "水平等距分布"
+            }
+          }
+          face.repaint()
+        } else if k == "comma" || k == "," {
+          // 设置面板（`T442`）：`,` 是各家截图工具"首选项"的常用键（mac 应用
+          // 菜单里它就在这里），且不占任何工具快捷键
+          // （V/R/E/A/L/P/H/M/K/N/T/S/D/B/G/W/Space）。
+          shot.recent_open = false
+          shot.settings_open = !shot.settings_open
+          shot.status = if shot.settings_open {
+            "设置：点一行切换，Esc / 点面板外关闭"
+          } else {
+            ""
+          }
+          face.repaint()
+        } else if mod == false && (k == "c" || k == "C") {
+          copy_color_now()
+          face.repaint()
+        } else if mod && (k == "o" || k == "O") {
+          // ⌘O / Ctrl+O：打开一张图片当底图，继续在上面框选/标注/出图。
+          //
+          // 这就是「对已有图再裁」（`T432` 阶段 3）的入口：不另开"裁剪模式"，
+          // 因为换底图之后整条链——选区、手柄、标注、烧入、导出、复制——本来
+          // 就都按当前底图走（见 `load_image`）。取消面板 = 什么都不做。
+          let picked = app.open_file("打开要裁剪的图片") catch {
+            _ => None
+          }
+          match picked {
+            Some(path) =>
+              match @moonui.Fs::read_bytes(path) {
+                Some(bytes) =>
+                  if is_png(bytes) {
+                    load_image(bytes)
+                    shot.status = "已换底图：\{path}"
+                    println(
+                      "loaded(png) \{bytes.length()}B \{shot.iw}x\{shot.ih} -> \{path}",
+                    )
+                  } else {
+                    shot.status = "这个文件不是 PNG（只支持 PNG 底图）"
+                  }
+                None => shot.status = "读不到：\{path}"
               }
             None => ()
           }
           face.repaint()
+        } else if mod == false && (k == "i" || k == "I") && !shot.settings_open {
+          // 截图历史（`T457`）：`i` 是 info/history 的惯用键，且不占工具快捷键
+          // （V/R/E/A/L/P/H/M/K/N/T/S/D/B/G/W/Space）。面板是模态的，开它时先把
+          // 设置面板关掉，反之亦然。
+          shot.recent_open = !shot.recent_open
+          if shot.recent_open {
+            shot.recent = load_recent()
+            shot.status = "历史：点一条换回底图继续编辑（Esc / I 关闭）"
+          } else {
+            shot.status = ""
+          }
+          face.repaint()
         } else if k == "Escape" {
-          // 先退标注工具（画到一半想退出当前工具是最常见的误按），再退出。
-          if shot.tool.is_annot() {
+          // 先退标注工具（画到一半想退出当前工具是最常见的误按），再退选中，
+          // 最后才退出（`T452` 插在中间：Esc 的第一直觉是"放开我抓着的东西"）。
+          if shot.pinmgr_open {
+            shot.pinmgr_open = false
+            shot.status = ""
+            face.repaint()
+          } else if shot.split.open {
+            shot.split.open = false
+            shot.status = ""
+            face.repaint()
+          } else if shot.recent_open {
+            shot.recent_open = false
+            shot.status = ""
+            face.repaint()
+          } else if shot.settings_open {
+            shot.settings_open = false
+            shot.status = ""
+            face.repaint()
+          } else if shot.sel.length() > 0 {
+            shot.sel = []
+            shot.sel_bases = []
+            shot.status = "已取消选中"
+            face.repaint()
+          } else if shot.tool.is_annot() {
             shot.tool = Tool::Select
             shot.pending = None
             shot.drag = Drag::Idle
             shot.status = "回到选择工具"
             face.repaint()
+          } else if resident {
+            // 常驻（`T443`）：Esc 只是把覆盖层收起来回托盘，进程不退出——
+            // 托盘「退出」才是真退出。
+            win.hide()
+            shot.status = ""
+            println("TRAY_RESIDENT hidden (esc)")
           } else {
             app.quit()
           }
@@ -1604,7 +4407,37 @@ fn main raise {
             shot.status = "回到选择工具"
             face.repaint()
           }
-        } else if mod == false && tool_by_key(k) is Some(t) {
+        } else if mod == false && (k == "p" || k == "P") {
+          // `P` 贴图（`T439`）：必须排在 `tool_by_key` 前面——`p` 是画笔
+          // （`Tool::Pen`）的快捷键，放在后面这颗键会被画笔吃掉，贴图永远
+          // 钉不出来。上游 snow-shot 的贴图也在 P 上，取同一条肌肉记忆。
+          pin_now() catch {
+            _ => {
+              shot.status = "贴图失败"
+              face.repaint()
+            }
+          }
+        } else if mod == false &&
+          (k == "0" || k == "zero") &&
+          !shot.settings_open {
+          // 序号清零重排（`T456`）：上游是「序号工具面板里的清零」。这里没有
+          // 二级面板，`0` 是最贴近"归零"的裸键，且不占工具快捷键
+          // （V/R/E/A/L/P/H/M/K/N/T/S/D/B/G/W/Space）。
+          //
+          // 只动序号、不碰其他标注；一条序号都没有时如实说"没有序号"，
+          // 不静默成功。
+          let n = shot.hist.renumber_from_zero()
+          if n == 0 {
+            shot.status = "没有序号可重排"
+          } else {
+            shot.status = "序号已从 1 重排（共 \{n} 个）"
+          }
+          face.repaint()
+        } else if mod == false &&
+          !shot.settings_open &&
+          tool_by_key(k) is Some(t) {
+          // 设置面板开着时不吃工具键：面板是模态的，背后换工具看不见，
+          // 关掉面板才发现工具被改了。
           shot.tool = t
           shot.pending = None
           shot.drag = Drag::Idle
@@ -1617,6 +4450,222 @@ fn main raise {
     }
   })
   win.show()
+  // 全局热键重抓（`T441`）：⌘⌥Space / ⌘⌥← / ⌘⌥→（键位 C 半写死，mac 走
+  // Carbon，Windows 空桩、Wayland portal 不可用时静默不触发）在窗口不在前台
+  // 时也能叫醒覆盖层——重抓一帧新桌面，框选/标注/保存的链路一行不改。三个
+  // 命令码全映射到同一个动作；这张码表是媒体键与热键共用的，左右键不加区分。
+  //
+  // 覆盖窗一直开着，所以**不重抓时**按 Enter 存的仍是启动那张旧桌面；重抓
+  // 期间藏窗 180ms 再抓（与 `save_now` 回落同一条纪律），否则工具栏和暗化层
+  // 会被当成"新桌面"抓进来。
+  let hotkey_ticker = @moonui.Ticker()
+  let mut recapturing = false
+  let recapture = fn() -> Unit raise @moonui.UiError {
+    if recapturing {
+      return
+    }
+    recapturing = true
+    shot.status = "重抓中…"
+    face.repaint()
+    win.hide()
+    let start = @native-common.native_time_ms()
+    let _ = app.post_animation(hotkey_ticker, 60, fn(
+      _f,
+    ) -> Bool raise @moonui.UiError {
+      if @native-common.native_time_ms() - start < 180 {
+        return true
+      }
+      let bytes = if display_index >= 0 {
+        @native-common.native_screen_capture_display(
+          display_index, 0, 0, pw, ph,
+        )
+      } else {
+        @native-common.native_screen_capture(0, 0, pw, ph)
+      }
+      win.show()
+      recapturing = false
+      if bytes.length() == 0 {
+        shot.status = "重抓失败（授权 / 区域无效；仍是旧图）"
+      } else {
+        shot.image = bytes
+        shot.full = bytes
+        shot.from_capture = true
+        shot.img = decode_png(bytes)
+        shot.iw = if bytes.length() >= 24 { be32(bytes, 16) } else { 0 }
+        shot.ih = if bytes.length() >= 24 { be32(bytes, 20) } else { 0 }
+        shot.status = "热键重抓：\{shot.iw}×\{shot.ih}（\{bytes.length()}B）"
+        println(
+          "HOTKEY_RECAPTURE bytes=\{bytes.length()} img=\{shot.iw}x\{shot.ih} disp=\{display_index}",
+        )
+      }
+      face.repaint()
+      false
+    })
+  }
+  let hb = app.backend()
+  hb.set_global_hotkeys(fn(code) {
+    println("HOTKEY code=\{code}")
+    recapture() catch {
+      _ => ()
+    }
+  })
+  // 托盘常驻（`T443`）：图标 + 三项菜单（截取 / 设置 / 分隔符 / 退出）。
+  // 托盘菜单的回调是**同步**的（`T86⑥`：`NSMenu.performActionForItemAtIndex:`
+  // / `WM_COMMAND` 在追踪循环里当场解析），所以这里只做轻活：重抓走
+  // `recapture()`（异步 ticker），设置只翻一个布尔，退出直接置账。
+  //
+  // 零新 ABI：`set_tray_icon` / `set_tray_menu` 都是 `T86⑥` 的平台能力。
+  // Linux GTK4 半是显式缺席（返回 -1，见 adapter.h 托盘段）：那里 `catch` 静默
+  // 收下，程序照常跑，只是没有托盘——不假装常驻。
+  //
+  // 图标 stem：`assets/logo/moonui`（mac 补 `.png`、Windows 补 `.ico`，两份资产
+  // 都在仓里）。cwd 是仓库根（`moon run` 的约定，见 moon.pkg 末尾）。
+  let tray_on = @env.get_env_var("MOON_SHOT_TRAY") is Some(_) ||
+    @env.get_env_var("MOON_SHOT_TRAY_CLICK") is Some(_)
+  let m_capture = @moonui.MenuItem(tray_label(Capture))
+  let m_settings = @moonui.MenuItem(tray_label(Settings))
+  let m_quit = @moonui.MenuItem(tray_label(Quit))
+  let tray_action = fn(action : TrayAction) -> Unit raise @moonui.UiError {
+    println("TRAY_ACTION action=\{action.name()}")
+    match action {
+      Capture => recapture()
+      Settings => {
+        win.show()
+        shot.settings_open = true
+        shot.status = "设置：点一行切换，Esc / 点面板外关闭"
+        face.repaint()
+      }
+      Quit => app.quit()
+    }
+  }
+  if tray_on {
+    let _ = m_capture.on(fn(_) { tray_action(Capture) catch { _ => () } })
+    let _ = m_settings.on(fn(_) { tray_action(Settings) catch { _ => () } })
+    let _ = m_quit.on(fn(_) { tray_action(Quit) catch { _ => () } })
+    // 安装读数：`set_tray_icon` / `set_tray_menu` 失败才 raise，所以这里记
+    // "有没有抛"；真正"装上了没有"读 `native_tray_probe`（原生对象自己的
+    // 状态：位 0 建起来了 / 位 1 图标 / 位 2 菜单 / 8..23 顶层项数）。
+    let mut icon_ok = true
+    @platform-services.set_tray_icon(app, "assets/logo/moonui") catch {
+      _ => icon_ok = false
+    }
+    let mut menu_ok = true
+    @platform-services.set_tray_menu(
+      app,
+      @moonui.Menu("Moon Shot", [
+        @moonui.MenuNode::Item(m_capture),
+        Item(m_settings),
+        Separator,
+        Item(m_quit),
+      ]),
+    ) catch {
+      _ => menu_ok = false
+    }
+    let (built, has_icon, has_menu, n_items) = @native-common.native_tray_probe()
+    println(
+      "TRAY icon_call=\{icon_ok} menu_call=\{menu_ok} built=\{built} icon=\{has_icon} menu=\{has_menu} items=\{n_items} resident=\{resident}",
+    )
+  }
+  // 取证开关（`T443`）：`MOON_SHOT_TRAY_CLICK=<动作名>` 启动后隔一拍走一次
+  // 菜单项**自己的回调**（与真点同一段 `tray_action`）。本机注入不了托盘点击
+  // （辅助功能授权），这与 `T91⑥` 的 `click_tray_item` 是同一条边界：那条走
+  // 原生派发（真点），这条走 Core 侧回调——验"菜单项挂上了、点下来落到同一
+  // 条动作"。
+  match @env.get_env_var("MOON_SHOT_TRAY_CLICK") {
+    Some(name) => {
+      let act = tray_action_of_name(name)
+      match act {
+        Some(action) => {
+          let click_ticker = @moonui.Ticker()
+          let start = @native-common.native_time_ms()
+          let _ = app.post_animation(click_ticker, 100, fn(
+            _f,
+          ) -> Bool raise @moonui.UiError {
+            if @native-common.native_time_ms() - start < 500 {
+              return true
+            }
+            println("TRAY_CLICK \{name}")
+            // 走菜单项对象自己的 `fire`（不经原生树）：验 Core 侧回调。
+            let _ = match action {
+              Capture => m_capture.fire()
+              Settings => m_settings.fire()
+              Quit => m_quit.fire()
+            }
+            // 这一钩只跑一遍。`capture` 的重抓链是异步的（藏窗 180ms 再抓），
+            // 立刻退会把读数截掉——给 1.2s 再把应用收掉；`quit` 动作自己已经
+            // 置了退出账，这里只是兜底（`App::quit` 幂等）。
+            let quit_ticker = @moonui.Ticker()
+            let t0 = @native-common.native_time_ms()
+            let _ = app.post_animation(quit_ticker, 100, fn(_f) {
+              if @native-common.native_time_ms() - t0 < 1200 {
+                return true
+              }
+              println("TRAY_CLICK done img=\{shot.iw}x\{shot.ih}")
+              app.quit()
+              false
+            })
+            false
+          })
+        }
+        None => {
+          println(
+            "TRAY_CLICK 未知动作名：\{name}（capture / settings / quit）",
+          )
+          app.quit()
+        }
+      }
+    }
+    None => ()
+  }
+  // 取证开关（`T441`）：`MOON_SHOT_HOTKEY_PROBE=<命令码>[,<命令码>...]` 启动后
+  // 直接调**已装的热键回调**（`native_hotkey_probe`，本机注入不了真键），每颗
+  // 码之间隔 900ms（重抓链要空出来），跑完打印结果退出。这条验不到"真按键被
+  // 系统识别"那一段（那是 Carbon 的事，`T208` 同类欠账），验的是"装上、码能
+  // 回来、回来之后真的重抓了"。
+  //
+  // 边界：①键位不可配（C 半写死，配置 UI 不存在，见 `adapter.h` 热键段）；
+  // ②三个码都做同一件事——这张表原本是给音乐播放器的（播放/上一首/下一首），
+  // 截图这边没有"上一个/下一个"可言；③Windows 空桩、Wayland 无 portal 时
+  // `set_global_hotkeys` 静默收下、回调永不触发，也就是"没有热键"，不报错。
+  match @env.get_env_var("MOON_SHOT_HOTKEY_PROBE") {
+    Some(v) => {
+      let codes : Array[Int32] = []
+      for part in v.split(",") {
+        let s = part.trim()
+        if s.length() > 0 {
+          codes.push((@string.from_str(s[:]) : Int32) catch { _ => 0 })
+        }
+      }
+      if codes.length() > 0 {
+        let probe_ticker = @moonui.Ticker()
+        let mut fired = 0
+        let mut last_at = @native-common.native_time_ms()
+        let started = last_at
+        let _ = app.post_animation(probe_ticker, 100, fn(_f) -> Bool {
+          let now = @native-common.native_time_ms()
+          // 先让覆盖窗上屏 600ms（热键回调里会藏窗），之后每 900ms 灌一颗码：
+          // 重抓链本身就是 180ms + 一拍，挤在一起会看到 `recapturing` 把人挡掉。
+          if now - started < 600 || now - last_at < 900 {
+            return true
+          }
+          if fired >= codes.length() {
+            println(
+              "HOTKEY_PROBE done fired=\{fired} img=\{shot.iw}x\{shot.ih}",
+            )
+            app.quit()
+            return false
+          }
+          let code = codes[fired]
+          let rc = @native-common.native_hotkey_probe(code)
+          println("HOTKEY_PROBE fire code=\{code} rc=\{rc}")
+          fired = fired + 1
+          last_at = now
+          true
+        })
+      }
+    }
+    None => ()
+  }
   // 取证开关：`MOON_SHOT_DEMO_TEXT=1` 用**真 NSTextView 路径**把一段文字走完
   // 「组合 → 上屏 → 落章」，不依赖辅助功能授权（不是模拟键盘，是直接调代理
   // 的 `setMarkedText:` / `insertText:`）。
@@ -1704,7 +4753,31 @@ fn main raise {
     Some(v) => (@string.from_str(v[:]) : Int32) catch { _ => 0 }
     None => 0
   }
-  if autosave_ms > 0 {
+  // 无人值守取色复制：`MOON_SHOT_DEMO_COPY_COLOR=x,y` 启动后按这颗逻辑坐标
+  // 取色并写文本剪贴板，然后退出。`C` 那条分支原先因为没有辅助功能授权一直
+  // 是空账（见 TODO「`C` 复制的真机读数」）；把取色复制抽成函数之后，这条
+  // 开关就把它变成了可脚本化的读数。
+  match @env.get_env_var("MOON_SHOT_DEMO_COPY_COLOR") {
+    Some(v) =>
+      match parse_point(v) {
+        Some((cx, cy)) => {
+          shot.cursor = Some((cx, cy))
+          let start = @native-common.native_time_ms()
+          let _ = app.post_animation(ticker, 100, fn(_f) -> Bool {
+            if @native-common.native_time_ms() - start < 300 {
+              return true
+            }
+            copy_color_now()
+            app.quit()
+            false
+          })
+        }
+        None => ()
+      }
+    None => ()
+  }
+  let autosave_copy = @env.get_env_var("MOON_SHOT_AUTOSAVE_COPY") is Some(_)
+  if autosave_ms > 0 && !autosave_copy {
     let autosave_start = @native-common.native_time_ms()
     let _ = app.post_animation(ticker, 100, fn(
       _f,
@@ -1715,6 +4788,239 @@ fn main raise {
       save_now()
       false
     })
+  }
+  // 常驻链取证（`T443`）：`MOON_SHOT_TRAY=1 MOON_SHOT_TRAY_SAVE_MS=<毫秒>`
+  // 到点走一次 `save_now()`，然后打印"窗还开着吗 / 进程还在吗"就读数。
+  // 这条验的是常驻态的分支：保存后**藏窗不退出**（`TRAY_RESIDENT hidden`），
+  // 而不是像脚本链那样 900ms 收尾退出。读数完再自己退出，否则 `moon run`
+  // 永远不返回。
+  if tray_opt is Some(_) && tray_save_ms > 0 {
+    let save_start = @native-common.native_time_ms()
+    let _ = app.post_animation(ticker, 100, fn(
+      _f,
+    ) -> Bool raise @moonui.UiError {
+      if @native-common.native_time_ms() - save_start < tray_save_ms {
+        return true
+      }
+      println("TRAY_SAVE resident=\{resident} before")
+      save_now()
+      let (_, _, _, _) = @native-common.native_tray_probe()
+      println(
+        "TRAY_SAVE after img=\{shot.iw}x\{shot.ih} annots=\{shot.hist.count()} saved=\{shot.saved}",
+      )
+      let quit_ticker = @moonui.Ticker()
+      let t0 = @native-common.native_time_ms()
+      let _ = app.post_animation(quit_ticker, 100, fn(_f) {
+        if @native-common.native_time_ms() - t0 < 900 {
+          return true
+        }
+        app.quit()
+        false
+      })
+      false
+    })
+  }
+  // 无人值守复制：设 `MOON_SHOT_AUTOSAVE_COPY=1` 与 `MOON_SHOT_AUTOSAVE_MS`
+  // 一起用时，到点走**复制**而不是存盘。
+  //
+  // 理由与自动保存同一条：Shift+Enter 注入不了（辅助功能授权），而"剪贴板里
+  // 真的是那张带标注的图"只有真跑一次才能证。跑完用 `osascript -e 'clipboard
+  // info'` 就能看到 `PNG` 这一项。
+  if autosave_ms > 0 && autosave_copy {
+    let copy_start = @native-common.native_time_ms()
+    let _ = app.post_animation(ticker, 100, fn(
+      _f,
+    ) -> Bool raise @moonui.UiError {
+      if @native-common.native_time_ms() - copy_start < autosave_ms {
+        return true
+      }
+      copy_now()
+      finish()
+      false
+    })
+  }
+  // 无人值守贴图（`T439`）：设 `MOON_SHOT_DEMO_PIN=<张数>` 时启动后按 `P`
+  // 那条路连贴 N 张（走同一个 `pin_now`，不绕过它另写一份），打印每张的尺寸/
+  // 落点/窗口读数，然后退出。本机注入不了按键，这条把"贴图窗真的开出来、
+  // 无边框、层级、拖动带都挂上了"变成可脚本化的读数。
+  match @env.get_env_var("MOON_SHOT_DEMO_PIN") {
+    Some(v) => {
+      let want = (@string.from_str(v[:]) : Int32) catch { _ => 1 }
+      let n_pins = maxi(1, want)
+      let pin_start = @native-common.native_time_ms()
+      let mut pin_done = false
+      let _ = app.post_animation(pin_ticker, 100, fn(
+        _f,
+      ) -> Bool raise @moonui.UiError {
+        if pin_done {
+          return false
+        }
+        if @native-common.native_time_ms() - pin_start < 600 {
+          return true
+        }
+        pin_done = true
+        let mut i = 0
+        while i < n_pins {
+          pin_now()
+          i = i + 1
+        }
+        let live = pins.length()
+        // 管理页（`T461`）：`MOON_SHOT_DEMO_PINMGR=1` 时把 ⌘P 那条路走一遍，
+        // 读出"页开了、行数与贴图数一致、行文案带真实落点"，快照那条链会
+        // 把面板画进 PNG。
+        if @env.get_env_var("MOON_SHOT_DEMO_PINMGR") is Some(_) {
+          shot.pinmgr_open = true
+          shot.settings_open = false
+          shot.recent_open = false
+          sync_pin_rows()
+          println(
+            "PINMGR open=\{shot.pinmgr_open} rows=\{shot.pin_rows.length()} live=\{live}",
+          )
+          let mut r = 0
+          while r < shot.pin_rows.length() {
+            let (rw, rh, rx, ry) = shot.pin_rows[r]
+            println("PINMGR_ROW \{pinmgr_row_text(r, rw, rh, rx, ry)}")
+            r = r + 1
+          }
+        }
+        let mut j = 0
+        while j < live {
+          let (p, pw, ph) = pins[j]
+          let bits = @native-common.native_window_frameless(p.handle()) catch {
+            _ => -1
+          }
+          let mov = @native-common.native_window_movable(p.handle()) catch {
+            _ => -1
+          }
+          let band = @native-common.native_window_drag_band(p.handle()) catch {
+            _ => -1
+          }
+          let (cx, cy) = @native-common.native_window_position(p.handle()) catch {
+            _ => (0, 0)
+          }
+          println(
+            "PIN #\{(j + 1)} size=\{pw.to_int()}x\{ph.to_int()} at=(\{cx},\{cy}) bits=\{bits} movable=\{mov} band=\{band}",
+          )
+          j = j + 1
+        }
+        println("PIN_TOTAL \{live}（0 = 没有图可贴）")
+        // 与 `MOON_SHOT_SNAP_DIR` 一起用时**不在这里退出**：快照那条链在
+        // 900ms 才拍、拍完自己退，这里再拍一遍只会把同名文件盖一次。没有
+        // 快照时补一拍再退——图上屏是异步解码的，立刻退会拍到空底。
+        if @env.get_env_var("MOON_SHOT_SNAP_DIR") is Some(_) {
+          ()
+        } else {
+          let quit_at = @native-common.native_time_ms()
+          let quit_ticker = @moonui.Ticker()
+          let _ = app.post_animation(quit_ticker, 100, fn(_f) -> Bool {
+            if @native-common.native_time_ms() - quit_at < 700 {
+              return true
+            }
+            app.quit()
+            false
+          })
+        }
+        // 本钩子只跑一遍（`pin_done`）：返回 `true` 会把 100ms 周期继续挂着，
+        // 每次醒来都再贴 N 张——第一次真跑贴出了 8 张。
+        false
+      })
+    }
+    None => ()
+  }
+  // 无人值守录屏（`T445`）：`MOON_SHOT_RECORD_OUT=<gif 路径>` 藏窗后按
+  // `MOON_SHOT_RECORD_FRAMES`（默认 8）帧、`MOON_SHOT_RECORD_INTERVAL`
+  // （默认 250ms）节拍连续抓屏，编码成 GIF 落盘，再退。
+  //
+  // 这一条与 `MOON_SHOT_GIF_OUT` 的分工：后者从一张现成底图合成帧、只验编码；
+  // 这一条走**真抓屏**的连续帧，验"帧捕获 → 编码"整条链。节拍是"每帧自己
+  // 定时"（`post_animation` 是周期回调，间隔靠时间戳累计，与冒烟那条同一套），
+  // 不追求恒定帧率——GIF 每帧的延时写的是 `INTERVAL/10`，抖动只影响观感。
+  let record_out = @env.get_env_var("MOON_SHOT_RECORD_OUT")
+  match record_out {
+    Some(path) => {
+      let want = match @env.get_env_var("MOON_SHOT_RECORD_FRAMES") {
+        Some(v) => ((@string.from_str(v[:]) : Int32) catch { _ => 8 }).to_int()
+        None => 8
+      }
+      let interval = match @env.get_env_var("MOON_SHOT_RECORD_INTERVAL") {
+        Some(v) =>
+          ((@string.from_str(v[:]) : Int32) catch { _ => 250 }).to_int()
+        None => 250
+      }
+      let delay = if interval < 10 { 1 } else { interval / 10 }
+      win.hide()
+      let started = @native-common.native_time_ms()
+      let frames : Array[Bytes] = []
+      let tick = @moonui.Ticker()
+      let _ = app.post_animation(tick, 50, fn(_f) -> Bool {
+        let elapsed = @native-common.native_time_ms() - started
+        // 先等 180ms 让窗真的撤下去，再按节拍抓。
+        let due = 180 + frames.length() * interval
+        if elapsed < due {
+          return true
+        }
+        if frames.length() < want {
+          let bytes = if display_index >= 0 {
+            @native-common.native_screen_capture_display(
+              display_index, 0, 0, pw, ph,
+            )
+          } else {
+            @native-common.native_screen_capture(0, 0, pw, ph)
+          }
+          if bytes.length() > 0 {
+            frames.push(bytes)
+          }
+          return true
+        }
+        // 帧齐了：按第一帧的尺寸编码；尺寸不一致的帧由 `gif_encode` 跳过。
+        let w0 = if frames.length() > 0 { png_w(frames[0]).to_int() } else { 0 }
+        let h0 = if frames.length() > 0 { png_h(frames[0]).to_int() } else { 0 }
+        // APNG 走原帧（无损，`pngs` 里是抓屏 ABI 直接给的 PNG）。写在同一
+        // 目录、`MOON_SHOT_RECORD_APNG` 显式给路径时才写。
+        let apng_out = @env.get_env_var("MOON_SHOT_RECORD_APNG")
+        match apng_out {
+          Some(ap) => {
+            let apng = apng_encode(frames, delay)
+            if apng.length() > 0 {
+              @moonui.Fs::write_bytes_atomic(ap, apng) catch {
+                _ => println("RECORD APNG 写盘失败：\{ap}")
+              }
+              println(
+                "RECORD APNG frames=\{apng_frame_count(apng)} captured=\{frames.length()} size=\{w0}x\{h0} bytes=\{apng.length()}",
+              )
+              println("RECORD APNG 落盘：\{ap}")
+            } else {
+              println("RECORD APNG 跳过（帧尺寸/格式不一致）")
+            }
+          }
+          None => ()
+        }
+        let rgba : Array[Bytes] = []
+        for f in frames {
+          let r = gif_frame_rgba(f)
+          if r.length() == w0 * h0 * 4 {
+            rgba.push(r)
+          }
+        }
+        let gif = if rgba.length() > 0 {
+          gif_encode(w0, h0, rgba, delay)
+        } else {
+          b""
+        }
+        println(
+          "RECORD frames=\{gif_frame_count(gif)} captured=\{frames.length()} want=\{want} size=\{w0}x\{h0} bytes=\{gif.length()} delay=\{delay}cs",
+        )
+        if gif.length() > 0 {
+          @moonui.Fs::write_bytes_atomic(path, gif) catch {
+            _ => println("RECORD 写盘失败：\{path}")
+          }
+          println("RECORD 落盘：\{path}")
+        }
+        app.quit()
+        false
+      })
+    }
+    None => ()
   }
   // 无人值守冒烟：设 `MOON_SHOT_SMOKE_MS=<毫秒>` 后到点打印抓屏结果并退出，
   // 给"抓屏 ABI 真能出图"留一条可脚本化的判据（不会落盘、不碰鼠标）。
@@ -1746,7 +5052,7 @@ fn main raise {
         _ => (0, 0)
       }
       println(
-        "SMOKE png_bytes=\{shot.image.length()} view=\{pw}x\{ph} bounds=\{sw}x\{sh} scale=\{scale} img=\{shot.iw}x\{shot.ih} content=\{cw}x\{ch} off=\{shot.off_x},\{shot.off_y} loupe=\{loupe} bits=\{bits} movable=\{mov} pos=(\{px},\{py})",
+        "SMOKE png_bytes=\{shot.image.length()} view=\{pw}x\{ph} capture=\{pw}x\{ph} disp=\{display_index} displays=\{displays.length()}  scale=\{scale} img=\{shot.iw}x\{shot.ih} content=\{cw}x\{ch} off=\{shot.off_x},\{shot.off_y} loupe=\{loupe} bits=\{bits} movable=\{mov} pos=(\{px},\{py})",
       )
       match @env.get_env_var("MOON_SHOT_DUMP") {
         Some(path) =>

@@ -93,6 +93,23 @@ fn map_xy(
 }
 
 ///|
+/// 同上但保留 Double：画笔式马赛克（`T458`）按"物理像素浮点"判格，提前取整
+/// 会让笔刷边缘的格归属在预览与烧入之间抖一格。
+pub fn map_points_frac(
+  pts : Array[(Double, Double)],
+  ox : Double,
+  oy : Double,
+  scale : Double,
+) -> Array[(Double, Double)] {
+  let out : Array[(Double, Double)] = []
+  for p in pts {
+    let (x, y) = p
+    out.push(((x - ox) * scale, (y - oy) * scale))
+  }
+  out
+}
+
+///|
 /// 一块区域按块平均后的块表：`(x, y, w, h, rgb)`，坐标与 `src` 的画布坐标系
 /// 一致（物理像素）。
 ///
@@ -162,10 +179,32 @@ pub fn mosaic_blocks(
 }
 
 ///|
+/// 单个格子的平均色（`T458` 画笔式马赛克用）：把 `canvas_read_region` 的
+/// block 设成格子本身的长边，返回就只有 1 个 RGBA。取不到（没开帧 / 平台
+/// 缺席）时给 0，调用方照样铺——黑块比"漏出原图"安全（那是要遮的内容）。
+pub fn mosaic_cell_rgb(
+  src : @native-common.Canvas,
+  x : Int32,
+  y : Int32,
+  w : Int32,
+  h : Int32,
+) -> Int32 {
+  if w <= 0 || h <= 0 {
+    return 0
+  }
+  let block = if w > h { w } else { h }
+  let bytes = @native-common.canvas_read_region(src, x, y, w, h, block)
+  if bytes.length() < 4 {
+    return 0
+  }
+  (bytes[0].to_int() << 16) | (bytes[1].to_int() << 8) | bytes[2].to_int()
+}
+
+///|
 /// 这批标注里有没有马赛克（决定要不要多备一块"只有底图"的画布）。
 pub fn has_mosaic(annots : Array[Annot]) -> Bool {
   for a in annots {
-    if a.kind == Tool::Mosaic {
+    if a.kind == Tool::Mosaic || a.kind == Tool::MosaicBrush {
       return true
     }
   }
@@ -282,6 +321,23 @@ fn draw_baked(
         }
         None => ()
       }
+    Tool::MosaicBrush =>
+      match src {
+        Some(s) =>
+          for
+            b in mosaic_brush_cells(
+              map_points_frac(a.pts, ox, oy, scale),
+              a.width * scale,
+              mosaic_block_px(sw, sh, (12.0 * scale).to_int(), MAX_MOSAIC_CELLS),
+              sw,
+              sh,
+            ) {
+            let (bx, by, bw, bh) = b
+            let rgb = mosaic_cell_rgb(s, bx, by, bw, bh)
+            @native-common.canvas_fill_rect(c, bx, by, bw, bh, rgb~)
+          }
+        None => ()
+      }
     Tool::Number =>
       if a.pts.length() >= 1 {
         let (cx, cy) = a.pts[0]
@@ -326,6 +382,163 @@ fn draw_baked(
           rgb=a.rgb,
         )
       }
+    // 角度（`T450`）：与预览同一份几何（`angle_geometry`），只换单位。
+    Tool::Angle =>
+      if a.pts.length() >= 2 {
+        let (ax, ay) = a.pts[0]
+        let (bx, by) = a.pts[1]
+        let (ref_end, arc, anchor) = angle_geometry(ax, ay, bx, by)
+        let (px0, py0) = map_xy(ax, ay, ox, oy, scale)
+        let (px1, py1) = map_xy(bx, by, ox, oy, scale)
+        @native-common.canvas_line(c, px0, py0, px1, py1, width~, rgb=a.rgb)
+        let (rx, ry) = map_xy(ref_end.0, ref_end.1, ox, oy, scale)
+        @native-common.canvas_line(c, px0, py0, rx, ry, width~, rgb=a.rgb)
+        let mut i = 0
+        while i + 1 < arc.length() {
+          let (x0, y0) = arc[i]
+          let (x1, y1) = arc[i + 1]
+          let (qx0, qy0) = map_xy(x0, y0, ox, oy, scale)
+          let (qx1, qy1) = map_xy(x1, y1, ox, oy, scale)
+          @native-common.canvas_line(c, qx0, qy0, qx1, qy1, width~, rgb=a.rgb)
+          i = i + 1
+        }
+        let label = angle_label(angle_deg(ax, ay, bx, by))
+        let size = MEASURE_FONT * scale
+        let (tw, _) = @native-common.canvas_measure_text(label, size, bold=true) catch {
+          _ => (0.0, 0.0)
+        }
+        let (lx, ly) = map_xy(anchor.0, anchor.1, ox, oy, scale)
+        @native-common.canvas_draw_text(
+          c,
+          label,
+          lx - (tw / 2.0).to_int(),
+          ly,
+          size,
+          bold=true,
+          rgb=a.rgb,
+        )
+      }
+    // 气泡（`T451`）：云朵轮廓 + 尾巴 + 框内正文，与 `draw_annot` 同一份几何。
+    Tool::SpeechBubble => {
+      let outline = bubble_outline(a)
+      if outline.length() >= 3 {
+        @native-common.canvas_fill_polygon(
+          c,
+          map_points(outline, ox, oy, scale),
+          rgb=0xFFFFFF,
+        )
+        @native-common.canvas_fill_polygon(
+          c,
+          map_points(bubble_tail(a), ox, oy, scale),
+          rgb=0xFFFFFF,
+        )
+        let mut i = 0
+        let n = outline.length()
+        while i < n {
+          let (x0, y0) = outline[i]
+          let (x1, y1) = outline[(i + 1) % n]
+          let (px0, py0) = map_xy(x0, y0, ox, oy, scale)
+          let (px1, py1) = map_xy(x1, y1, ox, oy, scale)
+          @native-common.canvas_line(
+            c,
+            px0,
+            py0,
+            px1,
+            py1,
+            width=1.5 * scale,
+            rgb=a.rgb,
+          )
+          i = i + 1
+        }
+      }
+      if a.text.length() > 0 {
+        let (tx, ty) = bubble_text_anchor(a, TEXT_FONT)
+        let (px, py) = map_xy(tx, ty, ox, oy, scale)
+        @native-common.canvas_draw_text(
+          c,
+          a.text,
+          px,
+          py,
+          TEXT_FONT * scale,
+          rgb=0x1B2431,
+        )
+      }
+    }
+    // 括号（`T449`）：与预览同一份折线（`bracket_points`），只换单位。
+    Tool::Bracket => {
+      let pts = bracket_points(a, bracket_depth(a.width))
+      let mut i = 0
+      while i + 1 < pts.length() {
+        let (x0, y0) = pts[i]
+        let (x1, y1) = pts[i + 1]
+        let (px0, py0) = map_xy(x0, y0, ox, oy, scale)
+        let (px1, py1) = map_xy(x1, y1, ox, oy, scale)
+        @native-common.canvas_line(c, px0, py0, px1, py1, width~, rgb=a.rgb)
+        i = i + 1
+      }
+    }
+    // 测距（`T448`）：直线 + 两端刻度 + 中点读数。与 `draw_annot` 同一份几何
+    // （`measure_ticks` / `measure_label_anchor`），只是坐标换物理像素。
+    Tool::Measure =>
+      if a.pts.length() >= 2 {
+        let (ax, ay) = a.pts[0]
+        let (bx, by) = a.pts[1]
+        let (px0, py0) = map_xy(ax, ay, ox, oy, scale)
+        let (px1, py1) = map_xy(bx, by, ox, oy, scale)
+        @native-common.canvas_line(c, px0, py0, px1, py1, width~, rgb=a.rgb)
+        for t in measure_ticks(ax, ay, bx, by) {
+          let (p, q) = t
+          let (tx0, ty0) = map_xy(p.0, p.1, ox, oy, scale)
+          let (tx1, ty1) = map_xy(q.0, q.1, ox, oy, scale)
+          @native-common.canvas_line(c, tx0, ty0, tx1, ty1, width~, rgb=a.rgb)
+        }
+        let label = measure_label(measure_length(ax, ay, bx, by))
+        let size = MEASURE_FONT * scale
+        let (tw, _) = @native-common.canvas_measure_text(label, size, bold=true) catch {
+          _ => (0.0, 0.0)
+        }
+        let (lx, ly) = measure_label_anchor(ax, ay, bx, by)
+        let (px, py) = map_xy(lx, ly, ox, oy, scale)
+        @native-common.canvas_draw_text(
+          c,
+          label,
+          px - (tw / 2.0).to_int(),
+          py,
+          size,
+          bold=true,
+          rgb=a.rgb,
+        )
+      }
+    // 聚光灯（`T447`）：洞外四块压暗。洞的坐标是逻辑点，先乘 scale 换成物理
+    // 像素；外框就是整张输出画布。四舍五入而不是截断，与 `map_points` 同口径
+    // ——截断会让洞的右边/下边各少一格，压暗块与亮洞之间出现 1px 的暗线。
+    Tool::Spotlight => {
+      let bx1 = (sw : Int32).to_double()
+      let by1 = (sh : Int32).to_double()
+      let hole = Annot::{
+        ..a,
+        x0: (a.x0 - ox) * scale,
+        y0: (a.y0 - oy) * scale,
+        x1: (a.x1 - ox) * scale,
+        y1: (a.y1 - oy) * scale,
+      }
+      for b in spotlight_bands(hole, 0.0, 0.0, bx1, by1) {
+        let (x, y, w, h) = b
+        let px = (x + 0.5).to_int()
+        let py = (y + 0.5).to_int()
+        let pw = maxi(1, (x + w + 0.5).to_int() - px)
+        let ph = maxi(1, (y + h + 0.5).to_int() - py)
+        @native-common.canvas_fill_rect(
+          c,
+          px,
+          py,
+          pw,
+          ph,
+          rgb=0x000000,
+          alpha=spotlight_alpha(),
+        )
+      }
+    }
     Tool::Select => ()
   }
 }

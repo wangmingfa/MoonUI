@@ -384,6 +384,109 @@ test "moon-shot 烧入：高亮是半透明的（叠在背景上不是纯色）"
 }
 
 ///|
+/// 聚光灯烧入（`T447`）：洞外压暗、洞里原样、洞边界不偏。
+///
+/// 选区 (0,0)-(20,10) 逻辑、scale=2 → 输出 40×20 物理。洞放逻辑 (5,2)-(15,8)
+/// → 物理 (10,4)-(30,16)。三个判据：
+/// ①洞外一点（如物理 (2,2)）必须是背景被压暗（变暗但不是纯黑——压暗层是
+///   半透明的，全黑说明画成了不透明矩形，整屏黑）；
+/// ②洞内一点的半分区（物理 (20,12)，源图下半 0x405060）必须**完全没变**；
+/// ③洞的左右边界各查一格：x=9（洞里）不变、x=10（洞起点）变暗，差一格就能
+///   咬出取整偏半格。
+test "moon-shot 烧入：聚光灯只压暗洞外，洞内与边界都不偏" {
+  let shot = fake_shot()
+  let a = Annot::shape(Tool::Spotlight, 5.0, 2.0, 15.0, 8.0, 0x000000, 0.0)
+  let out = bake_png(shot, 40, 20, Rect::new(0.0, 0.0, 20.0, 10.0), 2.0, [a])
+  assert_true(out.length() > 0)
+  let c = decode_into(out, 40, 20)
+  // 洞外：左上角区域被压暗，但仍是"深背景 + 黑"，不是纯黑（0x102030 → 大约
+  // 1/4 亮度）。
+  let dark = px(c, 2, 2)
+  assert_true(((dark >> 16) & 0xFF) < 0x10)
+  assert_true(((dark >> 16) & 0xFF) > 0x00)
+  // 洞内上下两半都不许变（洞的物理 y 范围是 4..16，所以取 8 与 12）。
+  assert_true(px_near(px(c, 20, 8), 0x102030, 2))
+  assert_true(px_near(px(c, 20, 12), 0x405060, 2))
+  // 边界：洞从物理 x=10 起，所以 x=9 是压暗块的最后一列，x=10 是洞的第一列。
+  // 差一格就能咬出取整方向写反。
+  assert_true(px_near(px(c, 10, 8), 0x102030, 2))
+  let edge = px(c, 9, 8)
+  assert_true(((edge >> 16) & 0xFF) < 0x10)
+  @native-common.canvas_destroy(c)
+}
+
+///|
+/// 测距烧入（`T448`）：主线与两端刻度都落在该在的物理像素上。
+///
+/// 选区 (0,0)-(20,10)、scale=2 → 输出 40×20 物理。测距从逻辑 (5,5) 到 (15,5)
+/// → 物理 y=10 的一条水平线，x 从 10 到 30；两端刻度是竖直的，跨度 12pt→24px
+/// （y 从 -2 到 22，被画布裁掉一部分，所以只验线中心附近）。
+test "moon-shot 烧入：测距主线与刻度落在正确物理像素上" {
+  let shot = fake_shot()
+  let a = Annot::shape(Tool::Measure, 5.0, 5.0, 15.0, 5.0, 0x32ADE6, 2.0)
+  let out = bake_png(shot, 40, 20, Rect::new(0.0, 0.0, 20.0, 10.0), 2.0, [a])
+  assert_true(out.length() > 0)
+  let c = decode_into(out, 40, 20)
+  // 主线：物理 (20,10) 附近应是青色（容差放宽到 24：2x 下的抗锯齿）。
+  assert_true(px_near(px(c, 20, 10), 0x32ADE6, 24))
+  // 起点刻度：物理 x=10 处、y 偏离主线 4 像素的位置也是青色。
+  assert_true(px_near(px(c, 10, 6), 0x32ADE6, 40))
+  // 线外（y=2）没被染。
+  assert_true(px_near(px(c, 20, 2), 0x102030, 2))
+  @native-common.canvas_destroy(c)
+}
+
+///|
+/// 角度烧入（`T450`）：两条射线 + 圆弧 + 读数都落进物理像素。
+///
+/// 选区 (0,0)-(20,10)、scale=2 → 输出 40×20。顶点逻辑 (5,5) → 物理 (10,10)，
+/// 拖到逻辑 (15,10) 是 26.57°，参考射线水平向右 11.18pt → 物理 x 到 ~32。
+/// 验证点：顶点正右方（弧/参考射线经过处）有紫像素、顶点正上方（θ 之外）
+/// 保持原色、拖拽射线中点附近也有紫像素。读数文本不做像素断言（字形随字体
+/// 变），它的存在由 `annot_wbtest` 的命令计数保证。
+test "moon-shot 烧入：角度射线与圆弧落在物理像素上" {
+  let shot = fake_shot()
+  let a = Annot::shape(Tool::Angle, 5.0, 5.0, 15.0, 10.0, 0x8E7CF0, 2.0)
+  let out = bake_png(shot, 40, 20, Rect::new(0.0, 0.0, 20.0, 10.0), 2.0, [a])
+  assert_true(out.length() > 0)
+  let c = decode_into(out, 40, 20)
+  // 参考射线：顶点右方约 6 逻辑 pt → 物理 (22,10) 附近是紫色。
+  assert_true(px_near(px(c, 22, 10), 0x8E7CF0, 40))
+  // 拖拽射线中点：逻辑 (10,7.5) → 物理 (20,15) 附近是紫色。
+  assert_true(px_near(px(c, 20, 15), 0x8E7CF0, 40))
+  // 圆弧扫过 0..26.57°，取 13° 方向、半径 r=min(28,0.35*len)。len≈11.18，
+  // 所以 r≈3.91 逻辑 pt → 物理约 7.8：物理 (10+7.8cos13°, 10-7.8sin13°)
+  // ≈ (17.6, 8.2)，落在弧上。
+  assert_true(px_near(px(c, 18, 8), 0x8E7CF0, 60))
+  // 顶点正上方（角度之外，弧半径外）没被染。
+  assert_true(px_near(px(c, 10, 2), 0x102030, 2))
+  @native-common.canvas_destroy(c)
+}
+
+///|
+/// 气泡烧入（`T451`）：白底云朵真的盖住了底图、描边与正文都在。
+///
+/// 选区 (0,0)-(40,20)、scale=1 → 1:1。气泡框逻辑 (3,2)-(37,18)，底图是
+/// `fake_shot` 的 0x102030 深色。验证：框中心发白、框外仍是深色（云朵
+/// 没有溢出去）。框的宽高都得 ≥ 2×鼓包半径（7），否则 `bubble_outline`
+/// 明确返回空——那也一并在这里当负控制。
+test "moon-shot 烧入：气泡白底盖住底图且不溢出" {
+  let shot = fake_shot()
+  let a = Annot::{
+    ..Annot::shape(Tool::SpeechBubble, 3.0, 2.0, 37.0, 18.0, 0x2F3A4A, 2.0),
+    text: "hi",
+  }
+  let out = bake_png(shot, 40, 20, Rect::new(0.0, 0.0, 40.0, 20.0), 1.0, [a])
+  assert_true(out.length() > 0)
+  let c = decode_into(out, 40, 20)
+  // 框中心（正文锚点偏左，右侧同高是空的）是大面积白。
+  assert_true(px_near(px(c, 32, 13), 0xFFFFFF, 20))
+  // 框外（左上角）还是底图深色。
+  assert_true(px_near(px(c, 1, 1), 0x102030, 2))
+  @native-common.canvas_destroy(c)
+}
+
+///|
 /// 一张 40×20 的**竖条纹**"假截图"：每 10 物理像素黑/白交替。
 ///
 /// 专为马赛克挑的真值：块边长取 20 物理像素时，每个块正好横跨一黑一白两条，
@@ -451,6 +554,33 @@ test "moon-shot 烧入：马赛克不越出标注矩形" {
     assert_true(px_near(px(c, x, 10), 0x405060, 2))
     x = x + 2
   }
+  @native-common.canvas_destroy(c)
+}
+
+///|
+/// 画笔式马赛克烧入（`T458`）：只盖笔画扫过的格，格色仍是块内平均。
+///
+/// 同一张竖条纹底图：笔画只走左边一小段（物理 x 4..16、半径 4），网格块 24
+/// 物理 → 只有第 0 列那块（x 0..23）被盖，右半边必须一个像素都不动。块内
+/// 14 列黑 + 10 列白 → 期望 0x6A6A6A：写成"取中心像素"会得到纯黑，整段没画
+/// 会留下条纹，三种结果两两差得开。
+test "moon-shot 烧入：画笔式马赛克只盖笔画扫过的格" {
+  let shot = striped_shot()
+  let region = Rect::new(0.0, 0.0, 20.0, 10.0)
+  // 逻辑 (2,5)-(8,5)，宽度 2 → 物理半径 4；块边长 24 物理（=12 逻辑 ×2）。
+  let a = Annot::stroke(
+    Tool::MosaicBrush,
+    [(2.0, 5.0), (8.0, 5.0)],
+    0x000000,
+    2.0,
+  )
+  let out = bake_png(shot, 40, 20, region, 2.0, [a])
+  assert_true(out.length() > 0)
+  let c = decode_into(out, 40, 20)
+  assert_true(px_near(px(c, 10, 10), 0x6A6A6A, 3))
+  // 右半边没被碰：x=26 仍是黑条、x=30 仍是白条。
+  assert_true(px_near(px(c, 26, 10), 0x000000, 2))
+  assert_true(px_near(px(c, 30, 10), 0xFFFFFF, 2))
   @native-common.canvas_destroy(c)
 }
 

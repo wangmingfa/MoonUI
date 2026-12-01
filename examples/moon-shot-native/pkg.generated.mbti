@@ -4,18 +4,45 @@ package "wangmingfa/MoonUI/examples/moon-shot-native"
 import {
   "moonbitlang/core/debug",
   "wangmingfa/MoonUI/backends/native-common",
+  "wangmingfa/MoonUI/packages/moonui",
 }
 
 // Values
 pub const BADGE_FONT : Double = 15.0
 
+pub const BUBBLE_BUMP : Double = 11.0
+
 pub const MAX_MOSAIC_CELLS : Int32 = 4096
+
+pub const MEASURE_FONT : Double = 14.0
+
+pub const PIN_ROWS_VISIBLE : Int32 = 8
+
+pub const RECENT_CAP : Int32 = 50
+
+pub const RECENT_ROWS_VISIBLE : Int32 = 8
 
 pub const TEXT_FONT : Double = 18.0
 
 pub const TEXT_LINE : Double = 1.35
 
+pub fn align_annots(Array[Annot], Int32) -> Array[Annot]
+
 pub fn all_handles() -> Array[Handle]
+
+pub fn angle_deg(Double, Double, Double, Double) -> Double
+
+pub fn angle_geometry(Double, Double, Double, Double) -> ((Double, Double), Array[(Double, Double)], (Double, Double))
+
+pub fn angle_label(Double) -> String
+
+pub fn annots_in_rect(Array[Annot], Rect) -> Array[Int32]
+
+pub fn apng_encode(Array[Bytes], Int32) -> Bytes
+
+pub fn apng_frame_count(Bytes) -> Int32
+
+pub fn apng_rgba_png(Int32, Int32, Bytes) -> Bytes
 
 pub fn arrow_head(Double, Double, Double, Double, Double) -> Array[(Double, Double)]
 
@@ -23,13 +50,59 @@ pub fn badge_radius(Int32) -> Double
 
 pub fn bake_png(Bytes, Int32, Int32, Rect, Double, Array[Annot]) -> Bytes
 
+pub fn bracket_depth(Double) -> Double
+
+pub fn bracket_points(Annot, Double) -> Array[(Double, Double)]
+
+pub fn bubble_bump(Double, Double) -> Double
+
+pub fn bubble_outline(Annot) -> Array[(Double, Double)]
+
+pub fn bubble_tail(Annot) -> Array[(Double, Double)]
+
+pub fn bubble_text_anchor(Annot, Double) -> (Double, Double)
+
+pub fn chrome(Theme) -> Chrome
+
 pub fn circle_points(Double, Double, Double, Int32) -> Array[(Double, Double)]
+
+pub fn clamp_d(Double, Double, Double) -> Double
 
 pub fn dedupe(Array[(Double, Double)], Double) -> Array[(Double, Double)]
 
+pub fn display_px_high(@native-common.DisplayInfo) -> Int32
+
+pub fn display_px_wide(@native-common.DisplayInfo) -> Int32
+
+pub fn distribute_annots(Array[Annot], Int32) -> Array[Annot]
+
 pub fn ellipse_ring(Double, Double, Double, Double, Double, Int32) -> Array[(Double, Double)]
 
+pub fn find_overlap(Array[Int32], Array[Int32], Int32, Int32, Int32, Int32) -> Int32?
+
+pub fn fit_rect(Int32, Int32, Double, Double) -> (Double, Double, Double, Double)
+
+pub fn fit_scale(Int32, Double) -> Double
+
+pub fn gif_encode(Int32, Int32, Array[Bytes], Int32) -> Bytes
+
+pub fn gif_frame_count(Bytes) -> Int32
+
+pub fn gif_frame_rgba(Bytes) -> Bytes
+
+pub fn gif_indices(Bytes, Int32, Int32) -> Array[Byte]
+
+pub fn gif_lzw(Array[Byte], Int32) -> Bytes
+
+pub fn gif_palette_index(Int32, Int32, Int32) -> Int32
+
+pub fn gif_palette_rgb(Int32) -> (Int32, Int32, Int32)
+
 pub fn has_mosaic(Array[Annot]) -> Bool
+
+pub fn index_of_i32(Array[Int32], Int32) -> Int32?
+
+pub fn join_pngs(Array[Bytes]) -> Bytes
 
 pub fn key_char(String) -> String?
 
@@ -37,19 +110,135 @@ pub fn magnifier_origin(Double, Double, Double, Double, Double) -> (Double, Doub
 
 pub fn map_points(Array[(Double, Double)], Double, Double, Double) -> Array[(Int32, Int32)]
 
+pub fn map_points_frac(Array[(Double, Double)], Double, Double, Double) -> Array[(Double, Double)]
+
+pub fn measure_label(Double) -> String
+
+pub fn measure_label_anchor(Double, Double, Double, Double) -> (Double, Double)
+
+pub fn measure_length(Double, Double, Double, Double) -> Double
+
+pub fn measure_ticks(Double, Double, Double, Double) -> Array[((Double, Double), (Double, Double))]
+
 pub fn mosaic_block_px(Int32, Int32, Int32, Int32) -> Int32
 
 pub fn mosaic_blocks(@native-common.Canvas, Int32, Int32, Int32, Int32, Int32, Int32, Double, Double) -> Array[(Int32, Int32, Int32, Int32, Int32)]
 
+pub fn mosaic_brush_cells(Array[(Double, Double)], Double, Int32, Int32, Int32) -> Array[(Int32, Int32, Int32, Int32)]
+
 pub fn mosaic_cell_count(Int32, Int32, Int32) -> Int32
 
+pub fn mosaic_cell_rgb(@native-common.Canvas, Int32, Int32, Int32, Int32) -> Int32
+
 pub fn mosaic_cells(Int32, Int32, Int32, Int32, Int32) -> Array[(Int32, Int32, Int32, Int32)]
+
+pub fn paint_pin(@moonui.DrawList, @moonui.PaintEnv) -> Unit
+
+pub fn pick_display(Array[@native-common.DisplayInfo], (Int32, Int32)?) -> Int32?
+
+pub fn pin_cascade(Double, Double, Double, Double, Int32, Double, Double) -> (Double, Double)
+
+pub fn pin_place(Double, Double, Double, Double, Double, Double) -> (Double, Double)
+
+pub fn pin_size(Int32, Int32, Double, Double, Double) -> (Double, Double)
+
+pub fn pin_zoom(Double, Double, Double, Double, Double) -> (Double, Double)
+
+pub fn pinmgr_hit(Double, Double, Int32, Double, Double) -> Int32?
+
+pub fn pinmgr_is_close(Double, Double, Int32, Int32, Double) -> Bool
+
+pub fn pinmgr_layout(Double, Double, Int32) -> Array[(Double, Double, Double, Double)]
+
+pub fn pinmgr_row_text(Int32, Double, Double, Double, Double) -> String
+
+pub fn png_diff(Bytes, Bytes, Int32) -> PngDiff
+
+pub fn png_h(Bytes) -> Int32
+
+pub fn png_w(Bytes) -> Int32
+
+pub fn point_seg_dist(Double, Double, Double, Double, Double, Double) -> Double
+
+pub fn recent_add(Array[RecentEntry], RecentEntry, Int32) -> Array[RecentEntry]
+
+pub fn recent_hit(Double, Double, Int32, Double, Double) -> Int32?
+
+pub fn recent_layout(Double, Double, Int32) -> Array[(Double, Double, Double, Double)]
+
+pub fn recent_parse(String) -> Array[RecentEntry]
+
+pub fn recent_row_label(Int32, RecentEntry, Int32) -> String
+
+pub fn recent_to_text(Array[RecentEntry]) -> String
+
+pub fn region_display_px(Rect, Double, Int32, Int32) -> (Int32, Int32, Int32, Int32)
+
+pub fn region_informative(Array[Int32], Int32, Int32, Int32, Int32) -> Bool
 
 pub fn region_px(Rect, Double, Int32, Int32) -> (Int32, Int32, Int32, Int32)
 
 pub fn ribbon(Array[(Double, Double)], Double) -> Array[(Double, Double)]
 
 pub fn save_target(Bool, Rect, Double, Double) -> Rect
+
+pub fn scroll_cols() -> Int32
+
+pub fn scroll_max_height() -> Int32
+
+pub fn scroll_min_overlap() -> Int32
+
+pub fn scroll_selftest(Bytes, Int32, Int32) -> (StitchPlan, Bytes, PngDiff)
+
+pub fn scroll_tol() -> Int32
+
+pub fn settings_cycle(Settings, Int32, Int32, Int32) -> (Int32, Int32, Theme)?
+
+pub fn settings_hit(Double, Double, Double, Double) -> Int32?
+
+pub fn settings_layout(Double, Double) -> Array[(Double, Double, Double, Double)]
+
+pub fn sig_build(Bytes, Int32, Int32, Int32) -> Array[Int32]
+
+pub fn sig_of_png(Bytes, Int32) -> Array[Int32]
+
+pub fn sig_rows(Array[Int32], Int32) -> Int32
+
+pub fn slice_png(Bytes, Int32, Int32) -> Bytes
+
+pub fn split_bands(Int32, Int32) -> Array[(Int32, Int32)]
+
+pub fn split_clamp_n(Int32) -> Int32
+
+pub fn split_hit(Double, Double, Double, Double) -> Int32?
+
+pub fn split_layout(Double, Double) -> Array[(Double, Double, Double, Double)]
+
+pub fn split_png(Bytes, Int32) -> Array[Bytes]
+
+pub fn split_row_text(Int32, Int32) -> String
+
+pub fn spotlight_alpha() -> Int32
+
+pub fn spotlight_bands(Annot, Double, Double, Double, Double) -> Array[(Double, Double, Double, Double)]
+
+pub fn stitch_plan(Array[Array[Int32]], Int32, Int32, Int32, Int32, Int32) -> StitchPlan
+
+pub fn stitch_png(Array[Bytes], Array[Int32], Int32) -> Bytes
+
+pub fn style_colors() -> Array[Int32]
+
+pub fn style_hit(Double, Double, Double, Double) -> (Int32, Int32)?
+
+pub fn style_layout(Double, Double) -> Array[(Double, Double, Double, Double)]
+
+pub fn style_widths() -> Array[Double]
+
+pub fn text_font_default() -> Int32
+
+pub fn text_fonts() -> Array[Double]
+
+pub fn theme_of(String) -> Theme
 
 pub fn tool_all() -> Array[Tool]
 
@@ -58,6 +247,24 @@ pub fn tool_by_key(String) -> Tool?
 pub fn toolbar_hit(Double, Double, Double, Double) -> Tool?
 
 pub fn toolbar_layout(Double, Double) -> Array[(Double, Double, Double, Double)]
+
+pub fn tray_action_of(Int32) -> TrayAction?
+
+pub fn tray_action_of_name(String) -> TrayAction?
+
+pub fn tray_enabled(String?, String?, String?) -> Bool
+
+pub fn tray_item_count() -> Int32
+
+pub fn tray_label(TrayAction) -> String
+
+pub fn tray_menu_index(TrayAction) -> Int32
+
+pub fn tray_order() -> Array[TrayAction]
+
+pub fn tray_resident(String?, Bool) -> Bool
+
+pub fn use_window_capture(Bool, Bool, Int32) -> Bool
 
 // Errors
 
@@ -75,10 +282,23 @@ pub struct Annot {
   text : String
 }
 pub fn Annot::badge(Int32, Double, Double, Int32) -> Self
+pub fn Annot::hit_test(Self, Double, Double, Double) -> Bool
 pub fn Annot::is_meaningful(Self) -> Bool
 pub fn Annot::shape(Tool, Double, Double, Double, Double, Int32, Double) -> Self
 pub fn Annot::stroke(Tool, Array[(Double, Double)], Int32, Double) -> Self
 pub fn Annot::text(String, Double, Double, Double, Int32) -> Self
+pub fn Annot::translated(Self, Double, Double) -> Self
+
+pub(all) struct Chrome {
+  bar_bg : Int32
+  bar_text : Int32
+  dim_text : Int32
+  accent : Int32
+  ok_text : Int32
+  panel_bg : Int32
+  panel_row : Int32
+  saved_bg : Int32
+}
 
 type Drag
 
@@ -102,10 +322,17 @@ pub fn History::can_redo(Self) -> Bool
 pub fn History::can_undo(Self) -> Bool
 pub fn History::count(Self) -> Int32
 pub fn History::items(Self) -> Array[Annot]
+pub fn History::lower_at(Self, Int32) -> Int32?
 pub fn History::new() -> Self
 pub fn History::next_number(Self) -> Int32
 pub fn History::push(Self, Annot) -> Unit
+pub fn History::raise_at(Self, Int32) -> Int32?
+pub fn History::raise_to_front(Self, Int32) -> Int32?
 pub fn History::redo(Self) -> Bool
+pub fn History::remove_at(Self, Int32) -> Annot?
+pub fn History::renumber_from_zero(Self) -> Int32
+pub fn History::replace_at(Self, Int32, Annot) -> Bool
+pub fn History::send_to_back(Self, Int32) -> Int32?
 pub fn History::undo(Self) -> Bool
 
 pub enum Hit {
@@ -113,6 +340,19 @@ pub enum Hit {
   Body
   Edge(Handle)
 }
+
+pub(all) struct PngDiff {
+  compared : Int32
+  mismatched : Int32
+}
+
+pub struct RecentEntry {
+  stamp : String
+  w : Int32
+  h : Int32
+  path : String
+}
+pub fn RecentEntry::to_line(Self) -> String
 
 pub struct Rect {
   x0 : Double
@@ -130,11 +370,38 @@ pub fn Rect::resize(Self, Handle, Double, Double) -> Self
 pub fn Rect::translated(Self, Double, Double) -> Self
 pub fn Rect::width(Self) -> Double
 
+pub(all) struct Settings {
+  mut save_dir : String
+  mut color : Int32
+  mut width : Int32
+  mut theme : Theme
+}
+pub fn Settings::default() -> Self
+pub fn Settings::parse(String, Self) -> Self
+pub fn Settings::to_text(Self) -> String
+
 type Shot
+
+pub struct SplitSession {
+  mut open : Bool
+  mut n : Int32
+  mut parts : Array[Bytes]
+}
+pub fn SplitSession::new() -> Self
+
+pub(all) struct StitchPlan {
+  offsets : Array[Int32]
+  total_h : Int32
+  matched : Int32
+  appended : Int32
+  dups : Int32
+  truncated : Bool
+}
 
 pub struct TextEdit {
   x : Double
   y : Double
+  size : Double
   mut text : String
   mut marked : String
   mut caret : Int32
@@ -143,10 +410,17 @@ pub struct TextEdit {
 pub fn TextEdit::backspace(Self) -> Unit
 pub fn TextEdit::insert(Self, String) -> Unit
 pub fn TextEdit::mirror(Self, String, String, Int32) -> Bool
-pub fn TextEdit::new(Double, Double, Bool) -> Self
+pub fn TextEdit::new(Double, Double, Bool, Double) -> Self
 pub fn TextEdit::prefix(Self) -> String
 pub fn TextEdit::suffix(Self) -> String
 pub fn TextEdit::to_annot(Self, Int32) -> Annot?
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Theme {
+  Dark
+  Light
+}
+pub fn Theme::name(Self) -> String
 
 #derive(Eq, @debug.Debug)
 pub enum Tool {
@@ -158,12 +432,26 @@ pub enum Tool {
   Pen
   Highlighter
   Mosaic
+  MosaicBrush
   Number
   Text
+  Spotlight
+  Measure
+  Bracket
+  Angle
+  SpeechBubble
 }
 pub fn Tool::hotkey(Self) -> String
 pub fn Tool::is_annot(Self) -> Bool
 pub fn Tool::label(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TrayAction {
+  Capture
+  Settings
+  Quit
+}
+pub fn TrayAction::name(Self) -> String
 
 // Type aliases
 

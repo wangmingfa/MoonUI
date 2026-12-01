@@ -93,6 +93,14 @@ pub fn canvas_stroke_rect(Canvas, Int32, Int32, Int32, Int32, radius? : Double, 
 
 pub fn canvas_translate(Canvas, Int32, Int32) -> Unit raise @moonui.UiError
 
+pub fn display_at(Array[DisplayInfo], Int32, Int32) -> DisplayInfo?
+
+pub fn display_bounds(Array[DisplayInfo]) -> (Int32, Int32, Int32, Int32)?
+
+pub fn displays_uniform_scale(Array[DisplayInfo]) -> Bool
+
+pub fn hit_window(Array[WindowInfo], Int32, Int32) -> WindowInfo?
+
 pub fn native_audio_duration_ms() -> Int64
 
 pub fn native_audio_eq_band_count() -> Int32
@@ -155,6 +163,8 @@ pub fn native_auto_dismiss_dialog(Int32, Int32) -> Int32
 
 pub fn native_canvas_set_font_family(String?) -> Unit
 
+pub fn native_clipboard_set_png(Bytes) -> Unit raise @moonui.UiError
+
 pub fn native_clipboard_set_text(String) -> Unit raise @moonui.UiError
 
 pub fn native_clipboard_text() -> String?
@@ -190,6 +200,10 @@ pub fn native_datepicker_text(@moonui.NativeHandle) -> String raise @moonui.UiEr
 pub fn native_dialog_confirm(String, String) -> Bool raise @moonui.UiError
 
 pub fn native_dialog_message(String, String) -> Unit raise @moonui.UiError
+
+pub fn native_display_list() -> Array[DisplayInfo]
+
+pub fn native_display_list_from_bytes(Bytes) -> Array[DisplayInfo]
 
 pub fn native_display_refresh_hz() -> Int32
 
@@ -273,6 +287,8 @@ pub fn native_messages_pending() -> Bool
 
 pub fn native_mouse_delta() -> (Int32, Int32)
 
+pub fn native_mouse_global() -> (Int32, Int32)?
+
 pub fn native_mouse_kind_button() -> Int32
 
 pub fn native_mouse_mods() -> Int32
@@ -326,6 +342,8 @@ pub fn native_save_file(String, String) -> String? raise @moonui.UiError
 pub fn native_screen_bounds() -> (Int32, Int32)
 
 pub fn native_screen_capture(Int32, Int32, Int32, Int32) -> Bytes
+
+pub fn native_screen_capture_display(Int32, Int32, Int32, Int32, Int32) -> Bytes
 
 pub fn native_screen_work_area() -> (Int32, Int32)
 
@@ -457,6 +475,8 @@ pub fn native_widget_value(@moonui.NativeHandle) -> Int32 raise @moonui.UiError
 
 pub fn native_widget_visible(@moonui.NativeHandle) -> Bool raise @moonui.UiError
 
+pub fn native_window_capture_at(Int32, Int32) -> Bytes
+
 pub fn native_window_content_size(@moonui.NativeHandle) -> (Int32, Int32) raise @moonui.UiError
 
 pub fn native_window_corner_radius(@moonui.NativeHandle) -> Int32 raise @moonui.UiError
@@ -476,6 +496,10 @@ pub fn native_window_hide(@moonui.NativeHandle) -> Unit raise @moonui.UiError
 pub fn native_window_in_live_resize(@moonui.NativeHandle) -> Bool raise @moonui.UiError
 
 pub fn native_window_is_key(@moonui.NativeHandle) -> Int32 raise @moonui.UiError
+
+pub fn native_window_list() -> Array[WindowInfo]
+
+pub fn native_window_list_from_bytes(Bytes) -> Array[WindowInfo]
 
 pub fn native_window_min_size(@moonui.NativeHandle) -> (Int32, Int32) raise @moonui.UiError
 
@@ -541,6 +565,8 @@ pub fn native_window_titlebar_style(@moonui.NativeHandle) -> Int32 raise @moonui
 
 pub fn native_window_traffic_light_position(@moonui.NativeHandle) -> (Int32, Int32) raise @moonui.UiError
 
+pub fn relocate_window_list(Array[WindowInfo], Double, Double, Double, Double) -> Array[WindowInfo]
+
 pub fn render_backend_of_code(Int32) -> RenderBackend
 
 pub fn window_ime_begin(@moonui.NativeHandle, Int32, Int32, Int32, Int32, Int32) -> Int32
@@ -591,6 +617,15 @@ pub fn CanvasPainter::stroke_rect(Self, Double, Double, Double, Double, Double, 
 pub fn CanvasPainter::text(Self, String, Double, Double, Double, Bool, Int32) -> Unit raise @moonui.UiError
 pub fn CanvasPainter::translate(Self, Double, Double) -> Unit raise @moonui.UiError
 pub impl @canvas-common.Painter for CanvasPainter
+
+pub struct DisplayInfo {
+  x : Int32
+  y : Int32
+  w : Int32
+  h : Int32
+  scale_pm : Int32
+  is_main : Int32
+}
 
 pub(all) enum HudCorner {
   TopLeft
@@ -749,6 +784,15 @@ pub(all) enum RenderBackend {
   Metal
 }
 pub fn RenderBackend::to_code(Self) -> Int32
+
+pub struct WindowInfo {
+  x : Int32
+  y : Int32
+  w : Int32
+  h : Int32
+  pid : Int32
+  title : String
+}
 
 // Type aliases
 

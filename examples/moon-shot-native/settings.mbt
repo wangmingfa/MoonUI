@@ -1,0 +1,232 @@
+///|
+/// 设置面板（`T442`）：保存目录 / 默认颜色 / 默认线宽 / 主题。
+///
+/// 存档是**逐行 `key=value`**，不是 JSON：这几项都是标量，JSON 在这份 example
+/// 里只会多引一个包、多一条"字段缺了算默认"的分支；逐行格式与 `parse_*` 同形，
+/// 判据能直接钉住"坏行忽略、未知键忽略、缺键落默认"。
+///
+/// 落点：`MOON_SHOT_SETTINGS=<路径>` 优先，否则 `~/.moon-shot.conf`。
+/// 为什么不进 `~/Library/Application Support`：建目录要 `mkdir` 那条 ABI
+/// （框架只有读写，没有建目录），写进一个不存在的目录只会失败。家目录一级
+/// 文件是纯 MoonBit 下唯一能保证可写的位置；等有了目录框 / 建目录 ABI 再搬。
+///
+/// **不弹目录选择框**：三端各一条不同的原生 ABI（同 `save_dir` 段注），
+/// 面板里目录那一行只读回显，改法写在状态栏里。
+
+///|
+/// 主题：只影响**界面色**（顶栏 / 工具条 / 面板 / 提示条），不动标注色与
+/// 用户图上的像素。默认深色 = `T427` 以来的样子，换成浅色是给亮底桌面截图
+/// 用的——深色工具条压在白色文档上对比过强。
+#derive(Debug, Eq)
+pub(all) enum Theme {
+  Dark
+  Light
+}
+
+///|
+pub fn Theme::name(self : Theme) -> String {
+  match self {
+    Dark => "深色"
+    Light => "浅色"
+  }
+}
+
+///|
+pub fn theme_of(s : String) -> Theme {
+  if s == "light" || s == "浅色" {
+    Light
+  } else {
+    Dark
+  }
+}
+
+///|
+/// 界面色板。`dark` 与 `T427` 的原值逐位相同——不设设置文件时外观零变化。
+pub(all) struct Chrome {
+  bar_bg : Int32
+  bar_text : Int32
+  dim_text : Int32
+  accent : Int32
+  ok_text : Int32
+  panel_bg : Int32
+  panel_row : Int32
+  saved_bg : Int32
+}
+
+///|
+pub fn chrome(theme : Theme) -> Chrome {
+  match theme {
+    Dark =>
+      Chrome::{
+        bar_bg: 0x11161F,
+        bar_text: 0xE8F0FC,
+        dim_text: 0xB8C4D6,
+        accent: 0x2B6CB0,
+        ok_text: 0x9FE6B8,
+        panel_bg: 0x11161F,
+        panel_row: 0x1B2029,
+        saved_bg: 0x14301F,
+      }
+    Light =>
+      Chrome::{
+        bar_bg: 0xF2F5FA,
+        bar_text: 0x1B2431,
+        dim_text: 0x4A5768,
+        accent: 0x2B6CB0,
+        ok_text: 0x1E7B4D,
+        panel_bg: 0xF7F9FC,
+        panel_row: 0xE4E9F1,
+        saved_bg: 0xD8F0E2,
+      }
+  }
+}
+
+///|
+pub(all) struct Settings {
+  mut save_dir : String
+  /// 默认颜色下标（进 `style_colors()` 的口径，越界在 `clamp` 里夹回）。
+  mut color : Int32
+  /// 默认线宽下标（`style_widths()`）。
+  mut width : Int32
+  mut theme : Theme
+}
+
+///|
+pub fn Settings::default() -> Settings {
+  Settings::{ save_dir: "", color: 0, width: 1, theme: Dark, }
+}
+
+///|
+/// 坏值回落：解析失败保留 `fallback`（默认值），不 raise——设置文件是用户
+/// 手改的，写错一个数不该让工具起不来。
+fn parse_i32(text : String, fallback : Int32) -> Int32 {
+  (@string.from_str(text[:]) : Int32) catch {
+    _ => fallback
+  }
+}
+
+///|
+/// 解析：逐行 `key=value`，`#` 开头与空行忽略，未知键忽略，数值坏掉保留原值
+/// （默认）。**不 raise**——设置文件坏掉不该让截图工具起不来。
+pub fn Settings::parse(text : String, base : Settings) -> Settings {
+  let out = Settings::{
+    save_dir: base.save_dir,
+    color: base.color,
+    width: base.width,
+    theme: base.theme,
+  }
+  for raw in text.split("\n") {
+    // `trim` 给的是视图，`split` 收 String——先 own 一份，否则按视图切出来的
+    // 段会跟原串纠缠（实测一段变两段）。
+    let line = raw.trim().to_owned()
+    if line.length() == 0 || line.has_prefix("#") {
+      continue
+    }
+    let parts = line.split("=").collect()
+    if parts.length() >= 2 {
+      let key = parts[0].trim().to_owned()
+      // 值里允许再有 `=`（路径/URL 都可能），其余段拼回去。
+      let mut vi = 2
+      let mut val = parts[1].trim().to_owned()
+      while vi < parts.length() {
+        val = val + "=" + parts[vi].trim().to_owned()
+        vi = vi + 1
+      }
+      if key == "save_dir" {
+        out.save_dir = val
+      } else if key == "color" {
+        out.color = parse_i32(val, out.color)
+      } else if key == "width" {
+        out.width = parse_i32(val, out.width)
+      } else if key == "theme" {
+        out.theme = theme_of(val)
+      }
+    }
+  }
+  out
+}
+
+///|
+/// 序列化：固定顺序、固定键。写回整份（`Fs::write_text_atomic`）而不是追加，
+/// 文件永远只有一份当前值。
+pub fn Settings::to_text(self : Settings) -> String {
+  let t = match self.theme {
+    Dark => "dark"
+    Light => "light"
+  }
+  "# moon-shot 设置（T442）：逐行 key=value\n" +
+  "save_dir=" +
+  self.save_dir +
+  "\ncolor=" +
+  self.color.to_string() +
+  "\nwidth=" +
+  self.width.to_string() +
+  "\ntheme=" +
+  t +
+  "\n"
+}
+
+///|
+/// 设置面板的格子布局：居中一张卡，4 行 × 44pt，返回 `[x,y,w,h]`（行序恒定：
+/// 0 保存目录 / 1 默认颜色 / 2 默认线宽 / 3 主题）。与工具条同一条纪律——
+/// 画与判共用这一份坐标。
+pub fn settings_layout(
+  vw : Double,
+  vh : Double,
+) -> Array[(Double, Double, Double, Double)] {
+  let card_w = clampf(vw - 80.0, 320.0, 460.0)
+  let row_h = 44.0
+  let rows = 4
+  let card_h = row_h * rows.to_double() + 16.0
+  let x0 = (vw - card_w) / 2.0
+  let y0 = (vh - card_h) / 2.0
+  let out : Array[(Double, Double, Double, Double)] = []
+  let mut i = 0
+  while i < rows {
+    out.push((x0 + 8.0, y0 + 8.0 + i.to_double() * row_h, card_w - 16.0, row_h))
+    i = i + 1
+  }
+  out
+}
+
+///|
+/// 命中设置面板哪一行；`None` = 面板外（调用方据此关面板并放行这次点击）。
+pub fn settings_hit(vw : Double, vh : Double, x : Double, y : Double) -> Int32? {
+  let cells = settings_layout(vw, vh)
+  let mut i = 0
+  while i < cells.length() {
+    let (cx, cy, cw, ch) = cells[i]
+    if x >= cx && x < cx + cw && y >= cy && y < cy + ch {
+      return Some(i)
+    }
+    i = i + 1
+  }
+  None
+}
+
+///|
+/// 点一行之后的新值（纯函数，判据直接钉）：`row` 0 目录不轮换（返回 None，
+/// 面板只回显），1/2 在下标空间里 +1 取模，3 主题翻转。
+pub fn settings_cycle(
+  settings : Settings,
+  row : Int32,
+  n_colors : Int32,
+  n_widths : Int32,
+) -> (Int32, Int32, Theme)? {
+  if row == 1 {
+    let n = maxi(1, n_colors)
+    return Some(((settings.color + 1) % n, settings.width, settings.theme))
+  }
+  if row == 2 {
+    let n = maxi(1, n_widths)
+    return Some((settings.color, (settings.width + 1) % n, settings.theme))
+  }
+  if row == 3 {
+    let t = match settings.theme {
+      Dark => Light
+      Light => Dark
+    }
+    return Some((settings.color, settings.width, t))
+  }
+  None
+}

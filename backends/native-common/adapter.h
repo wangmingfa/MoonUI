@@ -281,6 +281,26 @@ int moonui_native_snapshot_all(const char *dir, int dir_len);
  * 与 T86⑤ 的图像编码约定一致。 */
 moonbit_bytes_t moonui_native_screen_capture(int x, int y, int w, int h);
 
+/* 按**显示器**抓屏（`T440`）：`index` 是 `moonui_native_display_list` 的顺序，
+ * (x, y, w, h) 是该显示器**自己的**物理像素、原点在这块屏的左上角。
+ *
+ * 为什么不能复用 `moonui_native_screen_capture`：那条的入参是"主屏左上原点的
+ * 物理像素"全局矩形，混合缩放时这个坐标空间本身不成立——本机实测主屏
+ * 5120×2880@2x 的像素区间是 0..5120，副屏 2560×1440@1x 折算到同一条轴上正好
+ * 落在 2560..5120，两块屏的像素矩形**重叠**；抓屏实现只按"第一个相交的屏"
+ * 选目标，于是点副屏永远命中主屏、静默截错内容。按显示器寻址没有这个问题：
+ * index 直接指屏，坐标在这块屏内部是唯一的。
+ *
+ * 返回 PNG；空包 = index 越界 / 平台缺席 / 抓取失败。调用方要跨屏拼图时，
+ * 逐屏取再按 `display_list` 的几何拼（各屏 scale 一致时才能拼成一张光栅）。
+ *
+ * 三端：mac 走 ScreenCaptureKit，按 `[NSScreen screens][index]` 的 displayID
+ * 找对应 `SCDisplay`（不能用 SCDisplay 顺序当 NSScreen 顺序，两者不保证一致）；
+ * Windows 用 `EnumDisplayMonitors` 的同序第 index 块屏，从全屏 DC 按
+ * `rcMonitor` 偏移 BitBlt；Linux 走 portal 整屏截图后按 monitor 偏移裁剪。 */
+moonbit_bytes_t moonui_native_screen_capture_display(int index, int x, int y,
+                                                     int w, int h);
+
 /* 窗口层级：0 = 普通，1 = 浮动（压在其他普通窗之上），2 = 屏保级（全屏截图
  * 覆盖窗用，高于浮动）。找不到窗口是空操作。
  *
@@ -327,6 +347,73 @@ int64_t moonui_native_screen_bounds(void);
  * 要把选区换算回整屏像素，就得知道这条偏移；猜一个固定值（24pt）在带
  * 自动隐藏菜单栏 / 别的语言 / Windows 上都会错。 */
 int64_t moonui_native_screen_work_area_origin(void);
+
+/* 显示器枚举（`T440`：截图工具的"选屏 / 跨屏选区"）。返回**字节包**
+ * （moonbit_bytes_t，GC 回收）：空包 = 枚举失败或本平台诚实缺席。
+ *
+ * 坐标用**逻辑点**、桌面全局坐标、主屏左上原点、y 向下——就是窗口摆位
+ * （`moonui_native_window_set_position`）那套单位，调用方不用先换算就能把
+ * 覆盖窗铺到某块屏上。物理像素尺寸 = 点 × 该屏自己的 `scale_pm`。
+ *
+ * 为什么不用物理像素做统一坐标：几块屏缩放不同时（Retina 2x + 1x），"全局
+ * 物理像素"这个坐标系根本不存在——副屏的像素原点按它自己的倍率算会和主屏
+ * 的像素区间重叠（`T440` 实测：主屏 0..5120 像素、副屏从 2560 像素起）。
+ * 所以 ABI 报点，调用方要跨屏拼光栅时先判 `scale_pm` 是否全一致；不一致
+ * 就没有单一光栅可拼，这是坐标系的性质，不是没实现。
+ *
+ * 打包布局（小端、字节为界、无对齐垫）：
+ *   [int32 count]
+ *   count × { [int32 x][int32 y][int32 w][int32 h]   ← 逻辑点、主屏左上原点、y 向下
+ *             [int32 scale_pm]                       ← 该屏 backing scale × 1000
+ *             [int32 is_main] }                      ← 1 = 硬件主屏
+ * 顺序按平台自己的枚举顺序（mac `[NSScreen screens]` 第 0 个就是主屏；Windows
+ * `EnumDisplayMonitors`；Linux `GdkDisplay` 的 monitor 列表）。`is_main` 是
+ * 判断主屏的唯一依据——不要假设第 0 个是主屏（GDK 没有主屏概念，见下）。
+ *
+ * 三端：mac 用 `[NSScreen screens]` 的 `frame` 与 `backingScaleFactor`（frame
+ * 是点、左下原点，这里翻成主屏左上原点、y 向下）；Windows 用
+ * `EnumDisplayMonitors` 的 `rcMonitor`（DPI 感知进程下是物理像素）按各屏
+ * 有效 DPI 折回点，`MONITORINFOF_PRIMARY` 标主屏；Linux 用
+ * `GdkMonitor` 的 geometry（本来就是点）与 `scale_factor`，`is_main` 取列表
+ * 首项——GDK4 没有 primary monitor 的概念，与 `moonui_display_scale` 同一条
+ * 口径，这一点是已知边界而不是诚实缺席：至少一块屏和它的几何是真的。 */
+moonbit_bytes_t moonui_native_display_list(void);
+
+/* 可见窗口枚举（`T436`：截图工具的"悬停自动框选外部窗口"与"窗口截图"共用
+ * 这一份数据）。返回**字节包**（moonbit_bytes_t，GC 回收，与字符串出参同一
+ * 条约定）：空包 = 枚举失败或本平台诚实缺席。
+ *
+ * 坐标口径与 `moonui_native_screen_capture` **完全一致**——物理像素、原点在
+ * 主屏左上、y 向下，所以命中出来的矩形可以直接喂给 `save_target` / 选区换算，
+ * 不需要另转一次坐标系。mac 走 `CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly)`
+ * （只报**当前可见**的窗，z 序从前到后），Windows 走 `EnumWindows` + `GetWindowRect`
+ * 过滤 `IsWindowVisible` 且非 cloaked，Linux Wayland **诚实缺席**（合成器不向
+ * 客户端暴露全局窗口坐标，返回空包；不许用中性桩返回 0 谎报成功——`T398` 的教训）。
+ *
+ * 打包布局（小端、字节为界、无对齐垫）：
+ *   [int32 count]
+ *   count × { [int32 x][int32 y][int32 w][int32 h]   ← 物理像素、左上原点、y 向下
+ *             [int32 owner_pid]
+ *             [int32 title_len][title_len 字节 UTF-8] }
+ * 数组已按 **z 序从前到后**排好（第一个元素是最上面的窗）；调用方"取最上层
+ * 命中的那个"就是从头扫第一个包含点。空标题的窗（`title_len == 0`）也要报，
+ * 命中逻辑不看标题。 */
+moonbit_bytes_t moonui_native_window_list(void);
+
+/* 按点抓**某个窗口自身的内容**（`T438` 窗口截图）。入参是物理像素屏幕坐标
+ * （与 `window_list` / `screen_capture` 同一坐标系），抓"该点命中的最上层外部
+ * 窗口"整窗。返回 PNG 字节；空包 = 没命中窗口 / 平台缺席 / 抓取失败。
+ *
+ * 与 `moonui_native_screen_capture` 的区别是**不吃遮挡**：屏幕抓屏拿到的是
+ * 屏幕上那一片像素（被别的窗口盖住就是别人的），这条要的是窗口自己的内容。
+ * mac 走 ScreenCaptureKit 的 `initWithDesktopIndependentWindow:`（按
+ * `CGWindowListCopyWindowInfo` 命中的 windowNumber 找对应 `SCWindow`）；
+ * Windows 走 `PrintWindow(PW_RENDERFULLCONTENT)`，失败再退 `GetWindowDC` +
+ * `BitBlt`（Win7 兼容，但被遮挡时拿到的是遮挡物——这时返回值仍非空，调用方
+ * 无法区分，属已知边界）。Linux Wayland 诚实缺席（合成器不暴露窗口内容），
+ * 返回空包。 */
+moonbit_bytes_t moonui_native_window_capture_at(int x, int y);
+
 /* 这只窗口**当下所在那块屏**的工作区（去掉任务栏 / Dock），物理像素，分两条打包：
  * `moonui_window_screen_origin` 给 (x, y)，`moonui_window_screen_size` 给 (width, height)。
  * 上面那条 `moonui_screen_work_area` 只能量主屏（mac 的 `[NSScreen mainScreen]`、
@@ -926,6 +1013,20 @@ int moonui_native_control_z_index(moonui_ptr child);
 moonbit_bytes_t moonui_native_clipboard_text(void);
 int moonui_native_clipboard_set_text(const char *text, int text_len);
 
+/* 图片写剪贴板（`T432` 的"复制图片"）：把一段 PNG 字节放进系统剪贴板。
+ *
+ * 为什么传 PNG 而不是平台各自的原生位图：样本只有一个现成的编码器（截图工具
+ * 落盘的就是 PNG），让每端自己解一次 PNG 会引入三份解码器与三处"解错了也看不
+ * 出来"的风险。mac 直接给 `NSPasteboardTypePNG`（系统按需转 TIFF）；Windows
+ * 剪贴板没有"PNG"这个公认格式（Office 认 `PNG` 私有注册名，但其它多数应用只认
+ * `CF_DIB`/`CF_BITMAP`），所以那边要解一次 PNG 再转 DIB；Wayland 的 GTK 有
+ * `gdk_clipboard_set_value` + `GDK_TYPE_PAINTABLE`（纹理），走 `GdkTexture`。
+ *
+ * 返回码与文本写同一条：0 成功 / -1 拿不到剪贴板 / -2 拿住了但没写进去 /
+ * -3 本平台未实现（Linux X11 明确不做）。**空 bytes 一律 -2**：把"没图"报成
+ * 成功，用户粘出来是空的，比报错更难查。 */
+int moonui_native_clipboard_set_png(const char *png, int png_len);
+
 /* ---- 对话框（§24 / §48-18）----
  * libui 只帮上一半：`uiMsgBox`（`ui.h:2020`）返回 void——它内部明明拿到了用户的
  * 选择（mac 侧 NSAlert 的 result、Windows 侧 MessageBox 的返回值），但没有对外送，
@@ -1373,6 +1474,19 @@ int moonui_native_mouse_mods(void);
 void moonui_native_synth_mouse_mods_set(int mods);
 /* 客户区左上角为原点的物理像素，两个 int32 打包（高 32 位是 x）。 */
 int64_t moonui_native_mouse_pos(void);
+/* 光标在**桌面全局逻辑点坐标**里的位置（`T440`），打包 (x, y)，高 32 位是 x。
+ * 坐标空间与 `moonui_native_display_list` **完全相同**（主屏左上原点、y 向下），
+ * 所以调用方可以直接拿它去 `display_at` 判"光标在哪块屏上"。
+ *
+ * 为什么需要这条：混合缩放的多屏里，"覆盖窗该开在哪块屏"只能由光标决定
+ * （用户按快捷键时看的是光标所在那块），而 `mouse_pos` 是客户区相对坐标，
+ * 窗口还没建出来时无从换算。
+ *
+ * 取不到时返回 `INT32_MIN, INT32_MIN`（两半都是 0x80000000）——调用方按
+ * "不知道"处理，退回主屏。mac 用 `[NSEvent mouseLocation]` 翻一次 y；Windows
+ * 用 `GetCursorPos`（物理像素）按该点所在屏的有效 DPI 折成点；Linux 诚实
+ * 缺席：GDK4 没有无 surface 的全局指针读口（Wayland 安全模型），恒哨兵值。 */
+int64_t moonui_native_mouse_global(void);
 /* 滚动增量，逻辑像素，两个 int32 打包（高 32 位是 dx）；kind 不是 4 时是 0。
  * 两平台都实现（`T98①` 起 mac 半补上）：Windows 从 WHEEL_DELTA 格数换算，
  * mac 从 scrollingDeltaX/Y（hasPreciseScrollingDeltas 时已是点，逐行滚轮乘

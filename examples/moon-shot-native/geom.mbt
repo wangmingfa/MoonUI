@@ -238,6 +238,36 @@ pub fn save_target(
 }
 
 ///|
+/// 保存时该不该先试"抓窗口自身内容"（`T438`）。
+///
+/// 三个条件缺一不可：①选区是**悬停命中窗口**来的（手拖的矩形没有对应窗口）；
+/// ②底图还是**抓屏**来的（换过底图的图没有"屏幕上的那只窗"）；③**没有标注**
+/// （标注落在屏幕逻辑坐标上，套进窗口图要先做一次平移，这一版不做，宁可退回
+/// 屏幕口径也不许把标注画错位）。抽成纯函数是为了能在 `moon test` 里钉住——
+/// 藏在 `save_now` 里时只能靠真跑才观察得到。
+pub fn use_window_capture(
+  auto : Bool,
+  from_capture : Bool,
+  annot_count : Int32,
+) -> Bool {
+  auto && from_capture && annot_count == 0
+}
+
+///|
+/// 换底图之后「逻辑点 → 图像素」的换算系数（`T432` 阶段 3）。
+///
+/// Image 控件按 `Contain` 等比铺满视口，所以横向系数就是 `iw / 视口宽`；
+/// 竖向由等比保证相同。**不能沿用抓屏那个 `scale`**：抓屏图与屏幕同尺寸，
+/// 而打开的图可能只有 1024 宽，沿用屏幕倍率去量会让取色/标注/烧入整块偏出。
+/// 退化输入返回 1.0（宁可不动，也不要除以 0）。
+pub fn fit_scale(iw : Int32, view_w : Double) -> Double {
+  if iw <= 0 || view_w <= 0.0 {
+    return 1.0
+  }
+  iw.to_double() / view_w
+}
+
+///|
 /// 把矩形推进视口：尺寸不变，超出的那一侧贴边。尺寸本身比视口大时先裁到
 /// 视口（否则"保尺寸"会让它永远有一半在屏外，松手后保存的图和看到的不一致）。
 pub fn Rect::clamp_inside(self : Rect, w : Double, h : Double) -> Rect {
@@ -246,4 +276,104 @@ pub fn Rect::clamp_inside(self : Rect, w : Double, h : Double) -> Rect {
   let x0 = clampf(self.x0, 0.0, maxf(0.0, w - rw))
   let y0 = clampf(self.y0, 0.0, maxf(0.0, h - rh))
   Rect::{ x0, y0, x1: x0 + rw, y1: y0 + rh, }
+}
+
+///|
+/// 选"这次截哪块屏"（`T440`）：光标所在屏 > 硬件主屏 > 列表第一块。
+///
+/// 为什么不是"把所有屏拼成一张"：几块屏缩放不同时（Retina 2x + 1x）不存在
+/// 一个统一的物理像素坐标系（见 `moonui_native_display_list` 段注），一块
+/// 窗口也只能有一个 backing scale。先做"单屏覆盖"这一档，光标在哪块屏就截
+/// 哪块——这是坐标系下唯一能保证逐像素正确的口径。
+///
+/// 返回下标而不是 `DisplayInfo`：调用方还要拿它去 `screen_capture_display`。
+/// 空列表返回 `None`（调用方退回旧的"主屏 + screen_capture"路径，Linux
+/// Wayland 缺席时就是这条）。
+pub fn pick_display(
+  displays : Array[@native-common.DisplayInfo],
+  cursor : (Int32, Int32)?,
+) -> Int32? {
+  if displays.length() == 0 {
+    return None
+  }
+  match cursor {
+    Some((cx, cy)) => {
+      let mut i = 0
+      while i < displays.length() {
+        let d = displays[i]
+        if d.w > 0 &&
+          d.h > 0 &&
+          cx >= d.x &&
+          cx < d.x + d.w &&
+          cy >= d.y &&
+          cy < d.y + d.h {
+          return Some(i)
+        }
+        i = i + 1
+      }
+    }
+    None => ()
+  }
+  let mut i = 0
+  while i < displays.length() {
+    if displays[i].is_main == 1 {
+      return Some(i)
+    }
+    i = i + 1
+  }
+  Some(0)
+}
+
+///|
+/// 显示器宽（物理像素）= 逻辑点 × scale_pm / 1000。四舍五入，避免 1.25x 这类
+/// 非整数倍缩放截断少一格。
+pub fn display_px_wide(d : @native-common.DisplayInfo) -> Int32 {
+  (d.w.to_double() * d.scale_pm.to_double() / 1000.0 + 0.5).to_int()
+}
+
+///|
+/// 同上，高。
+pub fn display_px_high(d : @native-common.DisplayInfo) -> Int32 {
+  (d.h.to_double() * d.scale_pm.to_double() / 1000.0 + 0.5).to_int()
+}
+
+///|
+/// 选区（逻辑坐标）→ 所选屏的**物理像素**串，给 `native_screen_capture_display`
+/// 用（`T440`）。四件事：×scale、夹进屏内、至少 1×1、返回 `(0,0,0,0)` 表示
+/// 这块没得抓（贴边/反向）。与 `region_px`（相对图的坐标）同一条夹取纪律，
+/// 只是这里的边界是屏而不是图。
+pub fn region_display_px(
+  rect : Rect,
+  scale : Double,
+  pw : Int32,
+  ph : Int32,
+) -> (Int32, Int32, Int32, Int32) {
+  if pw <= 0 || ph <= 0 || scale <= 0.0 {
+    return (0, 0, 0, 0)
+  }
+  let mut x = (rect.x0 * scale).round().to_int()
+  let mut y = (rect.y0 * scale).round().to_int()
+  let mut w = (rect.width() * scale).round().to_int()
+  let mut h = (rect.height() * scale).round().to_int()
+  if x < 0 {
+    w = w + x
+    x = 0
+  }
+  if y < 0 {
+    h = h + y
+    y = 0
+  }
+  if x >= pw || y >= ph {
+    return (0, 0, 0, 0)
+  }
+  if x + w > pw {
+    w = pw - x
+  }
+  if y + h > ph {
+    h = ph - y
+  }
+  if w < 1 || h < 1 {
+    return (0, 0, 0, 0)
+  }
+  (x, y, w, h)
 }

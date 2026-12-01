@@ -442,6 +442,337 @@ test "moon-shot 标注：每种工具发出去的命令形状" {
 }
 
 ///|
+/// 角度（`T450`）：夹角、读数格式化、参考射线长度、圆弧半径上限、退化输入。
+///
+/// 咬三处：①用 `atan2` 的原始有符号值（朝左的射线会报负角，读数出现 `-30°`）；
+/// ②参考射线长度跟着包围盒走（`bx-ax`）而不是射线长度——向左拖时参考射线
+/// 反向，看起来像两条重合的线；③圆弧半径不封顶（长射线上 0.35×长度能到
+/// 上百 pt，把画面糊掉）。
+test "moon-shot 标注：角度的夹角、读数与参考射线" {
+  // 3-4-5 直角三角形的锐角：atan2(4,3)=53.13°。
+  let d = angle_deg(0.0, 0.0, 3.0, 4.0)
+  assert_true(d > 53.0 && d < 53.2)
+  assert_true(near(angle_deg(0.0, 0.0, 10.0, 0.0), 0.0))
+  assert_true(near(angle_deg(0.0, 0.0, 0.0, 10.0), 90.0))
+  // 朝左：必须是 180 而不是 -180 或 0。
+  assert_true(near(angle_deg(0.0, 0.0, -10.0, 0.0), 180.0))
+  // 朝左下：45°，不是 -135° 的某种变体。
+  assert_true(near(angle_deg(0.0, 0.0, -10.0, 10.0), 135.0))
+  // 读数格式。
+  assert_eq(angle_label(0.0), "0.0°")
+  assert_eq(angle_label(53.1301), "53.1°")
+  assert_eq(angle_label(-5.0), "0.0°")
+  assert_eq(angle_label(200.0), "180.0°")
+  // 参考射线：长度与拖拽射线相同，方向恒 +x。
+  let (ref_end, arc, anchor) = angle_geometry(100.0, 100.0, 130.0, 140.0)
+  assert_true(near(ref_end.0, 150.0) && near(ref_end.1, 100.0))
+  // 向左拖也一样：参考射线往右（长度 50）。
+  let (ref_end2, _, _) = angle_geometry(100.0, 100.0, 50.0, 100.0)
+  assert_true(near(ref_end2.0, 150.0) && near(ref_end2.1, 100.0))
+  // 圆弧半径上限 28：长射线上也不超过。
+  let (_, arc_long, _) = angle_geometry(0.0, 0.0, 500.0, 500.0)
+  for p in arc_long {
+    assert_true(near(measure_length(0.0, 0.0, p.0, p.1), 28.0))
+  }
+  // 圆弧覆盖 0..θ：末点方向就是射线方向。
+  let (ax, ay) = arc[arc.length() - 1]
+  let ang_end = angle_deg(0.0, 0.0, ax - 100.0, ay - 100.0)
+  assert_true(ang_end > 52.0 && ang_end < 54.0)
+  // 读数落在角平分线外侧：45° 附近、比弧更远。
+  let dist_anchor = measure_length(100.0, 100.0, anchor.0, anchor.1)
+  assert_true(dist_anchor > 28.0)
+  // 退化：零长度时圆弧为空，读数仍在顶点附近。
+  let (_, arc0, _) = angle_geometry(10.0, 10.0, 10.0, 10.0)
+  assert_eq(arc0.length(), 0)
+  // 点一下不成立。
+  let tiny = Annot::shape(Tool::Angle, 0.0, 0.0, 1.0, 1.0, 0x8E7CF0, 2.0)
+  assert_true(!tiny.is_meaningful())
+}
+
+///|
+/// 角度发出去的命令：两条射线 + N+1 段弧 + 一条读数。
+test "moon-shot 标注：角度发射线/圆弧/读数" {
+  let dl = @moonui.DrawList::DrawList()
+  draw_annot(
+    dl,
+    stub_measure,
+    Annot::shape(Tool::Angle, 100.0, 100.0, 130.0, 140.0, 0x8E7CF0, 2.0),
+    None,
+    0,
+    0,
+    1.0,
+  )
+  let mut lines = 0
+  let mut texts = 0
+  for cmd in dl.commands() {
+    match cmd {
+      @moonui.Line(_, _, _, _, _, rgb) => {
+        assert_eq(rgb, 0x8E7CF0)
+        lines = lines + 1
+      }
+      @moonui.Text(_, _, _, _, _, _) => texts = texts + 1
+      _ => fail("角度用了线/文本之外的图元")
+    }
+  }
+  // 2 条射线 + 弧（53.13° → 26 段 + 1 = 27 个点 → 26 条线段）。
+  assert_eq(lines, 2 + 26)
+  assert_eq(texts, 1)
+}
+
+///|
+/// 括号（`T449`）：长边决定方向、中点向外伸出、两端贴住包围盒、退化返回空。
+///
+/// 咬三处：①方向选错边（竖长条画成横括号，两端完全不在内容旁边）；
+/// ②中点没有向外伸（画成一条直杠，看起来像划线不像括号）；③两端不贴边
+/// （括号整体飘在内容外侧）。
+test "moon-shot 标注：括号沿长边、中点外伸、两端贴边" {
+  // 竖长条：左边竖括号，中点 x = x0 - depth，两端 y = y0 / y1。
+  let tall = Annot::shape(Tool::Bracket, 50.0, 20.0, 90.0, 120.0, 0xFF9500, 3.0)
+  let d = bracket_depth(3.0)
+  assert_true(near(d, 6.0))
+  let pv = bracket_points(tall, d)
+  // 两半各 steps+1 点，去掉重合的那个中点 = 25 点。
+  assert_eq(pv.length(), 25)
+  assert_true(near(pv[0].0, 50.0) && near(pv[0].1, 20.0))
+  assert_true(near(pv[12].0, 50.0 - d))
+  assert_true(near(pv[12].1, 70.0))
+  assert_true(near(pv[24].0, 50.0) && near(pv[24].1, 120.0))
+  // 竖括号所有点的 x 都不超过 x0（不伸进内容里）。
+  for p in pv {
+    assert_true(p.0 <= 50.0 + 0.001)
+  }
+  // 横长条：上边横括号，中点 y = y0 - depth。
+  let wide = Annot::shape(Tool::Bracket, 10.0, 30.0, 210.0, 50.0, 0xFF9500, 3.0)
+  let ph = bracket_points(wide, d)
+  assert_eq(ph.length(), 25)
+  assert_true(near(ph[0].0, 10.0) && near(ph[0].1, 30.0))
+  assert_true(near(ph[12].0, 110.0))
+  assert_true(near(ph[12].1, 30.0 - d))
+  assert_true(near(ph[24].0, 210.0) && near(ph[24].1, 30.0))
+  for p in ph {
+    assert_true(p.1 <= 30.0 + 0.001)
+  }
+  // 退化：零尺寸返回空。
+  let zero = Annot::shape(Tool::Bracket, 0.0, 0.0, 0.0, 0.0, 0xFF9500, 3.0)
+  assert_eq(bracket_points(zero, 6.0).length(), 0)
+  // 深度夹在 6..24。
+  assert_true(near(bracket_depth(1.0), 6.0))
+  assert_true(near(bracket_depth(3.0), 6.0))
+  assert_true(near(bracket_depth(5.0), 10.0))
+  assert_true(near(bracket_depth(20.0), 24.0))
+  // 点一下不算一条。
+  let tiny = Annot::shape(Tool::Bracket, 0.0, 0.0, 2.0, 2.0, 0xFF9500, 3.0)
+  assert_true(!tiny.is_meaningful())
+}
+
+///|
+/// 测距（`T448`）：距离、读数格式、两端刻度、退化输入。
+///
+/// 手算量尺最容易错的三处：①用 `max(|dx|,|dy|)` 或包围盒面积当长度（斜线会
+/// 报小）；②刻度不垂直（跟着线走就变成一条更长的线）；③零长度时法向量除 0
+/// 得到 NaN，画出来是一串看不见的命令。
+test "moon-shot 标注：测距的距离、读数与刻度几何" {
+  // 3-4-5 直角三角形：距离必须正好是 5，不是 4 也不是 7。
+  assert_true(near(measure_length(0.0, 0.0, 3.0, 4.0), 5.0))
+  assert_true(near(measure_length(10.0, 20.0, 10.0, 120.0), 100.0))
+  // 读数保留一位小数，向下取整不四舍五入到"看起来没变"的 100。
+  assert_eq(measure_label(0.0), "0.0 px")
+  assert_eq(measure_label(12.0), "12.0 px")
+  assert_eq(measure_label(12.34), "12.3 px")
+  assert_eq(measure_label(12.36), "12.4 px")
+  assert_eq(measure_label(-3.0), "0.0 px")
+  // 两端刻度：水平线上是竖直短横（dx=0、dy=±6），且各在一端。
+  let horiz = measure_ticks(0.0, 0.0, 100.0, 0.0)
+  assert_eq(horiz.length(), 2)
+  let (h0a, h0b) = horiz[0]
+  assert_true(near(h0a.0, 0.0) && near(h0b.0, 0.0))
+  assert_true(near(h0a.1 + h0b.1, 0.0))
+  assert_true(near((h0b.1 - h0a.1).abs(), 12.0))
+  let (h1a, _) = horiz[1]
+  assert_true(near(h1a.0, 100.0))
+  // 竖直线上的刻度是水平的。
+  let vert = measure_ticks(0.0, 0.0, 0.0, 50.0)
+  let (v0a, v0b) = vert[0]
+  assert_true(near(v0a.1, 0.0) && near(v0b.1, 0.0))
+  assert_true(near((v0b.0 - v0a.0).abs(), 12.0))
+  // 零长度：没有刻度（不能靠除 0 的 NaN 画出来）。
+  assert_eq(measure_ticks(5.0, 5.0, 5.0, 5.0).length(), 0)
+  // 读数落点在中点附近、且不与线重合。
+  let (lx, ly) = measure_label_anchor(0.0, 0.0, 100.0, 0.0)
+  assert_true(near(lx, 50.0))
+  assert_true(ly < 0.0)
+}
+
+///|
+/// 括号发出去的命令：折线的每一段一条线，且方向对（没有把点漏成导线）。
+test "moon-shot 标注：括号发 24 条线段且首尾贴住包围盒" {
+  let dl = @moonui.DrawList::DrawList()
+  draw_annot(
+    dl,
+    stub_measure,
+    Annot::shape(Tool::Bracket, 50.0, 20.0, 90.0, 120.0, 0xFF9500, 3.0),
+    None,
+    0,
+    0,
+    1.0,
+  )
+  assert_eq(dl.commands().length(), 24)
+  let mut first = true
+  for cmd in dl.commands() {
+    match cmd {
+      @moonui.Line(x0, y0, _, _, _, rgb) => {
+        assert_eq(rgb, 0xFF9500)
+        if first {
+          assert_true(near(x0, 50.0) && near(y0, 20.0))
+          first = false
+        }
+      }
+      _ => fail("括号用了线之外的图元")
+    }
+  }
+}
+
+///|
+/// 测距发出去的命令：一条主线 + 两条刻度线 + 一条读数。
+test "moon-shot 标注：测距发一条线、两条刻度、一条读数" {
+  let dl = @moonui.DrawList::DrawList()
+  draw_annot(
+    dl,
+    stub_measure,
+    Annot::shape(Tool::Measure, 20.0, 30.0, 120.0, 30.0, 0x32ADE6, 2.0),
+    None,
+    0,
+    0,
+    1.0,
+  )
+  let mut lines = 0
+  let mut texts = 0
+  for cmd in dl.commands() {
+    match cmd {
+      @moonui.Line(_, _, _, _, _, _) => lines = lines + 1
+      @moonui.Text(_, _, _, _, _, _) => texts = texts + 1
+      _ => fail("测距用了线/文本之外的图元")
+    }
+  }
+  assert_eq(lines, 3)
+  assert_eq(texts, 1)
+  // 拖太短不成立。
+  let tiny = Annot::shape(Tool::Measure, 0.0, 0.0, 1.0, 1.0, 0x32ADE6, 2.0)
+  assert_true(!tiny.is_meaningful())
+  let ok = Annot::shape(Tool::Measure, 0.0, 0.0, 0.0, 30.0, 0x32ADE6, 2.0)
+  assert_true(ok.is_meaningful())
+}
+
+///|
+/// 聚光灯（`T447`）：四块压暗矩形把洞外铺满、彼此不重叠、洞本身一格不碰。
+///
+/// 手画四块最容易错在三处，判据逐条咬：①只铺三块（比如漏了右边，选区贴右
+/// 边时右边缘有一整条不暗）；②两块互相重叠（半透明叠两遍 → 那里比别处更黑，
+/// 人眼一眼能看出"十字"）；③洞被压暗块啃掉一格（聚光灯反而把重点遮了）。
+test "moon-shot 标注：聚光灯把洞外压满、不重叠、不啃洞" {
+  let a = Annot::shape(Tool::Spotlight, 40.0, 30.0, 160.0, 130.0, 0x000000, 0.0)
+  let bands = spotlight_bands(a, 0.0, 0.0, 200.0, 150.0)
+  assert_eq(bands.length(), 4)
+  // 面积守恒：四块之和 = 整块 − 洞。
+  let mut area = 0.0
+  for b in bands {
+    let (_, _, w, h) = b
+    area = area + w * h
+  }
+  assert_true(near(area, 200.0 * 150.0 - 120.0 * 100.0))
+  // 不重叠：逐对求交，交面积必须是 0。
+  let mut i = 0
+  while i < bands.length() {
+    let (ax, ay, aw, ah) = bands[i]
+    let mut j = i + 1
+    while j < bands.length() {
+      let (bx, by, bw, bh) = bands[j]
+      let ox = minf(ax + aw, bx + bw) - maxf(ax, bx)
+      let oy = minf(ay + ah, by + bh) - maxf(ay, by)
+      assert_true(ox <= 0.0 || oy <= 0.0)
+      j = j + 1
+    }
+    i = i + 1
+  }
+  // 洞内一点：不能被任何一块覆盖。
+  let mut hit_hole = 0
+  for b in bands {
+    let (x, y, w, h) = b
+    if 100.0 > x && 100.0 < x + w && 80.0 > y && 80.0 < y + h {
+      hit_hole = hit_hole + 1
+    }
+  }
+  assert_eq(hit_hole, 0)
+  // 洞外四点：左中、右中、上中、下中各被覆盖一次。
+  let probes : Array[(Double, Double)] = [
+    (10.0, 80.0),
+    (190.0, 80.0),
+    (100.0, 10.0),
+    (100.0, 140.0),
+  ]
+  for p in probes {
+    let (px, py) = p
+    let mut n = 0
+    for b in bands {
+      let (x, y, w, h) = b
+      if px > x && px < x + w && py > y && py < y + h {
+        n = n + 1
+      }
+    }
+    assert_eq(n, 1)
+  }
+  // 洞把整张图占满：四块全消失（不能画负宽矩形）。
+  assert_eq(spotlight_bands(a, 0.0, 0.0, 0.0, 0.0).length(), 0)
+  let full = Annot::shape(
+    Tool::Spotlight,
+    -5.0,
+    -5.0,
+    400.0,
+    400.0,
+    0x000000,
+    0.0,
+  )
+  assert_eq(spotlight_bands(full, 0.0, 0.0, 200.0, 150.0).length(), 0)
+}
+
+///|
+/// 聚光灯的命令形状：半透明黑矩形，且一条都不落在洞里。
+test "moon-shot 标注：聚光灯发半透明矩形、alpha 在中间档" {
+  let dl = @moonui.DrawList::DrawList()
+  draw_annot(
+    dl,
+    stub_measure,
+    Annot::shape(Tool::Spotlight, 10.0, 10.0, 90.0, 70.0, 0x000000, 0.0),
+    None,
+    200,
+    100,
+    1.0,
+  )
+  assert_eq(dl.commands().length(), 4)
+  for cmd in dl.commands() {
+    match cmd {
+      @moonui.FillRect(_, _, _, _, _, rgb, alpha) => {
+        assert_eq(rgb, 0x000000)
+        // 半透明：不透明是黑屏，太浅又等于没做。
+        assert_true(alpha > 64 && alpha < 232)
+      }
+      _ => fail("聚光灯用了 FillRect 之外的图元")
+    }
+  }
+  // 点一下不成立：洞小于 3pt 时整屏压暗，用户只会看到黑屏。
+  let tiny = Annot::shape(
+    Tool::Spotlight,
+    10.0,
+    10.0,
+    11.0,
+    11.0,
+    0x000000,
+    0.0,
+  )
+  assert_true(!tiny.is_meaningful())
+}
+
+///|
 /// 序号：包围盒是以圆心为中心的外接正方形，半径跟位数走，且"点一下就成立"。
 ///
 /// 咬的是：①包围盒按"左上角 + 半径"算（圆会整体偏右下 1 个半径，撤销判空
@@ -628,7 +959,7 @@ test "moon-shot 标注：文字标注的落点与成立条件" {
 /// 咬的是"实现成 `text + s`"这种写法——末尾追加在光标移到中间之后就错了，
 /// 而错了没有任何报错，只是字插到了句子最后。
 test "moon-shot 标注：文字会话按插入点插入与退格" {
-  let e = TextEdit::new(10.0, 20.0, false)
+  let e = TextEdit::new(10.0, 20.0, false, TEXT_FONT)
   assert_eq(e.prefix(), "")
   e.insert("abc")
   assert_eq(e.text, "abc")
@@ -663,7 +994,7 @@ test "moon-shot 标注：文字会话按插入点插入与退格" {
 ///|
 /// 镜像：三样一起换，相同就返回 `false`（泵按这个值决定要不要重绘整屏）。
 test "moon-shot 标注：文字会话镜像按差值判断" {
-  let e = TextEdit::new(0.0, 0.0, true)
+  let e = TextEdit::new(0.0, 0.0, true, TEXT_FONT)
   assert_true(e.mirror("ni", "ni", 2))
   // 同一圈再读一次：不该再重绘（每拍都重绘整屏就是白烧 CPU）。
   assert_true(!e.mirror("ni", "ni", 2))
@@ -676,7 +1007,7 @@ test "moon-shot 标注：文字会话镜像按差值判断" {
 ///|
 /// 落章：空串给 `None`，有字给一条落在原点的标注。
 test "moon-shot 标注：文字会话落章" {
-  let e = TextEdit::new(5.0, 6.0, true)
+  let e = TextEdit::new(5.0, 6.0, true, TEXT_FONT)
   assert_true(e.to_annot(0xFF3B30) is None)
   e.insert("注")
   match e.to_annot(0xFF3B30) {
@@ -704,6 +1035,106 @@ test "moon-shot 标注：裸键回落只收可打印键" {
 
 ///|
 /// 文字发出去的命令：一条 `Text`，坐标就是落点、字号就是 `width`。
+
+///|
+/// 气泡（`T451`）：轮廓是闭合云朵、鼓包半径夹取、尾巴在左下、正文居中。
+///
+/// 咬三处：①每段弧的采样点必须落在框外 `r` 处（圆心布错会在框内出现凹陷，
+/// 看起来像破洞）；②尾巴尖必须在框下方且在两基点之间（方向反了会变成
+/// "指向右上的尾巴"）；③鼓包半径夹取没做时，大框上 0.16×min 会超过 16。
+test "moon-shot 标注：气泡轮廓、鼓包半径与尾巴方向" {
+  let a = Annot::shape(
+    Tool::SpeechBubble,
+    10.0,
+    20.0,
+    210.0,
+    120.0,
+    0x2F3A4A,
+    2.0,
+  )
+  assert_true(a.is_meaningful() == false) // 还没正文
+  let outline = bubble_outline(a)
+  assert_true(outline.length() > 40)
+  // 每个采样点到框边的最小距离 ≈ r（上/下边看 y、左/右边看 x）。
+  let r = bubble_bump(200.0, 100.0)
+  assert_true(near(r, 16.0))
+  let mut i = 0
+  while i < outline.length() {
+    let (x, y) = outline[i]
+    // 最远不能跑出框外超过 r*2，也不能缩进框内超过 r*0.5。
+    assert_true(x >= 10.0 - 2.0 * r - 0.01 && x <= 210.0 + 2.0 * r + 0.01)
+    assert_true(y >= 20.0 - 2.0 * r - 0.01 && y <= 120.0 + 2.0 * r + 0.01)
+    i = i + 1
+  }
+  // 尾部：尖点在框下方，横向在两基点之间。
+  let tail = bubble_tail(a)
+  assert_eq(tail.length(), 3)
+  assert_true(tail[2].1 > 120.0)
+  assert_true(tail[2].0 > tail[0].0 && tail[2].0 < tail[1].0)
+  // 小框：鼓包半径夹到 7。
+  assert_true(near(bubble_bump(30.0, 30.0), 7.0))
+  // 退化：框比一个鼓包还小 → 空轮廓（画出来是个圆饼）。
+  let tiny = Annot::shape(Tool::SpeechBubble, 0.0, 0.0, 8.0, 8.0, 0, 2.0)
+  assert_eq(bubble_outline(tiny).length(), 0)
+  // 正文锚点：框够高时垂直居中，不够高时贴顶 + pad。
+  let (tx, ty) = bubble_text_anchor(a, TEXT_FONT)
+  assert_true(tx > 10.0 && tx < 40.0)
+  let line = TEXT_FONT * TEXT_LINE
+  assert_true(ty > 20.0 + (100.0 - line) / 2.0 - 1.0)
+  assert_true(ty < 20.0 + (100.0 - line) / 2.0 + 1.0)
+  let flat = Annot::shape(Tool::SpeechBubble, 0.0, 0.0, 200.0, 20.0, 0, 2.0)
+  let (_, fy) = bubble_text_anchor(flat, TEXT_FONT)
+  assert_true(fy >= 0.0 && fy < 12.0)
+}
+
+///|
+/// 气泡落章：必须有正文才算一条；框太小不算。
+test "moon-shot 标注：气泡要有正文才算一条" {
+  let empty = Annot::shape(Tool::SpeechBubble, 0.0, 0.0, 100.0, 60.0, 0, 2.0)
+  assert_true(!empty.is_meaningful())
+  let with_text = Annot::{ ..empty, text: "hi", }
+  assert_true(with_text.is_meaningful())
+  let too_small = Annot::{ ..with_text, x1: 5.0, y1: 5.0, }
+  assert_true(!too_small.is_meaningful())
+}
+
+///|
+/// 气泡发出去的命令：填充轮廓 + 填充尾巴 + 闭合描边 + 一条正文。
+test "moon-shot 标注：气泡发云朵/尾巴/正文命令" {
+  let a = Annot::{
+    ..Annot::shape(Tool::SpeechBubble, 10.0, 20.0, 210.0, 120.0, 0x2F3A4A, 2.0),
+    text: "hello",
+  }
+  let dl = @moonui.DrawList::DrawList()
+  draw_annot(dl, stub_measure, a, None, 0, 0, 1.0)
+  let mut polys = 0
+  let mut lines = 0
+  let mut texts = 0
+  for cmd in dl.commands() {
+    match cmd {
+      @moonui.FillPolygon(_, rgb, _) => {
+        assert_eq(rgb, 0xFFFFFF)
+        polys = polys + 1
+      }
+      @moonui.Line(_, _, _, _, _, rgb) => {
+        assert_eq(rgb, 0x2F3A4A)
+        lines = lines + 1
+      }
+      @moonui.Text(t, _, _, _, _, rgb) => {
+        assert_eq(t, "hello")
+        assert_eq(rgb, 0x1B2431)
+        texts = texts + 1
+      }
+      _ => fail("气泡用了轮廓/尾巴/描边/正文之外的图元")
+    }
+  }
+  assert_eq(polys, 2)
+  assert_eq(lines, bubble_outline(a).length())
+  assert_eq(texts, 1)
+}
+
+///|
+/// 文字发一条定位在落点的文本命令。
 test "moon-shot 标注：文字发一条定位在落点的文本命令" {
   let dl = @moonui.DrawList::DrawList()
   draw_annot(
@@ -739,4 +1170,518 @@ test "moon-shot 标注：文字发一条定位在落点的文本命令" {
     1.0,
   )
   assert_eq(dl2.commands().length(), 0)
+}
+
+///|
+/// 样式面板布局与命中闭环（`T427`）：画与判必须指同一格，且颜色排在
+/// 线宽前面（`style_hit` 的 `kind` 约定）。咬的是"两处各算一遍坐标"或
+/// "下标差一格"——这类错只表现成"点了蓝的画出红的"，肉眼很难定位到行。
+test "样式面板：每格都能命中自己，颜色/线宽分两排" {
+  let vw = 800.0
+  let vh = 600.0
+  let cells = style_layout(vw, vh)
+  let nc = style_colors().length()
+  let nw = style_widths().length()
+  assert_eq(cells.length(), nc + nw)
+  let mut i = 0
+  while i < cells.length() {
+    let (cx, cy, cw, ch) = cells[i]
+    let mx = cx + cw / 2.0
+    let my = cy + ch / 2.0
+    match style_hit(vw, vh, mx, my) {
+      Some((kind, idx)) =>
+        if i < nc {
+          assert_eq(kind, 0)
+          assert_eq(idx, i)
+        } else {
+          assert_eq(kind, 1)
+          assert_eq(idx, i - nc)
+        }
+      None => fail("格中心必须命中自己")
+    }
+    i = i + 1
+  }
+  // 线宽那一排的 y 必须比颜色那一排大（上下两排，不能叠在一起）。
+  let (_, cy0, _, ch0) = cells[0]
+  let (_, wy0, _, _) = cells[nc]
+  assert_true(wy0 >= cy0 + ch0)
+}
+
+///|
+/// 面板外不命中；视口太窄时整块不画（`style_layout` 返回空），也不命中——
+/// 返回空是"保守放弃"，比让它溢出屏幕更安全。
+test "样式面板：面板外不命中、窄视口放弃绘制" {
+  let vw = 800.0
+  let vh = 600.0
+  assert_true(style_hit(vw, vh, 0.0, 0.0) is None)
+  assert_true(style_hit(vw, vh, 5.0, vh - 5.0) is None)
+  let narrow = style_layout(120.0, 600.0)
+  assert_eq(narrow.length(), 0)
+}
+
+///|
+/// 颜色表与线宽表都非空且下标 0 是默认红/2pt——这个"0 = 默认"是
+/// `Shot` 的初始化约定（`style_color: 0, style_width: 1` 要落在 3pt 上，
+/// 因为下标 1 才是原默认线宽），表一改就会静默变默认值。
+test "样式面板：默认下标对应红的 3pt" {
+  let cs = style_colors()
+  let ws = style_widths()
+  assert_true(cs.length() > 0 && ws.length() > 1)
+  assert_eq(cs[0], 0xFF3B30)
+  assert_true(near(ws[1], 3.0))
+}
+
+///|
+/// 字号档（`T459`）：四档递增、默认档落在 `TEXT_FONT`（18pt）。
+///
+/// 咬的是"默认下标与字号表脱钩"：`text_font_default()` 若指到别的档，新建的
+/// 文字会话一开就是 14 或 32pt，而面板上高亮的却是第 1 格——用户看到 18 却
+/// 打出 32，没有任何报错。
+test "样式面板：字号档递增且默认档是 18pt" {
+  let fs = text_fonts()
+  assert_eq(fs.length(), 4)
+  assert_true(near(fs[0], 14.0))
+  assert_true(near(fs[1], TEXT_FONT))
+  assert_true(near(fs[2], 24.0))
+  assert_true(near(fs[3], 32.0))
+  assert_eq(text_font_default(), 1)
+  // 严格递增：面板上档位顺序就是字号顺序，乱了会让人以为选错了。
+  let mut i = 1
+  while i < fs.length() {
+    assert_true(fs[i] > fs[i - 1])
+    i = i + 1
+  }
+}
+
+///|
+/// 字号随会话落章：会话里定的字号要原样进 `Annot.width`（绘制/烧入都读它）。
+///
+/// 咬的是"落章时回读全局 `TEXT_FONT`"——那样用户在面板选了 32pt，画布上预览
+/// 是 32pt，落章后突然变成 18pt，而且撤销重来一次还是 18。
+test "moon-shot 标注：文字会话把字号带进标注" {
+  let e = TextEdit::new(5.0, 6.0, false, 32.0)
+  e.insert("大")
+  match e.to_annot(0xFF3B30) {
+    Some(a) => {
+      assert_true(near(a.width, 32.0))
+      // 包围盒高度按这个字号估，字号错了高度也跟着错。
+      assert_true(near(a.y1 - a.y0, 32.0 * TEXT_LINE))
+    }
+    None => fail("有字却没落章")
+  }
+}
+
+///|
+/// 下排格位取线宽与字号表里长的那个：文字工具下同一排是字号档，若格位只按
+/// 线宽表算，第 4 个字号档没有格子可点（命中与绘制同时少一格）。
+test "样式面板：下排格位覆盖字号档长度" {
+  let cells = style_layout(800.0, 600.0)
+  let nc = style_colors().length()
+  let rows = cells.length() - nc
+  assert_true(rows >= text_fonts().length())
+  assert_true(rows >= style_widths().length())
+}
+
+///|
+/// 选中模型（`T452`）的增删改：`remove_at` 按下标删并让后续条目前移、
+/// `replace_at` 原地替换、越界一律安全返回。
+///
+/// 咬的是下标语义：删除之后旧下标指向的是**下一条**而不是空位。选中模型
+/// 全靠这个下标续命，错一位下一次方向键就挪到别的标注上。
+test "moon-shot 标注：按下标删除与替换" {
+  let h = History::new()
+  assert_true(h.remove_at(0) is None)
+  assert_true(
+    !h.replace_at(
+      0,
+      Annot::shape(Tool::Rect, 0.0, 0.0, 9.0, 9.0, 0xFF0000, 2.0),
+    ),
+  )
+  h.push(Annot::shape(Tool::Rect, 0.0, 0.0, 10.0, 10.0, 0xFF0000, 2.0))
+  h.push(Annot::shape(Tool::Rect, 20.0, 0.0, 30.0, 10.0, 0x00FF00, 2.0))
+  h.push(Annot::shape(Tool::Rect, 40.0, 0.0, 50.0, 10.0, 0x0000FF, 2.0))
+  assert_true(h.remove_at(3) is None)
+  match h.remove_at(1) {
+    Some(a) => assert_eq(a.rgb, 0x00FF00)
+    None => fail("应当删到中间那条")
+  }
+  assert_eq(h.count(), 2)
+  // 旧下标 1 现在落在原第 3 条上。
+  assert_true(near(h.items()[1].x0, 40.0))
+  // 替换不动条数、不碰重做栈。
+  assert_true(h.can_redo() == false)
+  let moved = h.items()[1].translated(-2.0, 3.0)
+  assert_true(h.replace_at(1, moved))
+  assert_true(near(h.items()[1].x0, 38.0) && near(h.items()[1].y0, 3.0))
+  assert_eq(h.count(), 2)
+  assert_true(!h.replace_at(-1, moved))
+  assert_true(!h.replace_at(2, moved))
+}
+
+///|
+/// 删除会把重做栈清掉（与 `push` 同一口径）：删了一条再"重做"，重做栈里
+/// 那条会被接回一个已经不存在的上下文里，顺序无法解释。
+test "moon-shot 标注：删除清空重做栈" {
+  let h = History::new()
+  h.push(Annot::shape(Tool::Rect, 0.0, 0.0, 10.0, 10.0, 0xFF0000, 2.0))
+  h.push(Annot::shape(Tool::Rect, 20.0, 0.0, 30.0, 10.0, 0x00FF00, 2.0))
+  assert_true(h.undo())
+  assert_true(h.can_redo())
+  assert_true(h.remove_at(0) is Some(_))
+  assert_true(!h.can_redo())
+  assert_eq(h.count(), 0)
+}
+
+///|
+/// 命中测试的两档判据：面状按包围盒，线状按点到线段距离。
+///
+/// 咬的是"斜线整块包围盒都算命中"这个坑：一条从 (0,0) 到 (100,100) 的直线，
+/// 包围盒里的 (90,10) 离笔画七十多点，选中它等于点空白也选中。
+test "moon-shot 标注：命中的面状与线状两档" {
+  let rect = Annot::shape(Tool::Rect, 20.0, 20.0, 60.0, 60.0, 0xFF0000, 2.0)
+  assert_true(rect.hit_test(40.0, 40.0, 2.0))
+  assert_true(rect.hit_test(61.0, 40.0, 2.0))
+  assert_true(!rect.hit_test(70.0, 40.0, 2.0))
+  assert_true(!rect.hit_test(5.0, 5.0, 2.0))
+  let line = Annot::shape(Tool::Line, 0.0, 0.0, 100.0, 100.0, 0xFF0000, 4.0)
+  assert_true(line.hit_test(50.0, 51.0, 2.0))
+  assert_true(!line.hit_test(90.0, 10.0, 2.0))
+  // 线宽也进容差：粗线点到边上也算中。
+  assert_true(line.hit_test(50.0, 54.0, 2.0))
+  // 点在线段延长线外侧要判出去（投影夹到端点后按端点距离算）。
+  assert_true(!line.hit_test(120.0, 120.0, 2.0))
+}
+
+///|
+/// 整体平移：包围盒与原始点序一起走，尺寸不变；零位移是恒等。
+///
+/// 画笔的包围盒只取**首末点**（`Annot::stroke` 的口径，不是全点扫描），
+/// 所以这里按首末点判——平移必须同样遵守这个口径，不能自己去扫一遍点：
+/// 两处算出来的框不一致时，选中框会跟笔画错位。
+test "moon-shot 标注：平移同时改包围盒和点序" {
+  let raw = [(0.0, 0.0), (10.0, 5.0), (20.0, 0.0)]
+  let a = Annot::stroke(Tool::Pen, raw, 0xFF0000, 3.0)
+  let b = a.translated(4.0, -2.0)
+  assert_eq(b.pts.length(), 3)
+  assert_true(near(b.x0, 4.0) && near(b.y0, -2.0))
+  assert_true(near(b.x1, 24.0) && near(b.y1, -2.0))
+  assert_true(near(b.pts[1].0, 14.0) && near(b.pts[1].1, 3.0))
+  let same = a.translated(0.0, 0.0)
+  assert_true(near(same.x0, a.x0) && near(same.x1, a.x1))
+  // 面状标注同理：矩形平移后尺寸不变。
+  let r = Annot::shape(Tool::Rect, 5.0, 6.0, 25.0, 36.0, 0xFF0000, 2.0).translated(
+    -5.0, 4.0,
+  )
+  assert_true(near(r.x0, 0.0) && near(r.y0, 10.0))
+  assert_true(near(r.x1 - r.x0, 20.0) && near(r.y1 - r.y0, 30.0))
+}
+
+///|
+/// 层级（`T453`）：上/下移一格是与邻居交换；到头返回 `None` 而不是静默
+/// 不动——调用方要拿它区分"动了"和"已经在顶上了"（状态行文案不同）。
+test "moon-shot 标注：层级上下移一格与到头" {
+  let h = History::new()
+  let red = Annot::shape(Tool::Rect, 0.0, 0.0, 10.0, 10.0, 0xFF0000, 2.0)
+  let green = Annot::shape(Tool::Rect, 20.0, 0.0, 30.0, 10.0, 0x00FF00, 2.0)
+  let blue = Annot::shape(Tool::Rect, 40.0, 0.0, 50.0, 10.0, 0x0000FF, 2.0)
+  h.push(red)
+  h.push(green)
+  h.push(blue)
+  // 0 上移 → 与 1 交换。
+  assert_eq(h.raise_at(0), Some(1))
+  assert_eq(h.items()[1].rgb, 0xFF0000)
+  assert_eq(h.items()[0].rgb, 0x00FF00)
+  // 已在顶上的再上移 = 不动。
+  assert_eq(h.raise_at(2), None)
+  // 1 下移 → 回原位。
+  assert_eq(h.lower_at(1), Some(0))
+  assert_eq(h.items()[0].rgb, 0xFF0000)
+  // 已在底下的再下移 = 不动。
+  assert_eq(h.lower_at(0), None)
+  // 越界下标：两个方向都返回 `None`，历史不变。
+  assert_eq(h.lower_at(9), None)
+  assert_eq(h.raise_at(-1), None)
+  assert_eq(h.count(), 3)
+}
+
+///|
+/// 层级（`T453`）：置前/置后是"一次挪到端点"，其余项相对次序不变。
+test "moon-shot 标注：置前与置后保持其余次序" {
+  let h = History::new()
+  let a1 = Annot::shape(Tool::Rect, 0.0, 0.0, 5.0, 5.0, 0x111111, 1.0)
+  let a2 = Annot::shape(Tool::Rect, 0.0, 0.0, 5.0, 5.0, 0x222222, 1.0)
+  let a3 = Annot::shape(Tool::Rect, 0.0, 0.0, 5.0, 5.0, 0x333333, 1.0)
+  let a4 = Annot::shape(Tool::Rect, 0.0, 0.0, 5.0, 5.0, 0x444444, 1.0)
+  for a in [a1, a2, a3, a4] {
+    h.push(a)
+  }
+  // 把第 2 条（a2）置顶：1,3,4 的相对次序必须不变。
+  assert_eq(h.raise_to_front(1), Some(3))
+  assert_eq(h.items()[0].rgb, 0x111111)
+  assert_eq(h.items()[1].rgb, 0x333333)
+  assert_eq(h.items()[2].rgb, 0x444444)
+  assert_eq(h.items()[3].rgb, 0x222222)
+  // 再把它置底。
+  assert_eq(h.send_to_back(3), Some(0))
+  assert_eq(h.items()[0].rgb, 0x222222)
+  assert_eq(h.items()[1].rgb, 0x111111)
+  assert_eq(h.items()[2].rgb, 0x333333)
+  assert_eq(h.items()[3].rgb, 0x444444)
+  // 越界不生效。
+  assert_eq(h.raise_to_front(9), None)
+  assert_eq(h.send_to_back(-1), None)
+  assert_eq(h.count(), 4)
+}
+
+///|
+/// 多选的"在不在选中里"：命中返回首个下标，重复值取第一个——多选数组本来
+/// 就不该有重复项，但如果发生了，返回第一个比返回最后一个更符合"查找"语义。
+test "moon-shot 标注：选中集合的下标查找" {
+  let xs : Array[Int32] = [3, 0, 7]
+  assert_eq(index_of_i32(xs, 0), Some(1))
+  assert_eq(index_of_i32(xs, 7), Some(2))
+  assert_eq(index_of_i32(xs, 5), None)
+  let empty : Array[Int32] = []
+  assert_eq(index_of_i32(empty, 0), None)
+}
+
+///|
+/// 对齐（`T453`）：六向都对齐到**公共包围盒**的对应边/中线，尺寸不变；
+/// 少于两条或轴越界时原样返回（调用方不必先判）。
+test "moon-shot 标注：对齐六向到公共包围盒" {
+  let mk = fn(x0, y0, x1, y1) {
+    Annot::shape(Tool::Rect, x0, y0, x1, y1, 0xFF0000, 2.0)
+  }
+  // 三条：左边缘 10 / 30 / 50，公共框 10..70（宽）；上边缘 10 / 20 / 30。
+  let items = [
+    mk(10.0, 10.0, 20.0, 20.0),
+    mk(30.0, 20.0, 60.0, 40.0),
+    mk(50.0, 30.0, 70.0, 60.0),
+  ]
+  let left = align_annots(items, 0)
+  for a in left {
+    assert_true(near(a.x0, 10.0))
+  }
+  // 尺寸不变。
+  assert_true(near(left[1].x1 - left[1].x0, 30.0))
+  let right = align_annots(items, 2)
+  for a in right {
+    assert_true(near(a.x1, 70.0))
+  }
+  let top = align_annots(items, 3)
+  for a in top {
+    assert_true(near(a.y0, 10.0))
+  }
+  let bottom = align_annots(items, 5)
+  for a in bottom {
+    assert_true(near(a.y1, 60.0))
+  }
+  // 水平居中 = 中心线 = (10+70)/2 = 40。
+  let hmid = align_annots(items, 1)
+  for a in hmid {
+    assert_true(near((a.x0 + a.x1) / 2.0, 40.0))
+  }
+  // 垂直居中 = (10+60)/2 = 35。
+  let vmid = align_annots(items, 4)
+  for a in vmid {
+    assert_true(near((a.y0 + a.y1) / 2.0, 35.0))
+  }
+  // 少于两条 / 轴越界：原样返回，不挪。
+  let one = align_annots([mk(1.0, 2.0, 3.0, 4.0)], 0)
+  assert_eq(one.length(), 1)
+  assert_true(near(one[0].x0, 1.0))
+  let bad = align_annots(items, 9)
+  assert_true(near(bad[1].x0, 30.0) && near(bad[1].y0, 20.0))
+}
+
+///|
+/// 分布（`T454`）：两端不动、中间按中心等距摊开；三条以下原样返回。
+///
+/// 分布与对齐一样按**原下标**写回——调用方拿 `sel` 的下标对位替换，
+/// 如果返回的是"排好序的新顺序"，替换就会把标注换成别的位置。
+test "moon-shot 标注：等距分布两端不动且按原下标回写" {
+  let mk = fn(x0, y0, x1, y1) {
+    Annot::shape(Tool::Rect, x0, y0, x1, y1, 0xFF0000, 2.0)
+  }
+  // 水平：中心 5 / 25 / 15（乱序），两端 5 与 25，中间落到 15——本来就
+  // 在等距点上，结果应当与输入一致。
+  let even = [
+    mk(0.0, 0.0, 10.0, 10.0),
+    mk(20.0, 0.0, 30.0, 10.0),
+    mk(10.0, 0.0, 20.0, 10.0),
+  ]
+  let r1 = distribute_annots(even, 0)
+  assert_true(near((r1[1].x0 + r1[1].x1) / 2.0, 25.0))
+  assert_true(near((r1[2].x0 + r1[2].x1) / 2.0, 15.0))
+  // 挤在一起的三条：中心 0 / 1 / 10 → 两端固定，中间落到 5。
+  let bunched = [
+    mk(0.0, 0.0, 0.0, 0.0),
+    mk(1.0, 0.0, 1.0, 0.0),
+    mk(10.0, 0.0, 10.0, 0.0),
+  ]
+  let r2 = distribute_annots(bunched, 0)
+  assert_true(near((r2[0].x0 + r2[0].x1) / 2.0, 0.0))
+  assert_true(near((r2[1].x0 + r2[1].x1) / 2.0, 5.0))
+  assert_true(near((r2[2].x0 + r2[2].x1) / 2.0, 10.0))
+  // 垂直同理：中心 0 / 0 / 20 → 中间落 10。
+  let vert = [
+    mk(0.0, 0.0, 5.0, 0.0),
+    mk(0.0, 0.0, 5.0, 0.0),
+    mk(0.0, 20.0, 5.0, 20.0),
+  ]
+  let r3 = distribute_annots(vert, 1)
+  assert_true(near((r3[1].y0 + r3[1].y1) / 2.0, 10.0))
+  // 尺寸不变。
+  assert_true(near(r2[1].x1 - r2[1].x0, 0.0))
+  // 少于三条 / 轴越界：原样返回。
+  let two = distribute_annots(
+    [mk(0.0, 0.0, 1.0, 1.0), mk(9.0, 0.0, 10.0, 1.0)],
+    0,
+  )
+  assert_true(near(two[1].x0, 9.0))
+  let bad = distribute_annots(bunched, 7)
+  assert_true(near(bad[1].x0, 1.0))
+}
+
+///|
+/// 框选式多选（`T455`）：整条落在框内才选，压线的一律不选。
+///
+/// 判据钉住三件事：①完全包含才入列（包围盒外的半个字不算）；
+/// ②返回的是**原下标**（调用方按它去 `sel` / 历史对位）；
+/// ③空框（宽或高为 0）返回空——拖一下没动不能把满屏标注都圈上。
+test "moon-shot 标注：框选按完全包含取下标" {
+  let mk = fn(x0, y0, x1, y1) {
+    Annot::shape(Tool::Rect, x0, y0, x1, y1, 0xFF0000, 2.0)
+  }
+  let items = [
+    mk(10.0, 10.0, 20.0, 20.0),
+    mk(30.0, 10.0, 40.0, 20.0),
+    mk(100.0, 100.0, 140.0, 140.0),
+  ]
+  // 框住前两条：它们的 x1 都在 45 之内。
+  let hits = annots_in_rect(items, Rect::new(0.0, 0.0, 45.0, 45.0))
+  assert_eq(hits.length(), 2)
+  assert_eq(hits[0], 0)
+  assert_eq(hits[1], 1)
+  // 框刚切到第一条右边：不算（要完全包含）。
+  let clipped = annots_in_rect(items, Rect::new(0.0, 0.0, 15.0, 45.0))
+  assert_eq(clipped.length(), 0)
+  // 大框全覆盖，且按历史顺序返回 0,1,2。
+  let all = annots_in_rect(items, Rect::new(-10.0, -10.0, 200.0, 200.0))
+  assert_eq(all.length(), 3)
+  assert_eq(all[2], 2)
+  // 空框：宽或高为 0 都不选。
+  assert_eq(
+    annots_in_rect(items, Rect::new(10.0, 10.0, 10.0, 20.0)).length(),
+    0,
+  )
+  assert_eq(
+    annots_in_rect(items, Rect::new(10.0, 10.0, 20.0, 10.0)).length(),
+    0,
+  )
+  // 反方向拖（右下→左上）由 Rect::new 归一，结果与正向一致。
+  let reversed = annots_in_rect(items, Rect::new(45.0, 45.0, 0.0, 0.0))
+  assert_eq(reversed.length(), 2)
+}
+
+///|
+test "moon-shot 标注：序号清零重排" {
+  let h = History::new()
+  let _ = h.push(Annot::shape(Tool::Rect, 0.0, 0.0, 10.0, 10.0, 0xFF0000, 2.0))
+  let _ = h.push(Annot::badge(5, 100.0, 50.0, 0xE53935))
+  let _ = h.push(
+    Annot::shape(Tool::Ellipse, 20.0, 20.0, 30.0, 30.0, 0x00FF00, 2.0),
+  )
+  let _ = h.push(Annot::badge(9, 200.0, 120.0, 0xE53935))
+  // 重排后：两条序号按历史顺序变 1、2，圆心不动，半径按位数重算。
+  assert_eq(h.renumber_from_zero(), 2)
+  let items = h.items()
+  assert_eq(items[1].label, 1)
+  assert_eq(items[3].label, 2)
+  assert_eq(items[1].x0 + items[1].x1, 200.0)
+  assert_eq(items[3].y0 + items[3].y1, 240.0)
+  assert_eq(items[1].width, badge_radius(1))
+  // 非序号标注一律不动：类型、坐标、编号（0）全保持。
+  assert_eq(items[0].kind, Tool::Rect)
+  assert_eq(items[0].label, 0)
+  assert_eq(items[2].x0, 20.0)
+  // 重排后再盖一个序号，从新最大值 + 1 继续，而不是沿用旧的 9。
+  assert_eq(h.next_number(), 3)
+  // 没有序号时返回 0，且不动任何东西。
+  let empty = History::new()
+  let _ = empty.push(
+    Annot::shape(Tool::Line, 0.0, 0.0, 5.0, 5.0, 0xFF0000, 2.0),
+  )
+  assert_eq(empty.renumber_from_zero(), 0)
+  assert_eq(empty.count(), 1)
+}
+
+///|
+/// 画笔式马赛克（`T458`）：格子由**笔画覆盖**决定，而不是包围盒。
+///
+/// 咬三件事：①只盖笔画附近的格（包围盒中间空白处不盖）；②格子对齐全局网格
+/// （同一笔在任意裁剪下块边界一致）；③同一点重复采样不产生重复格、坐标越界
+/// 的采样点被夹掉而不是抛错。
+test "moon-shot 标注：画笔式马赛克只盖笔画扫过的格" {
+  // 一条水平笔画 y=50，从 x=10 到 x=90，半径 8，块 10：
+  // 覆盖 x∈[2,98] → 格列 0..9；y∈[42,58] → 格行 4..5。
+  let pts : Array[(Double, Double)] = [(10.0, 50.0), (90.0, 50.0)]
+  let cells = mosaic_brush_cells(pts, 8.0, 10, 200, 100)
+  assert_true(cells.length() > 0)
+  let mut min_col = 99
+  let mut max_col = -1
+  let mut min_row = 99
+  let mut max_row = -1
+  for c in cells {
+    let (x, y, w, h) = c
+    assert_true(w > 0 && h > 0)
+    assert_eq(x % 10, 0)
+    assert_eq(y % 10, 0)
+    let col = x / 10
+    let row = y / 10
+    if col < min_col {
+      min_col = col
+    }
+    if col > max_col {
+      max_col = col
+    }
+    if row < min_row {
+      min_row = row
+    }
+    if row > max_row {
+      max_row = row
+    }
+  }
+  assert_eq(min_col, 0)
+  assert_eq(max_col, 9)
+  assert_eq(min_row, 4)
+  assert_eq(max_row, 5)
+  // 笔画没有经过的格（比如 (50,90)）不盖：块表里没有第 9 行的格。
+  for c in cells {
+    assert_true(c.1 / 10 <= 5)
+  }
+  // 重复采样不产生重复格：同一批点重复一遍，格数不变。
+  let twice = mosaic_brush_cells(
+    [(10.0, 50.0), (10.0, 50.0), (90.0, 50.0), (90.0, 50.0)],
+    8.0,
+    10,
+    200,
+    100,
+  )
+  assert_eq(twice.length(), cells.length())
+  // 越界采样点被夹掉：图外的点不产出图外的格。
+  let outside = mosaic_brush_cells(
+    [(-100.0, -100.0), (999.0, 999.0)],
+    8.0,
+    10,
+    50,
+    50,
+  )
+  for c in outside {
+    let (x, y, w, h) = c
+    assert_true(x >= 0 && y >= 0 && x + w <= 50 && y + h <= 50)
+  }
+  // 空输入 / 非法块长 → 空表（不抛错）。
+  assert_eq(mosaic_brush_cells([], 8.0, 10, 100, 100).length(), 0)
+  assert_eq(mosaic_brush_cells(pts, 8.0, 0, 100, 100).length(), 0)
 }

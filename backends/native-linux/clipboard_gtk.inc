@@ -11,6 +11,8 @@
  *        错误码，"打不开"与"空着"对调用方是同一个回答）
  *   写 moonui_native_clipboard_set_text() → 0 成功 / -1 拿不到剪贴板 /
  *        -2 拿住了但没写进去
+ *   写 moonui_native_clipboard_set_png()  → 0 成功 / -1 拿不到剪贴板 /
+ *        -2 拿住了但没写进去（PNG 解不开也算这一档）/ -3 本平台不支持
  *
  * 与 mac（NSPasteboard）和 Windows（OpenClipboard）最大的不同：**GTK4 的剪贴板
  * 读是异步的**。`gdk_clipboard_read_text_async` 交出去之后要等回调，而这份 ABI
@@ -28,7 +30,11 @@
  * 超时按"没有文本"处理，不是当作错误往上报——读路径没有错误通道，往上报也无处
  * 可去；给应用的回答就是"现在读不到文本"。
  *
- * 位图/富文本一律不认（ABI 只有文本这一形）。
+ * 位图写走 GDK 的 `GdkTexture`（`gdk_clipboard_set_texture`，GDK 4.6 起）：
+ * PNG 先经 `gdk_texture_new_from_bytes` 解成纹理再交出去，剪贴板里落的是
+ * `image/png` 目标，与 mac / Windows 那一侧落 PNG / CF_DIB 的语义一致（下游
+ * 应用拿到的都是静态位图）。**读**仍然只有文本——ABI 的读接口返回 bytes，
+ * 没有图/富文本的通道。
  */
 
 #ifndef MOONUI_MOCK_GTK /* 假头（scripts/mock-gtk.h）不带 gdk，见 mock-gtk-check.sh */
@@ -154,4 +160,36 @@ int moonui_native_clipboard_set_text(const char *text, int text_len) {
   g_object_unref(provider);
   g_free(s);
   return ok ? 0 : -2;
+}
+
+/* 图片写剪贴板（`T432`）：PNG → GdkTexture → 剪贴板。
+ *
+ * 纹理解码失败与"拿住了但写不进去"合并报 -2：对调用方来说两者都是"这次没成"，
+ * 分得更细也无人可据。空 bytes 同样是 -2（没有可写的图）。
+ *
+ * `gdk_texture_new_from_bytes` 返回的纹理归我们持有，set_texture 会自己 ref
+ * 一份（GDK 的 setter 一律接管自己的引用），所以交出去之后要自己 unref。 */
+int moonui_native_clipboard_set_png(const char *png, int png_len) {
+  GdkClipboard *cb;
+  GBytes *bytes;
+  GdkTexture *tex;
+  if (png == NULL || png_len <= 0) {
+    return -2;
+  }
+  cb = moonui_gtk_clipboard();
+  if (cb == NULL) {
+    return -1;
+  }
+  bytes = g_bytes_new(png, (gsize)png_len);
+  if (bytes == NULL) {
+    return -2;
+  }
+  tex = gdk_texture_new_from_bytes(bytes, NULL);
+  g_bytes_unref(bytes);
+  if (tex == NULL) {
+    return -2;
+  }
+  gdk_clipboard_set_texture(cb, tex);
+  g_object_unref(tex);
+  return 0;
 }

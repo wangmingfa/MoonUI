@@ -194,6 +194,27 @@ extern "c" fn c_screen_bounds() -> Int64 = "moonui_native_screen_bounds"
 extern "c" fn c_screen_work_area_origin() -> Int64 = "moonui_native_screen_work_area_origin"
 
 ///|
+extern "c" fn c_window_list() -> Bytes = "moonui_native_window_list"
+
+///|
+extern "c" fn c_display_list() -> Bytes = "moonui_native_display_list"
+
+///|
+extern "c" fn c_mouse_global() -> Int64 = "moonui_native_mouse_global"
+
+///|
+extern "c" fn c_window_capture_at(x : Int32, y : Int32) -> Bytes = "moonui_native_window_capture_at"
+
+///|
+extern "c" fn c_screen_capture_display(
+  index : Int32,
+  x : Int32,
+  y : Int32,
+  w : Int32,
+  h : Int32,
+) -> Bytes = "moonui_native_screen_capture_display"
+
+///|
 extern "c" fn c_window_screen_origin(w : Int64) -> Int64 = "moonui_native_window_screen_origin"
 
 ///|
@@ -1084,6 +1105,40 @@ pub fn native_screen_capture(
 }
 
 ///|
+/// 按**显示器**抓屏（`T440`）：`index` 是 `native_display_list` 的顺序，
+/// (x, y, w, h) 是这块屏**自己的**物理像素、原点在该屏左上角。
+///
+/// 和 `native_screen_capture` 的区别：后者用"主屏左上原点的全局物理像素"，
+/// 混合缩放时那块坐标空间不存在（副屏像素矩形会和主屏重叠），点副屏会静默
+/// 截到主屏。按显示器寻址没有这个问题。空 bytes = index 越界 / 平台缺席 /
+/// 抓取失败。
+pub fn native_screen_capture_display(
+  index : Int32,
+  x : Int32,
+  y : Int32,
+  w : Int32,
+  h : Int32,
+) -> Bytes {
+  c_screen_capture_display(index, x, y, w, h)
+}
+
+///|
+/// 光标在**桌面全局逻辑点坐标**里的位置（`T440`）：坐标空间与
+/// `native_display_list` 相同，可直接喂 `display_at` 判"光标在哪块屏"。
+///
+/// 返回 `None` = 本平台读不到（Linux Wayland 诚实缺席）——调用方退回主屏，
+/// 别把"不知道"当成 (0,0)（那会把覆盖窗静默开在主屏左上角）。
+pub fn native_mouse_global() -> (Int32, Int32)? {
+  let (x, y) = unpack2(c_mouse_global())
+  // C 侧哨兵：两半都是 INT32_MIN，表示"不知道"。
+  if x == -2147483647 - 1 && y == -2147483647 - 1 {
+    None
+  } else {
+    Some((x, y))
+  }
+}
+
+///|
 /// 窗口层级：0 普通 / 1 浮动 / 2 屏保级。Linux Wayland 缺席（维持 compositor
 /// 默认），调用不报错——它本来就没有可观测的返回值。
 pub fn native_window_set_level(
@@ -1154,6 +1209,144 @@ pub fn native_window_should_resize(
 }
 
 ///|
+/// 一个显示器（`T440`）。坐标是**逻辑点**、桌面全局坐标、主屏左上原点、
+/// y 向下——与窗口摆位同一套单位（见 adapter.h 的 `moonui_native_display_list`）。
+pub struct DisplayInfo {
+  x : Int32
+  y : Int32
+  w : Int32
+  h : Int32
+  /// 该屏缩放 × 1000（2000 = Retina 2x，1000 = 1x）。
+  scale_pm : Int32
+  /// 1 = 硬件主屏。判断主屏只看这一位，不要假设列表第 0 个（GDK 无主屏概念）。
+  is_main : Int32
+}
+
+///|
+/// 枚举显示器（`T440`）。空数组 = 枚举失败或本平台诚实缺席。
+///
+/// 解析严格：count 为负、或任何一处越界读，都当空数组返回，不半解——半解的
+/// 显示器几何会把覆盖窗铺到错误的位置，比不返回更坏。
+pub fn native_display_list() -> Array[DisplayInfo] {
+  native_display_list_from_bytes(c_display_list())
+}
+
+///|
+/// 从一段字节解出显示器列表（`T440` 的纯解析入口，判据与
+/// `native_display_list` 共用；打包布局见 adapter.h）。不碰 C，可在
+/// `moon test` 里喂自造字节。
+pub fn native_display_list_from_bytes(b : Bytes) -> Array[DisplayInfo] {
+  let out : Array[DisplayInfo] = []
+  let n_total = b.length()
+  if n_total < 4 {
+    return out
+  }
+  let count = rd_i32(b, 0)
+  if count <= 0 {
+    return out
+  }
+  let mut at = 4
+  let mut i = 0
+  while i < count {
+    // 每条固定 24 字节：x/y/w/h/scale_pm/is_main
+    if at + 24 > n_total {
+      return out
+    }
+    let x = rd_i32(b, at)
+    let y = rd_i32(b, at + 4)
+    let w = rd_i32(b, at + 8)
+    let h = rd_i32(b, at + 12)
+    let scale_pm = rd_i32(b, at + 16)
+    let is_main = rd_i32(b, at + 20)
+    at = at + 24
+    out.push(DisplayInfo::{ x, y, w, h, scale_pm, is_main, })
+    i = i + 1
+  }
+  out
+}
+
+///|
+/// 显示器列表的**逻辑包围盒**（`T440`）：覆盖窗要铺满所有屏时用。
+///
+/// 原点 (x, y) 可能是负的（副屏在主屏左边/上边），宽高取到最右/最下边。
+/// 空列表返回 `None`——调用方别把 `(0,0,0,0)` 当成"量到一块零尺寸的屏"。
+/// 负宽高（异常输入）的条目跳过，与 `hit_window` 同一条宽松口径。
+pub fn display_bounds(
+  displays : Array[DisplayInfo],
+) -> (Int32, Int32, Int32, Int32)? {
+  let mut x0 = 0
+  let mut y0 = 0
+  let mut x1 = 0
+  let mut y1 = 0
+  let mut first = true
+  for d in displays {
+    if d.w > 0 && d.h > 0 {
+      if first {
+        x0 = d.x
+        y0 = d.y
+        x1 = d.x + d.w
+        y1 = d.y + d.h
+        first = false
+      } else {
+        if d.x < x0 {
+          x0 = d.x
+        }
+        if d.y < y0 {
+          y0 = d.y
+        }
+        if d.x + d.w > x1 {
+          x1 = d.x + d.w
+        }
+        if d.y + d.h > y1 {
+          y1 = d.y + d.h
+        }
+      }
+    }
+  }
+  if first {
+    None
+  } else {
+    Some((x0, y0, x1 - x0, y1 - y0))
+  }
+}
+
+///|
+/// 命中：给定全局逻辑点，找出它落在哪块屏（`T440`）。
+///
+/// 压线算命中（`<=`，与 `hit_window` 同口径）；负宽高的条目跳过。没有命中
+/// 返回 `None`——点在桌面之外（多屏的包围盒有空隙）是正常状态，不是错误。
+pub fn display_at(
+  displays : Array[DisplayInfo],
+  x : Int32,
+  y : Int32,
+) -> DisplayInfo? {
+  for d in displays {
+    if d.w > 0 && d.h > 0 {
+      if x >= d.x && x < d.x + d.w && y >= d.y && y < d.y + d.h {
+        return Some(d)
+      }
+    }
+  }
+  None
+}
+
+///|
+/// 全部屏缩放是否一致（`T440`）。跨屏拼一张光栅的前提：各屏 scale 相同才能
+/// 用同一个像素坐标系；不一致时调用方不该假装能拼，应当逐屏处理或只取一屏。
+pub fn displays_uniform_scale(displays : Array[DisplayInfo]) -> Bool {
+  if displays.length() == 0 {
+    return false
+  }
+  let first_scale = displays[0].scale_pm
+  for d in displays {
+    if d.scale_pm != first_scale {
+      return false
+    }
+  }
+  true
+}
+
+///|
 /// 窗口当下的 DPI，96 = 100%。C 侧保证不返回 0。
 pub fn native_window_dpi(
   h : @moonui.NativeHandle,
@@ -1190,6 +1383,152 @@ pub fn native_screen_bounds() -> (Int32, Int32) {
 /// 窗口内容坐标"的换算时不能猜固定值（`T432`）。
 pub fn native_screen_work_area_origin() -> (Int32, Int32) {
   unpack2(c_screen_work_area_origin())
+}
+
+///|
+/// 一个可见外部窗口（`T436`）。坐标物理像素、主屏左上原点、y 向下，与
+/// `native_screen_capture` 同一口径——命中出来的矩形可直接当截图选区用。
+pub struct WindowInfo {
+  x : Int32
+  y : Int32
+  w : Int32
+  h : Int32
+  pid : Int32
+  title : String
+}
+
+///|
+/// 把窗口列表换算到**某块显示器的本地物理像素**（`T440`）。
+///
+/// `native_window_list` 报的是全局坐标的物理像素，而它的 scale 是**主屏**的；
+/// 多屏缩放不同时它和所选屏的像素区间不是同一套。换算是三步：全局物理 → 全局
+/// 逻辑（除主屏 scale）→ 减所选屏逻辑原点 → 乘所选屏 scale。单屏时这一趟是
+/// 恒等变换（原点 0、scale 相同），除/乘同一个数不会引入可见误差。
+///
+/// 非正 scale 原样返回（宁可不动，也不要除以 0）。
+pub fn relocate_window_list(
+  wins : Array[WindowInfo],
+  disp_x : Double,
+  disp_y : Double,
+  sys_scale : Double,
+  local_scale : Double,
+) -> Array[WindowInfo] {
+  if sys_scale <= 0.0 || local_scale <= 0.0 {
+    return wins
+  }
+  wins.map(fn(w) {
+    let gx = w.x.to_double() / sys_scale
+    let gy = w.y.to_double() / sys_scale
+    WindowInfo::{
+      x: ((gx - disp_x) * local_scale).round().to_int(),
+      y: ((gy - disp_y) * local_scale).round().to_int(),
+      w: (w.w.to_double() / sys_scale * local_scale).round().to_int(),
+      h: (w.h.to_double() / sys_scale * local_scale).round().to_int(),
+      pid: w.pid,
+      title: w.title,
+    }
+  })
+}
+
+///|
+/// 小端读一个 32 位（打包布局与写端一致，见 `menu_put_str`）。
+fn rd_i32(b : Bytes, at : Int32) -> Int32 {
+  b[at].to_int() |
+  (b[at + 1].to_int() << 8) |
+  (b[at + 2].to_int() << 16) |
+  (b[at + 3].to_int() << 24)
+}
+
+///|
+/// 枚举**当前可见**的外部窗口，按 z 序从前到后（第一个最上层）。
+///
+/// 空数组有三种来源，调用方一视同仁（都当"没有可框选的窗口"）：本平台诚实
+/// 缺席（Linux Wayland）、当前没有任何可见窗、枚举调用失败。为什么不在返回
+/// 值上区分：自动框选是"锦上添花"的悬停功能，缺席时保持手动框选即可，不该
+/// 让它在 Wayland 上弹一个错误。
+///
+/// 解析严格：count 为负、或任何一处越界读，都当空数组返回，不半解——半解的
+/// 数组会把"窗口矩形乱码"喂给选区，比不返回更坏。
+pub fn native_window_list() -> Array[WindowInfo] {
+  native_window_list_from_bytes(c_window_list())
+}
+
+///|
+/// 按点抓**某个窗口自身的内容**（`T438` 窗口截图）：入参是物理像素屏幕坐标
+/// （与 `native_window_list` / `native_screen_capture` 同一坐标系），抓"该点
+/// 命中的最上层外部窗口"整窗，返回 PNG；空 `Bytes` = 没命中 / 平台缺席 /
+/// 抓取失败。与抓屏的区别是**不吃遮挡**（mac / Windows 首路径），Wayland 诚实
+/// 缺席。调用方把空值当"这条不可用"，回落到屏幕抓屏即可。
+pub fn native_window_capture_at(x : Int32, y : Int32) -> Bytes {
+  c_window_capture_at(x, y)
+}
+
+///|
+/// 从一段字节解出窗口列表（`T436` 的纯解析入口，判据与 `native_window_list`
+/// 共用；打包布局见 adapter.h）。不碰 C，可在 `moon test` 里喂自造字节。
+pub fn native_window_list_from_bytes(b : Bytes) -> Array[WindowInfo] {
+  let out : Array[WindowInfo] = []
+  let n_total = b.length()
+  if n_total < 4 {
+    return out
+  }
+  let count = rd_i32(b, 0)
+  if count <= 0 {
+    return out
+  }
+  let mut at = 4
+  let mut i = 0
+  while i < count {
+    // 每条固定 20 字节（x/y/w/h/pid）+ title_len(4) + title
+    if at + 20 > n_total {
+      return out
+    }
+    let x = rd_i32(b, at)
+    let y = rd_i32(b, at + 4)
+    let w = rd_i32(b, at + 8)
+    let h = rd_i32(b, at + 12)
+    let pid = rd_i32(b, at + 16)
+    at = at + 20
+    if at + 4 > n_total {
+      return out
+    }
+    let tl = rd_i32(b, at)
+    at = at + 4
+    if tl < 0 || at + tl > n_total {
+      return out
+    }
+    let title = if tl == 0 {
+      ""
+    } else {
+      @utf8.decode_lossy(Bytes::clamped_view(b, start=at, end=at + tl))
+    }
+    at = at + tl
+    out.push(WindowInfo::{ x, y, w, h, pid, title, })
+    i = i + 1
+  }
+  out
+}
+
+///|
+/// 命中：在给定的窗口列表里找**最上层**包含 (x, y) 的那个（`T436`）。
+///
+/// 约定：`list` 已按 z 序从前到后（`native_window_list` 的输出就是），所以
+/// 从头扫，第一个包含点的即最上层——嵌套窗口（对话框压在父窗上）自然取到
+/// 对话框。压线算命中（`<=`），与 `Rect::contains` 对矩形的口径一致；负宽
+/// 高（异常输入）不命中。空列表返回 `None`。
+pub fn hit_window(
+  list : Array[WindowInfo],
+  x : Int32,
+  y : Int32,
+) -> WindowInfo? {
+  for wi in list {
+    if wi.w > 0 && wi.h > 0 {
+      if x >= wi.x && x < wi.x + wi.w && y >= wi.y && y < wi.y + wi.h {
+        return Some(wi)
+      }
+    }
+  }
+  None
 }
 
 ///|
@@ -1936,6 +2275,10 @@ extern "c" fn c_clipboard_text() -> Bytes = "moonui_native_clipboard_text"
 extern "c" fn c_clipboard_set_text(text : Bytes, text_len : Int32) -> Int32 = "moonui_native_clipboard_set_text"
 
 ///|
+#borrow(png)
+extern "c" fn c_clipboard_set_png(png : Bytes, png_len : Int32) -> Int32 = "moonui_native_clipboard_set_png"
+
+///|
 #borrow(title, text)
 extern "c" fn c_dialog_message(
   title : Bytes,
@@ -2132,6 +2475,33 @@ pub fn native_clipboard_set_text(text : String) -> Unit raise @moonui.UiError {
     "剪贴板打不开，可能有别的进程正占着它",
     "剪贴板拿住了但没写进去",
   )
+}
+
+///|
+/// 写图片剪贴板（`T432`）：PNG 字节进系统剪贴板，下游应用粘出来就是这张图。
+///
+/// 为什么收 PNG 而不是收位图：三平台的落点各不相同（mac 是
+/// `NSPasteboardTypePNG`、Windows 转 CF_DIB、Linux 交 `GdkTexture`），
+/// 但它们共同的上游都是这份 PNG；壳侧从抓屏到标注本来就一路是 PNG，收
+/// 这个形状不需要再定义一套中间位图。
+///
+/// 失败码分三档：`-1` 拿不到剪贴板、`-2` 拿住了没写进去（PNG 解不开也归这
+/// 一档——对调用方都是"这次没成"）、`-3` 本平台没接。`-3` 单独成档是为了
+/// 别让"平台不支持"伪装成一次偶发失败。
+pub fn native_clipboard_set_png(png : Bytes) -> Unit raise @moonui.UiError {
+  let rc = c_clipboard_set_png(png, png.length())
+  if rc == 0 {
+    return
+  }
+  if rc == -1 {
+    raise @moonui.OperationFailed(
+      "剪贴板打不开，可能有别的进程正占着它",
+    )
+  } else if rc == -3 {
+    raise @moonui.OperationFailed("这个平台的图片剪贴板还没接")
+  } else {
+    raise @moonui.OperationFailed("剪贴板拿住了但图没写进去")
+  }
 }
 
 ///|

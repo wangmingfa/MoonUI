@@ -254,6 +254,40 @@ test "moon-shot 几何：Enter 没选区就存整屏" {
 }
 
 ///|
+/// 什么时候保存该走"抓窗口自身内容"（`T438`）：自动命中 + 抓屏底图 + 零标注。
+///
+/// 咬的是三个条件里少写一个的版本：①没判 `auto` 会把**手拖的矩形**当成窗口
+/// （那个矩形与任何窗口都不对应，抓出来是"光标所在的那只窗"，不是用户框的）；
+/// ②没判 `from_capture` 会在换过底图的图上抓屏幕上的窗（抓的不是用户看到的那
+/// 张图）；③没判标注数会把标注丢掉（标注坐标是屏幕逻辑坐标，套进窗口图要平移，
+/// 这版没做）。三条都有真跑读数兜着：`MOON_SHOT_DEMO_HOVER` 命中窗口后
+/// `saved(window)`；带 `MOON_SHOT_DEMO_ANNOT=1` 则退回 `saved(baked)`。
+test "moon-shot 几何：抓窗口内容的三个前提缺一不可" {
+  assert_true(use_window_capture(true, true, 0))
+  assert_false(use_window_capture(false, true, 0))
+  assert_false(use_window_capture(true, false, 0))
+  assert_false(use_window_capture(true, true, 1))
+}
+
+///|
+/// 换底图后的换算系数：`iw / 视口宽`，退化输入退回 1.0。
+///
+/// 咬的是"沿用抓屏 scale"那种写法：抓屏图与屏幕同尺寸，系数看着永远是屏幕
+/// 倍率；一旦打开一张 1024 宽的图（视口 2560 逻辑宽），正确系数是 0.4，
+/// 用屏幕倍率 2.0 会把选区算到 5 倍远的地方——真跑时落盘的是整屏而不是裁块。
+/// 真机判据见 `MOON_SHOT_DEMO_OPEN` + `MOON_SHOT_AUTOSAVE_MS`（1024×516 的图
+/// 摆 40% 选区，落盘 409×230，逐像素与源图对应块相同）。
+test "moon-shot 几何：换底图后系数跟图走，不是屏幕倍率" {
+  assert_true(near(fit_scale(1024, 2560.0), 0.4))
+  assert_true(near(fit_scale(5120, 2560.0), 2.0))
+  // 等比：竖向系数相同（Contain 不拉伸）
+  assert_true(near(fit_scale(516, 1290.0), 0.4))
+  // 退化输入不炸也不除零
+  assert_true(near(fit_scale(0, 2560.0), 1.0))
+  assert_true(near(fit_scale(1024, 0.0), 1.0))
+}
+
+///|
 /// 放大镜落点：右下为常态，贴上/贴右要翻到左上，翻不过去就夹回视口。
 /// 咬的是"只判断了一次越界"（右翻之后没再判下）与"翻到负坐标"（画到看不见
 /// 的地方，用户以为取色坏了）。
@@ -278,4 +312,321 @@ test "moon-shot 几何：放大镜方块贴着光标走，越界就翻边" {
   let (x5, y5) = magnifier_origin(50.0, 40.0, box, 100.0, 90.0)
   assert_true(near(x5, 0.0))
   assert_true(near(y5, 0.0))
+}
+
+///|
+/// 合成一条窗口记录的打包字节（与 adapter.h 的 `moonui_native_window_list`
+/// 布局逐字节同形）：x/y/w/h/pid 小端 + title_len + title。
+fn pack_window(
+  buf : @buffer.Buffer,
+  x : Int32,
+  y : Int32,
+  w : Int32,
+  h : Int32,
+  pid : Int32,
+  title : String,
+) -> Unit {
+  buf.write_int_le(x)
+  buf.write_int_le(y)
+  buf.write_int_le(w)
+  buf.write_int_le(h)
+  buf.write_int_le(pid)
+  let t = @utf8.encode(title)
+  buf.write_int_le(t.length())
+  buf.write_bytesview(t)
+}
+
+///|
+/// 拼一份窗口列表字节包（`count` 头 + 若干条）。
+fn pack_window_list(
+  wins : Array[(Int32, Int32, Int32, Int32, Int32, String)],
+) -> Bytes {
+  let buf = @buffer.Buffer()
+  buf.write_int_le(wins.length())
+  for (x, y, w, h, pid, title) in wins {
+    pack_window(buf, x, y, w, h, pid, title)
+  }
+  buf.to_bytes()
+}
+
+///|
+/// `hit_window`：z 序最上层的包含矩形胜出——两条框中点落在两者交集里，必须
+/// 取列表靠前的那个（打包已排好 z 序）。咬的是"从后往前扫"或"取最后一个"。
+test "hit_window 取 z 序最上层" {
+  let wins = @native-common.native_window_list_from_bytes(
+    pack_window_list([
+      (100, 100, 200, 200, 11, "top"),
+      (0, 0, 800, 600, 22, "bottom"),
+    ]),
+  )
+  assert_eq(wins.length(), 2)
+  match @native-common.hit_window(wins, 150, 150) {
+    Some(wi) => assert_eq(wi.title, "top")
+    None => fail("应命中 top")
+  }
+}
+
+///|
+/// 压线算命中（与 `Rect::contains` 同口径）：点在左上角与右下角内侧一格都命中，
+/// 右下角**外**一格不命中。负控制：把 `<=`/`<` 写错任一格就红。
+test "hit_window 边界压线" {
+  let wins = @native-common.native_window_list_from_bytes(
+    pack_window_list([(10, 20, 100, 50, 1, "w")]),
+  )
+  assert_true(@native-common.hit_window(wins, 10, 20) is Some(_))
+  assert_true(@native-common.hit_window(wins, 109, 69) is Some(_))
+  assert_true(@native-common.hit_window(wins, 110, 69) is None)
+  assert_true(@native-common.hit_window(wins, 109, 70) is None)
+}
+
+///|
+/// 空列表不命中；零/负宽高的窗不命中（异常输入不能当成整块屏）。
+test "hit_window 空列表与退化矩形" {
+  let empty : Array[@native-common.WindowInfo] = []
+  assert_true(@native-common.hit_window(empty, 0, 0) is None)
+  let degenerate = @native-common.native_window_list_from_bytes(
+    pack_window_list([(0, 0, 0, 0, 1, "z")]),
+  )
+  assert_true(@native-common.hit_window(degenerate, 0, 0) is None)
+}
+
+///|
+/// 解析：字段逐条对、标题 UTF-8 正确往返、count 头与条数一致。咬的是
+/// 小端读错位或 title_len 没跳过。
+test "window_list 字节包解析" {
+  let wins = @native-common.native_window_list_from_bytes(
+    pack_window_list([(5, 6, 7, 8, 42, "你好"), (-3, -4, 10, 20, 0, "")]),
+  )
+  assert_eq(wins.length(), 2)
+  let a = wins[0]
+  assert_eq(a.x, 5)
+  assert_eq(a.y, 6)
+  assert_eq(a.w, 7)
+  assert_eq(a.h, 8)
+  assert_eq(a.pid, 42)
+  assert_eq(a.title, "你好")
+  let b = wins[1]
+  assert_eq(b.x, -3)
+  assert_eq(b.title, "")
+}
+
+///|
+/// 截断的字节包当空返回，不半解（半解会把乱码矩形喂给选区）。
+/// 负控制：去掉 `at + 20 > n_total` 那道越界检查，这条会读到缓冲区外而崩。
+test "window_list 截断返回空" {
+  let full = pack_window_list([(1, 2, 3, 4, 5, "abc")])
+  // 砍掉最后 3 字节（标题不完整）
+  let cut = Bytes::clamped_view(full, start=0, end=full.length() - 3)
+  let wins = @native-common.native_window_list_from_bytes(cut.to_owned())
+  assert_eq(wins.length(), 0)
+}
+
+///|
+/// 拼一份显示器字节包（`T440`，布局与 adapter.h 的
+/// `moonui_native_display_list` 逐字节同形）：count 头 + 若干条
+/// x/y/w/h/scale_pm/is_main。
+fn pack_display_list(
+  mons : Array[(Int32, Int32, Int32, Int32, Int32, Int32)],
+) -> Bytes {
+  let buf = @buffer.Buffer()
+  buf.write_int_le(mons.length())
+  for (x, y, w, h, spm, main) in mons {
+    buf.write_int_le(x)
+    buf.write_int_le(y)
+    buf.write_int_le(w)
+    buf.write_int_le(h)
+    buf.write_int_le(spm)
+    buf.write_int_le(main)
+  }
+  buf.to_bytes()
+}
+
+///|
+/// 解析：字段逐条对，负原点照实读回来（副屏在主屏左边时 x 为负）。
+/// 咬的是 scale_pm / is_main 读错位。
+test "display_list 字节包解析" {
+  let mons = @native-common.native_display_list_from_bytes(
+    pack_display_list([
+      (0, 0, 2560, 1440, 2000, 1),
+      (2560, 0, 2560, 1440, 1000, 0),
+    ]),
+  )
+  assert_eq(mons.length(), 2)
+  assert_eq(mons[0].x, 0)
+  assert_eq(mons[0].w, 2560)
+  assert_eq(mons[0].scale_pm, 2000)
+  assert_eq(mons[0].is_main, 1)
+  assert_eq(mons[1].x, 2560)
+  assert_eq(mons[1].scale_pm, 1000)
+  assert_eq(mons[1].is_main, 0)
+  // 负原点（副屏挂在左侧）：不能夹成 0。
+  let left = @native-common.native_display_list_from_bytes(
+    pack_display_list([
+      (0, 0, 1920, 1080, 1000, 1),
+      (-1920, 0, 1920, 1080, 1000, 0),
+    ]),
+  )
+  assert_eq(left[1].x, -1920)
+}
+
+///|
+/// 截断当空返回，不半解（半解的显示器几何会把覆盖窗铺到错的位置）。
+/// 负控制：去掉 `at + 24 > n_total` 那道越界检查，这条会读到缓冲区外。
+test "display_list 截断返回空" {
+  let full = pack_display_list([(0, 0, 100, 100, 1000, 1)])
+  let cut = Bytes::clamped_view(full, start=0, end=full.length() - 1)
+  let mons = @native-common.native_display_list_from_bytes(cut.to_owned())
+  assert_eq(mons.length(), 0)
+}
+
+///|
+/// 包围盒：跨屏铺满要用它，负原点必须算进左上边界。
+/// 负控制：把 `min`/`max` 写反，断言当场红。
+test "display_bounds 跨屏包围盒" {
+  let mons = @native-common.native_display_list_from_bytes(
+    pack_display_list([
+      (0, 0, 2560, 1440, 2000, 1),
+      (2560, -200, 1920, 1080, 1000, 0),
+    ]),
+  )
+  match @native-common.display_bounds(mons) {
+    Some((x, y, w, h)) => {
+      assert_eq(x, 0)
+      assert_eq(y, -200)
+      assert_eq(w, 4480)
+      assert_eq(h, 1640)
+    }
+    None => fail("应算出包围盒")
+  }
+  let empty : Array[@native-common.DisplayInfo] = []
+  assert_true(@native-common.display_bounds(empty) is None)
+}
+
+///|
+/// `display_at`：压线算命中，空格隙（多屏包围盒里的缝）返回 None。
+test "display_at 命中与空隙" {
+  let mons = @native-common.native_display_list_from_bytes(
+    pack_display_list([
+      (0, 0, 1920, 1080, 1000, 1),
+      (1920, 200, 1280, 1024, 1000, 0),
+    ]),
+  )
+  assert_true(@native-common.display_at(mons, 0, 0) is Some(_))
+  assert_true(@native-common.display_at(mons, 1919, 1079) is Some(_))
+  assert_true(@native-common.display_at(mons, 1920, 200) is Some(_))
+  // 副屏上方的缝（y=100 在 x=2000 那块没有屏）。
+  assert_true(@native-common.display_at(mons, 2000, 100) is None)
+  assert_true(@native-common.display_at(mons, 3200, 200) is None)
+}
+
+///|
+/// 缩放一致性：跨屏拼光栅的前提。混合 DPI（2000 + 1000）必须报 false——
+/// 这条是"别假装能拼"的判据，不是锦上添花。
+test "displays_uniform_scale 混合 DPI 报 false" {
+  let mixed = @native-common.native_display_list_from_bytes(
+    pack_display_list([
+      (0, 0, 2560, 1440, 2000, 1),
+      (2560, 0, 2560, 1440, 1000, 0),
+    ]),
+  )
+  assert_true(!@native-common.displays_uniform_scale(mixed))
+  let same = @native-common.native_display_list_from_bytes(
+    pack_display_list([
+      (0, 0, 1920, 1080, 1000, 1),
+      (1920, 0, 1920, 1080, 1000, 0),
+    ]),
+  )
+  assert_true(@native-common.displays_uniform_scale(same))
+  let empty : Array[@native-common.DisplayInfo] = []
+  assert_true(!@native-common.displays_uniform_scale(empty))
+}
+
+///|
+/// `pick_display`（`T440`）：光标所在屏 > 主屏 > 第一块；空列表返回 None。
+/// 负控制：把光标命中那段删掉，第二条会挑主屏（0），断言红。
+test "pick_display 光标优先，其次主屏" {
+  let mons = @native-common.native_display_list_from_bytes(
+    pack_display_list([
+      (0, 0, 1920, 1080, 1000, 1),
+      (1920, 0, 2560, 1440, 2000, 0),
+    ]),
+  )
+  // 光标在副屏：挑第 1 块（不是主屏）。
+  match pick_display(mons, Some((2500, 700))) {
+    Some(i) => assert_eq(i, 1)
+    None => fail("应挑到副屏")
+  }
+  // 光标在主屏。
+  match pick_display(mons, Some((10, 10))) {
+    Some(i) => assert_eq(i, 0)
+    None => fail("应挑到主屏")
+  }
+  // 光标在屏外 / 读不到：退回主屏（is_main=1），不是"第一块"碰巧。
+  match pick_display(mons, None) {
+    Some(i) => assert_eq(i, 0)
+    None => fail("应退回主屏")
+  }
+  // 主屏不在第 0 位时仍按 is_main 挑。
+  let flipped = @native-common.native_display_list_from_bytes(
+    pack_display_list([
+      (1920, 0, 2560, 1440, 2000, 0),
+      (0, 0, 1920, 1080, 1000, 1),
+    ]),
+  )
+  match pick_display(flipped, Some((5000, 5000))) {
+    Some(i) => assert_eq(i, 1)
+    None => fail("应挑到 is_main 那块")
+  }
+  let empty : Array[@native-common.DisplayInfo] = []
+  assert_true(pick_display(empty, None) is None)
+}
+
+///|
+/// 显示器物理像素尺寸 = 逻辑点 × scale_pm/1000（四舍五入）。
+test "display_px_wide/high 按 scale_pm 换算" {
+  let mons = @native-common.native_display_list_from_bytes(
+    pack_display_list([
+      (0, 0, 2560, 1440, 2000, 1),
+      (2560, 0, 1920, 1080, 1000, 0),
+    ]),
+  )
+  assert_eq(display_px_wide(mons[0]), 5120)
+  assert_eq(display_px_high(mons[0]), 2880)
+  assert_eq(display_px_wide(mons[1]), 1920)
+  assert_eq(display_px_high(mons[1]), 1080)
+}
+
+///|
+/// `region_display_px`（`T440`）：×scale、负起点裁掉、贴边夹进屏、反向/出屏
+/// 返回全零（= 没得抓，调用方据此别调抓屏）。
+test "region_display_px 夹进屏、出屏返回零" {
+  // 正常选区：逻辑 100,50 200×100 @2x。
+  assert_eq(
+    region_display_px(Rect::new(100.0, 50.0, 300.0, 150.0), 2.0, 2560, 1440),
+    (200, 100, 400, 200),
+  )
+  // 负起点（拖出屏左上）：裁成从 0 开始，宽高同步缩（100×100 点 → 200×200 像素，
+  // 左边削 20、上边削 40）。
+  assert_eq(
+    region_display_px(Rect::new(-10.0, -20.0, 90.0, 80.0), 2.0, 1000, 1000),
+    (0, 0, 180, 160),
+  )
+  // 贴右边：宽夹到屏内。
+  assert_eq(
+    region_display_px(Rect::new(480.0, 10.0, 520.0, 60.0), 1.0, 500, 1000),
+    (480, 10, 20, 50),
+  )
+  // 完全出屏 / 零尺寸 / 非法 scale：全零。
+  assert_eq(
+    region_display_px(Rect::new(600.0, 0.0, 700.0, 10.0), 1.0, 500, 1000),
+    (0, 0, 0, 0),
+  )
+  assert_eq(
+    region_display_px(Rect::new(10.0, 10.0, 10.0, 10.0), 1.0, 500, 1000),
+    (0, 0, 0, 0),
+  )
+  assert_eq(
+    region_display_px(Rect::new(10.0, 10.0, 50.0, 50.0), 0.0, 500, 500),
+    (0, 0, 0, 0),
+  )
 }

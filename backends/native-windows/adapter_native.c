@@ -1793,6 +1793,405 @@ int64_t moonui_native_screen_work_area_origin(void) {
                       mi.rcWork.top - mi.rcMonitor.top);
 }
 
+/* 显示器枚举（`T440`）：布局见 adapter.h 的 `moonui_native_display_list` 段注。
+ *
+ * 一次 EnumDisplayMonitors 两遍：先数、再填（与 window_list 同一形状）。
+ * rcMonitor 在 per-monitor DPI aware 进程里是物理像素；要换成"点"得除以
+ * **这块屏自己的** 有效 DPI。`GetDpiForMonitor`（shcore）是 Win 8.1 起的，
+ * 按名字取（与 `moonui_native_dpi_of` 同一条理由：静态导入会让老系统加载
+ * 不了）；取不到退回进程系统 DPI。
+ *
+ * 已知边界（写清楚不装作没有）：Windows 的虚拟桌面坐标是**物理像素连续**的
+ * 空间，而各屏 DPI 不同时，逐屏折成点之后这个点空间可能出现空隙/重叠——
+ * 这是坐标系的性质（与 mac 那边点空间天然连续不同），调用方在混合 DPI 下
+ * 应先看 `scale_pm` 是否一致（`displays_uniform_scale`），不一致就别假设
+ * "各屏点矩形首尾相接"。 */
+typedef struct {
+  int32_t *out; /* 指向输出缓冲的第 (4 + 24*i) 字节 */
+  UINT dpi_system;
+} MoonuiDisplayListCtx;
+
+static BOOL CALLBACK moonui_native_display_list_cb(HMONITOR mon, HDC hdc,
+                                                   LPRECT r, LPARAM lp) {
+  MoonuiDisplayListCtx *ctx = (MoonuiDisplayListCtx *)(uintptr_t)lp;
+  MONITORINFOEXW mi;
+  UINT dpi;
+  int32_t *p;
+  (void)hdc;
+  (void)r;
+  mi.cbSize = sizeof(MONITORINFOEXW);
+  if (GetMonitorInfoW(mon, (MONITORINFO *)&mi) == 0) {
+    return TRUE;
+  }
+  dpi = ctx->dpi_system;
+  {
+    HMODULE shcore = LoadLibraryW(L"shcore.dll");
+    if (shcore != 0) {
+      HRESULT(WINAPI * get_dpi_for_monitor)(HMONITOR, int, UINT *, UINT *);
+      get_dpi_for_monitor = (HRESULT(WINAPI *)(HMONITOR, int, UINT *, UINT *))
+          GetProcAddress(shcore, "GetDpiForMonitor");
+      if (get_dpi_for_monitor != 0) {
+        UINT dx = 0, dy = 0;
+        /* MDT_EFFECTIVE_DPI = 0 */
+        if (SUCCEEDED(get_dpi_for_monitor(mon, 0, &dx, &dy)) && dx != 0) {
+          dpi = dx;
+        }
+      }
+      FreeLibrary(shcore);
+    }
+  }
+  if (dpi == 0) {
+    dpi = 96;
+  }
+  p = ctx->out;
+  p[0] = (int32_t)((LONGLONG)mi.rcMonitor.left * 96 / (LONGLONG)dpi);
+  p[1] = (int32_t)((LONGLONG)mi.rcMonitor.top * 96 / (LONGLONG)dpi);
+  p[2] = (int32_t)((LONGLONG)(mi.rcMonitor.right - mi.rcMonitor.left) * 96 /
+                  (LONGLONG)dpi);
+  p[3] = (int32_t)((LONGLONG)(mi.rcMonitor.bottom - mi.rcMonitor.top) * 96 /
+                  (LONGLONG)dpi);
+  p[4] = (int32_t)((LONGLONG)dpi * 1000 / 96);
+  p[5] = (mi.dwFlags & MONITORINFOF_PRIMARY) != 0 ? 1 : 0;
+  ctx->out += 6;
+  return TRUE;
+}
+
+static BOOL CALLBACK moonui_native_display_count_cb(HMONITOR mon, HDC hdc,
+                                                    LPRECT r, LPARAM lp) {
+  (void)mon;
+  (void)hdc;
+  (void)r;
+  (*(int *)(uintptr_t)lp) += 1;
+  return TRUE;
+}
+
+moonbit_bytes_t moonui_native_display_list(void) {
+  int count = 0;
+  moonbit_bytes_t packed;
+  MoonuiDisplayListCtx ctx;
+  TRACE("display_list");
+  if (EnumDisplayMonitors(0, 0, moonui_native_display_count_cb,
+                          (LPARAM)(uintptr_t)&count) == 0 ||
+      count <= 0) {
+    return moonbit_make_bytes(0, 0);
+  }
+  /* 每条 24 字节定长、无标题：4 字节头 + 6 × int32。 */
+  packed = moonbit_make_bytes(4 + count * 24, 0);
+  {
+    int32_t n32 = (int32_t)count;
+    packed[0] = (uint8_t)(n32 & 0xFF);
+    packed[1] = (uint8_t)((n32 >> 8) & 0xFF);
+    packed[2] = (uint8_t)((n32 >> 16) & 0xFF);
+    packed[3] = (uint8_t)((n32 >> 24) & 0xFF);
+  }
+  ctx.out = (int32_t *)(void *)(packed + 4);
+  ctx.dpi_system = (UINT)moonui_native_system_dpi();
+  EnumDisplayMonitors(0, 0, moonui_native_display_list_cb,
+                      (LPARAM)(uintptr_t)&ctx);
+  return packed;
+}
+
+/* 可见外部窗口枚举（`T436`，声明/口径见 adapter.h 的 `moonui_native_window_list`
+ * 段注）。Win32 的 z 序由 EnumWindows 保证：它按**从上到下**（最前在前）回调，
+ * 正好对上 ABI 要的"第一个是最上层"。
+ *
+ * 过滤：IsWindowVisible + 非工具窗（WS_EX_TOOLWINDOW）+ 尺寸为正 + 不是本进程
+ * 的窗（自己那张覆盖窗必须滤掉，与 mac 同理）。**没接 DWM 的 cloaked 过滤**：
+ * 那要 include dwmapi.h + 链 dwmapi.lib，本机 mingw 没配这套头；UWP 幽灵窗
+ * 可能以陈旧矩形出现一次，真机补（见 TODO「判据下沉到 Windows 真机」）。
+ *
+ * 坐标：GetWindowRect 是虚拟屏幕绝对坐标（多屏时副屏原点可能为负），物理像素
+ * （DPI 感知进程下 Win32 的坐标本来就是物理像素）。与 `screen_capture` 的
+ * 原点（主屏左上、y 向下）在主屏上一致；副屏见 mac 侧同样那条边界。
+ *
+ * 编码与 mac 侧逐字节同形：先 EnumWindows 数合格条数（collect=0），再第二遍
+ * 填（collect=1）。两次遍历同一份过滤逻辑（回调里只分 collect 与否）。 */
+typedef struct {
+  RECT r;
+  int32_t pid;
+  char title[512];
+  int title_len;
+} MoonuiWindowListEntry;
+
+/* lp 高 32 位是"本次收集到第几条"的游标（collect=1 时推进），低 1 位 collect。 */
+typedef struct {
+  MoonuiWindowListEntry *entries; /* collect=1 时的目标缓冲 */
+  int count;                       /* collect=0 时累加合格条数 */
+} MoonuiWindowListCtx;
+
+/* 按点抓窗口自身内容（`T438`，声明与口径见 adapter.h）。过滤条件必须与
+ * `moonui_native_window_list_enum` 完全一致：悬停框到的那只窗与这里拍到的
+ * 必须是同一只，否则用户看到「窗口：A」却保存了 B。
+ *
+ * 抓取用 `PrintWindow(PW_RENDERFULLCONTENT)`：它让窗口自己按 WM_PRINT 画一份
+ * ——DWM 合成窗口（含大部分 UWP/浏览器）靠这个 flag 也能在**被遮挡**时拿到
+ * 自己。老系统/不响应 WM_PRINT 的窗返回 0，退 `GetWindowDC` + `BitBlt`：这条
+ * 拿的是屏幕上那块像素（被遮挡就是遮挡物），与抓屏同一口径，属已知边界。
+ *
+ * 编码：复用抓屏那条 GDI+ PNG（`GdipCreateBitmapFromHBITMAP` +
+ * `GdipSaveImageToStream`），不另写一套。 */
+typedef struct {
+  int32_t x, y;
+  HWND hit;
+} MoonuiWindowHitCtx;
+
+/* GDI+ 的懒启动与就绪标志定义在文件后段（画布那节）。这里在窗口枚举旁边，
+ * 用前先声明；`static int x;` 与后面的 `static int x = 0;` 是 C 的暂定定义，
+ * 合法且链接到同一个对象。 */
+static void moonui_native_ensure_gdiplus(void);
+static int moonui_native_gdiplus_ready;
+
+static BOOL moonui_native_window_capture_enum(HWND hwnd, LPARAM lp) {
+  MoonuiWindowHitCtx *ctx = (MoonuiWindowHitCtx *)lp;
+  DWORD pid = 0;
+  RECT r;
+  LONG exstyle;
+  if (!IsWindowVisible(hwnd)) {
+    return TRUE;
+  }
+  GetWindowThreadProcessId(hwnd, &pid);
+  if (pid == GetCurrentProcessId()) {
+    return TRUE;
+  }
+  exstyle = GetWindowLongW(hwnd, GWL_EXSTYLE);
+  if ((exstyle & WS_EX_TOOLWINDOW) != 0) {
+    return TRUE;
+  }
+  if (GetWindowRect(hwnd, &r) == 0) {
+    return TRUE;
+  }
+  if (r.right - r.left <= 0 || r.bottom - r.top <= 0) {
+    return TRUE;
+  }
+  if (ctx->x >= r.left && ctx->x < r.right && ctx->y >= r.top &&
+      ctx->y < r.bottom) {
+    ctx->hit = hwnd;
+    return FALSE; /* EnumWindows 按 z 序从上到下，第一个命中的就是最上层 */
+  }
+  return TRUE;
+}
+
+moonbit_bytes_t moonui_native_window_capture_at(int x, int y) {
+  MoonuiWindowHitCtx ctx;
+  HWND hwnd;
+  RECT r;
+  int w, h;
+  HDC src;
+  HDC mem;
+  HBITMAP bmp;
+  HBITMAP old;
+  BOOL drawn;
+  GpBitmap *gpbmp = 0;
+  IStream *stream = 0;
+  HGLOBAL hg;
+  SIZE_T len;
+  void *raw;
+  moonbit_bytes_t out = moonbit_make_bytes(0, 0);
+  CLSID png_clsid = {
+      0x557CF406, 0x1A04, 0x11D3, {0x9A, 0x73, 0x00, 0x00, 0xF8, 0x1E, 0xF3, 0x2E}};
+  TRACE("window_capture_at");
+  ctx.x = x;
+  ctx.y = y;
+  ctx.hit = 0;
+  EnumWindows(moonui_native_window_capture_enum, (LPARAM)&ctx);
+  hwnd = ctx.hit;
+  if (hwnd == 0) {
+    return out;
+  }
+  if (GetWindowRect(hwnd, &r) == 0) {
+    return out;
+  }
+  w = r.right - r.left;
+  h = r.bottom - r.top;
+  if (w <= 0 || h <= 0) {
+    return out;
+  }
+  moonui_native_ensure_gdiplus();
+  if (!moonui_native_gdiplus_ready) {
+    return out;
+  }
+  src = GetWindowDC(hwnd);
+  if (src == NULL) {
+    return out;
+  }
+  mem = CreateCompatibleDC(src);
+  bmp = CreateCompatibleBitmap(src, w, h);
+  if (mem == NULL || bmp == NULL) {
+    if (bmp != NULL) {
+      DeleteObject(bmp);
+    }
+    if (mem != NULL) {
+      DeleteDC(mem);
+    }
+    ReleaseDC(hwnd, src);
+    return out;
+  }
+  old = (HBITMAP)SelectObject(mem, bmp);
+  /* PrintWindow 的目标是窗口 DC 的**兼容 DC**，HDC 从 GetWindowDC 来即可。 */
+  drawn = PrintWindow(hwnd, mem, PW_RENDERFULLCONTENT);
+  if (!drawn) {
+    drawn = BitBlt(mem, 0, 0, w, h, src, 0, 0, SRCCOPY);
+  }
+  SelectObject(mem, old);
+  DeleteDC(mem);
+  ReleaseDC(hwnd, src);
+  if (!drawn) {
+    DeleteObject(bmp);
+    return out;
+  }
+  if (FAILED(CreateStreamOnHGlobal(NULL, TRUE, &stream))) {
+    DeleteObject(bmp);
+    return out;
+  }
+  if (GdipCreateBitmapFromHBITMAP(bmp, NULL, &gpbmp) != MOONUI_GDIP_OK) {
+    stream->lpVtbl->Release(stream);
+    DeleteObject(bmp);
+    return out;
+  }
+  DeleteObject(bmp);
+  if (GdipSaveImageToStream((GpImage *)gpbmp, stream, &png_clsid, NULL) ==
+      MOONUI_GDIP_OK) {
+    STATSTG stg;
+    memset(&stg, 0, sizeof(stg));
+    len = 0;
+    if (stream->lpVtbl->Stat(stream, &stg, STATFLAG_NONAME) == S_OK) {
+      len = (SIZE_T)stg.cbSize.QuadPart;
+    }
+    hg = NULL;
+    GetHGlobalFromStream(stream, &hg);
+    if (hg != NULL && len > 0) {
+      raw = GlobalLock(hg);
+      if (raw != 0) {
+        out = moonbit_make_bytes((int)len, 0);
+        memcpy(out, raw, (size_t)len);
+      }
+      GlobalUnlock(hg);
+    }
+  }
+  GdipDisposeImage((GpImage *)gpbmp);
+  stream->lpVtbl->Release(stream);
+  return out;
+}
+
+static BOOL moonui_native_window_list_enum(HWND hwnd, LPARAM lp) {
+  MoonuiWindowListCtx *ctx = (MoonuiWindowListCtx *)lp;
+  DWORD pid = 0;
+  RECT r;
+  LONG exstyle;
+  if (!IsWindowVisible(hwnd)) {
+    return TRUE;
+  }
+  GetWindowThreadProcessId(hwnd, &pid);
+  if (pid == GetCurrentProcessId()) {
+    return TRUE;
+  }
+  /* 工具窗（WS_EX_TOOLWINDOW：浮动调色板、部分托盘气泡）不算"用户想框选的
+   * 应用窗"，滤掉。这是本机没有 DWM 头时能做的最接近 cloaked 过滤的近似：
+   * UWP 的"幽灵窗"仍可能以陈旧矩形出现一次，真机再补 DwmGetWindowAttribute
+   * （要接 dwmapi.lib，见已知边界）。 */
+  exstyle = GetWindowLongW(hwnd, GWL_EXSTYLE);
+  if ((exstyle & WS_EX_TOOLWINDOW) != 0) {
+    return TRUE;
+  }
+  if (GetWindowRect(hwnd, &r) == 0) {
+    return TRUE;
+  }
+  if (r.right - r.left <= 0 || r.bottom - r.top <= 0) {
+    return TRUE;
+  }
+  if (ctx->entries == 0) {
+    ctx->count += 1;
+    return TRUE;
+  }
+  {
+    MoonuiWindowListEntry *e = &ctx->entries[ctx->count];
+    e->r = r;
+    e->pid = (int32_t)pid;
+    e->title_len = 0;
+    {
+      wchar_t wbuf[512];
+      int wn = GetWindowTextW(hwnd, wbuf, 512);
+      if (wn > 0) {
+        int utf8_len = WideCharToMultiByte(CP_UTF8, 0, wbuf, wn, e->title, 512,
+                                           NULL, NULL);
+        if (utf8_len > 0) {
+          e->title_len = utf8_len;
+        }
+      }
+    }
+    ctx->count += 1;
+  }
+  return TRUE;
+}
+
+moonbit_bytes_t moonui_native_window_list(void) {
+  MoonuiWindowListCtx count_ctx;
+  MoonuiWindowListCtx fill_ctx;
+  MoonuiWindowListEntry *entries;
+  int count;
+  int i;
+  int at = 4;
+  int cap;
+  int32_t cnt32;
+  moonbit_bytes_t out;
+  moonbit_bytes_t trimmed;
+  TRACE("window_list");
+  count_ctx.entries = 0;
+  count_ctx.count = 0;
+  EnumWindows(moonui_native_window_list_enum, (LPARAM)&count_ctx);
+  count = count_ctx.count;
+  if (count <= 0) {
+    return moonbit_make_bytes(0, 0);
+  }
+  entries = (MoonuiWindowListEntry *)malloc(sizeof(MoonuiWindowListEntry) *
+                                            (size_t)count);
+  if (entries == 0) {
+    return moonbit_make_bytes(0, 0);
+  }
+  fill_ctx.entries = entries;
+  fill_ctx.count = 0;
+  EnumWindows(moonui_native_window_list_enum, (LPARAM)&fill_ctx);
+  count = fill_ctx.count; /* 两遍之间窗口集合可能变（极少），以填的为准 */
+  cnt32 = (int32_t)count;
+  cap = 4 + count * (24 + 512);
+  out = moonbit_make_bytes(cap, 0);
+  out[0] = (uint8_t)(cnt32 & 0xFF);
+  out[1] = (uint8_t)((cnt32 >> 8) & 0xFF);
+  out[2] = (uint8_t)((cnt32 >> 16) & 0xFF);
+  out[3] = (uint8_t)((cnt32 >> 24) & 0xFF);
+  for (i = 0; i < count; i++) {
+    int32_t px = (int32_t)entries[i].r.left;
+    int32_t py = (int32_t)entries[i].r.top;
+    int32_t pw = (int32_t)(entries[i].r.right - entries[i].r.left);
+    int32_t ph = (int32_t)(entries[i].r.bottom - entries[i].r.top);
+    int32_t tl = (int32_t)entries[i].title_len;
+#define WWRITE32(v)                                                            \
+  do {                                                                         \
+    int32_t _v = (int32_t)(v);                                                 \
+    out[at + 0] = (uint8_t)(_v & 0xFF);                                        \
+    out[at + 1] = (uint8_t)((_v >> 8) & 0xFF);                                 \
+    out[at + 2] = (uint8_t)((_v >> 16) & 0xFF);                                \
+    out[at + 3] = (uint8_t)((_v >> 24) & 0xFF);                                \
+    at += 4;                                                                   \
+  } while (0)
+    WWRITE32(px);
+    WWRITE32(py);
+    WWRITE32(pw);
+    WWRITE32(ph);
+    WWRITE32(entries[i].pid);
+    WWRITE32(tl);
+    if (entries[i].title_len > 0) {
+      memcpy(out + at, entries[i].title, (size_t)entries[i].title_len);
+      at += entries[i].title_len;
+    }
+#undef WWRITE32
+  }
+  free(entries);
+  trimmed = moonbit_make_bytes(at, 0);
+  memcpy(trimmed, out, (size_t)at);
+  return trimmed;
+}
+
 /* 这只窗口当下所在那块屏的工作区，虚拟屏幕绝对坐标、物理像素（T42）。
  * SPI_GETWORKAREA 按定义只有主屏，所以副屏上的窗口拿它的数必然错。
  * MONITOR_DEFAULTTONEAREST 不是省事：窗口跨在两块屏的交界上时系统给的是重叠最多
@@ -8083,6 +8482,86 @@ int moonui_native_clipboard_set_text(const char *text, int text_len) {
   return 0;
 }
 
+/* 图片写剪贴板（`T432`）：PNG → CF_DIB。
+ *
+ * 为什么必须转 DIB：Windows 剪贴板没有公认的 CF_PNG —— Office 认一个私有注册名
+ * `PNG`，但画图/微信/QQ 等只认 CF_DIB / CF_BITMAP。只放 PNG 的话在多数应用里
+ * 粘出来是空的，而"复制了却粘不出来"是比报错更难查的失败。
+ *
+ * 解码复用手边已有的 WIC（`moonui_native_wic_decode_data`，画布贴图那一半
+ * 用过）：它给出 HBITMAP。剪贴板的 DIB 约定是自底向上，所以再走一遍
+ * GetDIBits 取 24bpp 自底向上的位——这一步同时把 alpha 去掉，与画图/Office
+ * 期望的桌面 DIB 一致。 */
+int moonui_native_clipboard_set_png(const char *png, int png_len) {
+  HBITMAP hbmp;
+  BITMAP bm;
+  HDC dc = 0;
+  BITMAPINFO bi;
+  BITMAPINFOHEADER *bh = &bi.bmiHeader;
+  SIZE_T dib_bytes;
+  HGLOBAL g = 0;
+  void *dst;
+  int ok = 0;
+  TRACE("clipboard_set_png");
+  if (png == 0 || png_len <= 0) {
+    return -2;
+  }
+  hbmp = moonui_native_wic_decode_data((const BYTE *)png, png_len);
+  if (hbmp == 0) {
+    return -2;
+  }
+  if (GetObject(hbmp, sizeof(BITMAP), &bm) == 0) {
+    DeleteObject(hbmp);
+    return -2;
+  }
+  memset(&bi, 0, sizeof(bi));
+  bh->biSize = sizeof(BITMAPINFOHEADER);
+  bh->biWidth = bm.bmWidth;
+  bh->biHeight = bm.bmHeight; /* 正数 = 自底向上，与 CF_DIB 约定一致 */
+  bh->biPlanes = 1;
+  bh->biBitCount = 24;
+  bh->biCompression = BI_RGB;
+  if (bh->biWidth <= 0 || bh->biHeight <= 0) {
+    DeleteObject(hbmp);
+    return -2;
+  }
+  dib_bytes = (SIZE_T)sizeof(BITMAPINFOHEADER) +
+              ((SIZE_T)((bh->biWidth * 3 + 3) & ~3)) * (SIZE_T)bh->biHeight;
+  g = GlobalAlloc(GMEM_MOVEABLE, dib_bytes);
+  if (g == 0) {
+    DeleteObject(hbmp);
+    return -2;
+  }
+  dst = GlobalLock(g);
+  if (dst == 0) {
+    GlobalFree(g);
+    DeleteObject(hbmp);
+    return -2;
+  }
+  dc = GetDC(NULL);
+  if (dc != NULL &&
+      GetDIBits(dc, hbmp, 0, (UINT)bh->biHeight,
+                (BYTE *)dst + sizeof(BITMAPINFOHEADER), &bi, DIB_RGB_COLORS) != 0) {
+    memcpy(dst, &bi.bmiHeader, sizeof(BITMAPINFOHEADER));
+    if (moonui_native_clipboard_open()) {
+      if (EmptyClipboard() && SetClipboardData(CF_DIB, g) != NULL) {
+        ok = 1; /* 所有权移交剪贴板 */
+      }
+      CloseClipboard();
+    }
+  }
+  if (dc != NULL) {
+    ReleaseDC(NULL, dc);
+  }
+  GlobalUnlock(g);
+  if (!ok) {
+    GlobalFree(g);
+  }
+  DeleteObject(hbmp);
+  return ok ? 0 : -2;
+}
+
+
 /* ---- 异步替按的进度记录（`T304` / `T306`）----
  *
  * 三处替按——右键菜单（`T91①`）、自动关对话框、文件面板替按——是同一个形状：
@@ -11457,6 +11936,52 @@ void moonui_native_set_cursor(int shape) {
     id = (LPCWSTR)IDC_HAND;
   }
   SetCursor(LoadCursorW(0, id));
+}
+
+/* 光标在桌面全局逻辑点坐标里的位置（`T440`，口径见 adapter.h）。
+ *
+ * `GetCursorPos` 是物理像素的虚拟桌面绝对坐标（可为负）；要折成点，先按
+ * 光标所在屏的有效 DPI 求倍率。`MonitorFromPoint` 取那块屏，`GetDpiForMonitor`
+ * 仍按名字取（老系统没有 shcore 时退回进程 DPI，与 `moonui_native_dpi_of`
+ * 同一条理由）。除不尽的取整误差（±1 点）可接受——这条只用于"开在哪块屏"，
+ * 不用于像素级对齐。 */
+int64_t moonui_native_mouse_global(void) {
+  POINT pt;
+  UINT dpi = 0;
+  int sys_dpi;
+  double fx, fy;
+  TRACE("mouse_global");
+  if (GetCursorPos(&pt) == 0) {
+    return moonui_native_pack2((int32_t)(-2147483647 - 1),
+                               (int32_t)(-2147483647 - 1));
+  }
+  {
+    HMONITOR mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+    HMODULE shcore;
+    HRESULT(WINAPI * get_dpi_for_monitor)(HMONITOR, int, UINT *, UINT *);
+    shcore = LoadLibraryW(L"shcore.dll");
+    if (shcore != 0) {
+      get_dpi_for_monitor = (HRESULT(WINAPI *)(HMONITOR, int, UINT *, UINT *))
+          GetProcAddress(shcore, "GetDpiForMonitor");
+      if (get_dpi_for_monitor != 0) {
+        UINT dx = 0, dy = 0;
+        if (SUCCEEDED(get_dpi_for_monitor(mon, 0, &dx, &dy)) && dx != 0) {
+          dpi = dx;
+        }
+      }
+      FreeLibrary(shcore);
+    }
+    if (dpi == 0) {
+      /* GetDpiForMonitor 要 8.1；再退一步问 Win10 的 GetDpiForWindow 那套没有
+       * 全局版本，就按进程 DPI。 */
+      dpi = (UINT)moonui_native_system_dpi();
+    }
+  }
+  sys_dpi = moonui_native_system_dpi();
+  (void)sys_dpi;
+  fx = (double)pt.x * 96.0 / (double)dpi;
+  fy = (double)pt.y * 96.0 / (double)dpi;
+  return moonui_native_pack2((int32_t)llround(fx), (int32_t)llround(fy));
 }
 
 int64_t moonui_native_mouse_pos(void) {
@@ -14981,6 +15506,135 @@ moonbit_bytes_t moonui_native_screen_capture(int x, int y, int w, int h) {
     /* 长度必须问流要（`Stat` 的 `cbSize`）。用 `GlobalSize` 会拿到 HGLOBAL 的
      * **分配粒度**（CreateStreamOnHGlobal 按块扩容），PNG 尾巴上会多出一截 0——
      * 解码器大多忍得了，但落盘的文件大小就不对了。 */
+    STATSTG stg;
+    memset(&stg, 0, sizeof(stg));
+    len = 0;
+    if (stream->lpVtbl->Stat(stream, &stg, STATFLAG_NONAME) == S_OK) {
+      len = (SIZE_T)stg.cbSize.QuadPart;
+    }
+    hg = NULL;
+    GetHGlobalFromStream(stream, &hg);
+    if (hg != NULL && len > 0) {
+      raw = GlobalLock(hg);
+      if (raw != 0) {
+        out = moonbit_make_bytes((int)len, 0);
+        memcpy(out, raw, (size_t)len);
+      }
+      GlobalUnlock(hg);
+    }
+  }
+  GdipDisposeImage((GpImage *)gpbmp);
+  stream->lpVtbl->Release(stream);
+  return out;
+}
+
+/* 按显示器抓屏（`T440`）：声明与口径见 adapter.h 的
+ * `moonui_native_screen_capture_display` 段注。
+ *
+ * index 与 `moonui_native_display_list` 同序（EnumDisplayMonitors 的枚举序，
+ * 两处都是同一份 API 的自然顺序；Windows 不保证跨调用顺序稳定，所以调用方
+ * 应在同一会话里先取 display_list 再抓）。入参坐标是**这块屏自己的**物理
+ * 像素、原点在该屏左上；从全屏 DC 抓时加上 `rcMonitor` 偏移即可（全屏 DC
+ * 是虚拟桌面绝对坐标，DPI 感知进程下本来就是物理像素）。
+ *
+ * `lpfn` 回调里保存第 index 块的 rcMonitor；EnumDisplayMonitors 对回调返回
+ * TRUE 继续枚举，所以数到 index 就返回 FALSE 停。 */
+typedef struct {
+  int want;
+  int seen;
+  int found;
+  RECT rect;
+} MoonuiCaptureDisplayCtx;
+
+static BOOL CALLBACK moonui_native_capture_display_cb(HMONITOR mon, HDC hdc,
+                                                      LPRECT r, LPARAM lp) {
+  MoonuiCaptureDisplayCtx *ctx = (MoonuiCaptureDisplayCtx *)(uintptr_t)lp;
+  MONITORINFO mi;
+  (void)hdc;
+  (void)r;
+  if (ctx->seen++ != ctx->want) {
+    return TRUE;
+  }
+  mi.cbSize = sizeof(MONITORINFO);
+  if (GetMonitorInfoW(mon, &mi) != 0) {
+    ctx->rect = mi.rcMonitor;
+    ctx->found = 1;
+  }
+  return FALSE;
+}
+
+moonbit_bytes_t moonui_native_screen_capture_display(int index, int x, int y,
+                                                     int w, int h) {
+  MoonuiCaptureDisplayCtx ctx;
+  HDC dc;
+  HDC mem;
+  HBITMAP bmp;
+  HBITMAP old;
+  BOOL copied;
+  GpBitmap *gpbmp = 0;
+  IStream *stream = 0;
+  HGLOBAL hg;
+  SIZE_T len;
+  void *raw;
+  moonbit_bytes_t out;
+  CLSID png_clsid = {
+      0x557CF406, 0x1A04, 0x11D3, {0x9A, 0x73, 0x00, 0x00, 0xF8, 0x1E, 0xF3, 0x2E}};
+  TRACE("screen_capture_display");
+  if (index < 0 || w <= 0 || h <= 0) {
+    return moonbit_make_bytes(0, 0);
+  }
+  ctx.want = index;
+  ctx.seen = 0;
+  ctx.found = 0;
+  memset(&ctx.rect, 0, sizeof(ctx.rect));
+  if (EnumDisplayMonitors(0, 0, moonui_native_capture_display_cb,
+                          (LPARAM)(uintptr_t)&ctx) == 0 ||
+      !ctx.found) {
+    return moonbit_make_bytes(0, 0);
+  }
+  moonui_native_ensure_gdiplus();
+  if (!moonui_native_gdiplus_ready) {
+    return moonbit_make_bytes(0, 0);
+  }
+  dc = GetDC(NULL);
+  if (dc == NULL) {
+    return moonbit_make_bytes(0, 0);
+  }
+  mem = CreateCompatibleDC(dc);
+  bmp = CreateCompatibleBitmap(dc, w, h);
+  if (mem == NULL || bmp == NULL) {
+    if (bmp != NULL) {
+      DeleteObject(bmp);
+    }
+    if (mem != NULL) {
+      DeleteDC(mem);
+    }
+    ReleaseDC(NULL, dc);
+    return moonbit_make_bytes(0, 0);
+  }
+  old = (HBITMAP)SelectObject(mem, bmp);
+  copied = BitBlt(mem, 0, 0, w, h, dc, ctx.rect.left + x, ctx.rect.top + y,
+                  SRCCOPY);
+  SelectObject(mem, old);
+  DeleteDC(mem);
+  ReleaseDC(NULL, dc);
+  if (!copied) {
+    DeleteObject(bmp);
+    return moonbit_make_bytes(0, 0);
+  }
+  out = moonbit_make_bytes(0, 0);
+  if (FAILED(CreateStreamOnHGlobal(NULL, TRUE, &stream))) {
+    DeleteObject(bmp);
+    return out;
+  }
+  if (GdipCreateBitmapFromHBITMAP(bmp, NULL, &gpbmp) != MOONUI_GDIP_OK) {
+    stream->lpVtbl->Release(stream);
+    DeleteObject(bmp);
+    return out;
+  }
+  DeleteObject(bmp);
+  if (GdipSaveImageToStream((GpImage *)gpbmp, stream, &png_clsid, NULL) ==
+      MOONUI_GDIP_OK) {
     STATSTG stg;
     memset(&stg, 0, sizeof(stg));
     len = 0;

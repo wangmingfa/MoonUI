@@ -25,8 +25,15 @@ pub enum Tool {
   Pen
   Highlighter
   Mosaic
+  /// 画笔式马赛克（`T458`）：拿笔在敏感内容上涂，只盖笔画扫过的格。
+  MosaicBrush
   Number
   Text
+  Spotlight
+  Measure
+  Bracket
+  Angle
+  SpeechBubble
 }
 
 ///|
@@ -43,9 +50,123 @@ pub fn tool_all() -> Array[Tool] {
     Tool::Pen,
     Tool::Highlighter,
     Tool::Mosaic,
+    Tool::MosaicBrush,
     Tool::Number,
     Tool::Text,
+    Tool::Spotlight,
+    Tool::Measure,
+    Tool::Bracket,
+    Tool::Angle,
+    Tool::SpeechBubble,
   ]
+}
+
+///|
+/// 当前画笔样式（`T427` 样式面板，2026-11-30）：颜色 + 线宽，作用于**接下来**
+/// 画的标注；已经落下的标注改不了（要改就撤销重画——这类工具里"改历史"会
+/// 让烧入与预览两套渲染不一致）。选中 `Select` 时面板隐藏、`Mosaic`/`Number`
+/// 只认色不认线宽（块边长 / 圆半径由工具自己定）。
+///
+/// 底色列表是上游 snow-shot 的常用色（红/橙/黄/绿/蓝/紫/黑/白），**不带 alpha**：
+/// 高亮的半透明是工具语义（88/255），不是用户调出来的。
+pub fn style_colors() -> Array[Int32] {
+  [
+    0xFF3B30, 0xFF9500, 0xFFE14D, 0x34C759, 0x4C9AFF, 0x8E7CF0, 0x1B1B1F, 0xFFFFFF,
+  ]
+}
+
+///|
+/// 线宽档位（逻辑点）。上游是 1–10 连续，这里取四档就够：截图标注的粗细
+/// 差别一眼就分得出来，连续滑块在这个尺寸下更多是噪声。马赛克 / 序号 / 文字
+/// 三个工具**不读**这个值（见 `styled_width`）：马赛克拿 `12` 当块边长、序号
+/// 拿 `12` 当圆半径、文字走 `text_fonts()` 的字号档。
+pub fn style_widths() -> Array[Double] {
+  [2.0, 3.0, 5.0, 8.0]
+}
+
+///|
+/// 文字字号档位（逻辑点，`T459`）。上游的文字工具带排版设置（字号等），这里
+/// 先补字号这一档：四档跨度足够大，截图批注从"小字补充"到"大字标题"都覆盖。
+///
+/// 为什么单独一张表而不是复用 `style_widths()`：线宽的 2/3/5/8 作为字号全
+/// 小到不可读，而字号档一旦被当成线宽显示，面板上的"杠"会粗得离谱。样式面板
+/// 在 `Tool::Text` 下把下排改画字号档（见 `draw_style_panel`），所以两张表
+/// 的长度也不必一致。
+pub fn text_fonts() -> Array[Double] {
+  [14.0, 18.0, 24.0, 32.0]
+}
+
+///|
+/// 默认字号在 `text_fonts()` 里的下标（18pt，与 `TEXT_FONT` 同值）。新建会话
+/// 与样式面板的高亮都从这一档起——18pt 是"贴在截图上当批注"的常用档。
+pub fn text_font_default() -> Int32 {
+  1
+}
+
+///|
+/// 样式面板的格子布局：两行（上色下宽），每格 30×26，返回 `[x,y,w,h]`。
+///
+/// 与工具条同一条纪律：画与判各写一份坐标是这类界面最经典的错位来源，所以
+/// `style_layout` 同时供绘制与命中；返回长度固定 `colors.length() + widths.length()`。
+/// 位置：工具条正上方，水平居中偏右——不挡住选区里的大片内容（用户多在左边
+/// 画，面板靠右少碍事；这是保守选择，后期可拖）。
+pub fn style_layout(
+  vw : Double,
+  vh : Double,
+) -> Array[(Double, Double, Double, Double)] {
+  let cell = 30.0
+  let gap = 6.0
+  let n = style_colors().length()
+  // 下排格子数取"线宽"与"字号"两张表里长的那个：文字工具下同一排画的是字号档
+  // （`T459`），格位与命中必须始终同源，否则两套坐标一错位点上去就选错档。
+  let w = style_widths().length()
+  let f = text_fonts().length()
+  let m = if w > f { w } else { f }
+  let cols = if n > m { n } else { m }
+  let total = cols.to_double() * cell + (cols - 1).to_double() * gap
+  let x0 = vw - total - 20.0
+  let y0 = vh - 34.0 - 10.0 - 26.0 - 40.0
+  if x0 < 8.0 {
+    return []
+  }
+  let out : Array[(Double, Double, Double, Double)] = []
+  let mut i = 0
+  while i < n {
+    out.push((x0 + i.to_double() * (cell + gap), y0, cell, 26.0))
+    i = i + 1
+  }
+  let mut k = 0
+  while k < m {
+    out.push((x0 + k.to_double() * (cell + gap), y0 + 32.0, cell, 26.0))
+    k = k + 1
+  }
+  out
+}
+
+///|
+/// 命中样式面板：返回 `Some((kind, index))`——`kind` 0=颜色、1=下排档位（线宽，
+/// 文字工具下是字号，`T459`）；`None` = 点在面板外。`Select` 工具下面板不显示，调用方也不该调用（这里不重复判断，
+/// 免得两处判断不一致）。
+pub fn style_hit(
+  vw : Double,
+  vh : Double,
+  x : Double,
+  y : Double,
+) -> (Int32, Int32)? {
+  let cells = style_layout(vw, vh)
+  let n = style_colors().length()
+  let mut i = 0
+  while i < cells.length() {
+    let (cx, cy, cw, ch) = cells[i]
+    if x >= cx && x < cx + cw && y >= cy && y < cy + ch {
+      if i < n {
+        return Some((0, i))
+      }
+      return Some((1, i - n))
+    }
+    i = i + 1
+  }
+  None
 }
 
 ///|
@@ -60,8 +181,14 @@ pub fn Tool::label(self : Tool) -> String {
     Tool::Pen => "画笔"
     Tool::Highlighter => "高亮"
     Tool::Mosaic => "马赛克"
+    Tool::MosaicBrush => "涂抹"
     Tool::Number => "序号"
     Tool::Text => "文字"
+    Tool::Spotlight => "聚光"
+    Tool::Measure => "测距"
+    Tool::Bracket => "括号"
+    Tool::Angle => "角度"
+    Tool::SpeechBubble => "气泡"
   }
 }
 
@@ -77,9 +204,21 @@ pub fn Tool::hotkey(self : Tool) -> String {
     Tool::Pen => "p"
     Tool::Highlighter => "h"
     Tool::Mosaic => "m"
+    // 涂抹取 `k`（笔刷的"刷"不是空耳，`m` 已归矩形马赛克，`b` 归括号）。
+    Tool::MosaicBrush => "k"
     Tool::Number => "n"
     // `t` 没被任何工具占用（`s` 是"选择"的直觉键但 `v` 已经是它了，别抢）。
     Tool::Text => "t"
+    Tool::Spotlight => "s"
+    // `d` = distance，测距的直觉键（`s` 已归聚光灯）。
+    Tool::Measure => "d"
+    // `b` = bracket。
+    Tool::Bracket => "b"
+    // `g` = angle（`a` 已归箭头）。
+    Tool::Angle => "g"
+    // `w` = 气泡（bubble 的 b 已归括号）。上游用 speechBubble 的 s，但 `s`
+    // 早在聚光灯上；`w` 是"说话"的空耳，也不与任何工具冲突。
+    Tool::SpeechBubble => "w"
   }
 }
 
@@ -204,6 +343,11 @@ pub fn badge_radius(n : Int32) -> Double {
 pub const TEXT_FONT : Double = 18.0
 
 ///|
+/// 测距读数的字号（逻辑点）。比正文小一档：读数是**辅助信息**，不该抢走
+/// 那条线本身的注意力；14pt 在截图里仍然清晰可读。
+pub const MEASURE_FONT : Double = 14.0
+
+///|
 /// 行高倍数。只用来估包围盒的高度（真正的排版在后端，逐行位置不归这里管）：
 /// 1.35 是这几套系统字体（PingFang / 微软雅黑 / Cantarell）常见的行高比。
 pub const TEXT_LINE : Double = 1.35
@@ -247,6 +391,9 @@ pub struct TextEdit {
   /// 落点（逻辑坐标，左上角、首行顶边）。
   x : Double
   y : Double
+  /// 字号（逻辑点，`T459`）：落章时写进 `Annot.width`，绘制与代理框都读它。
+  /// 会话开始那一刻定死——编辑中再改字号会让已打的那截和后面的字两个大小。
+  size : Double
   /// 当前正文。代理接管时它是"已定稿 + 组合串"的整段镜像（`NSTextView` 的
   /// `string` 本来就含标记区，别自己拼）。
   mut text : String
@@ -261,8 +408,13 @@ pub struct TextEdit {
 }
 
 ///|
-pub fn TextEdit::new(x : Double, y : Double, proxy : Bool) -> TextEdit {
-  TextEdit::{ x, y, text: "", marked: "", caret: 0, proxy, }
+pub fn TextEdit::new(
+  x : Double,
+  y : Double,
+  proxy : Bool,
+  size : Double,
+) -> TextEdit {
+  TextEdit::{ x, y, size, text: "", marked: "", caret: 0, proxy, }
 }
 
 ///|
@@ -361,7 +513,7 @@ pub fn TextEdit::to_annot(self : TextEdit, rgb : Int32) -> Annot? {
   if self.text.length() == 0 {
     None
   } else {
-    Some(Annot::text(self.text, self.x, self.y, TEXT_FONT, rgb))
+    Some(Annot::text(self.text, self.x, self.y, self.size, rgb))
   }
 }
 
@@ -432,15 +584,63 @@ pub fn Annot::stroke(
 /// 无条件为真；马赛克与矩形同一条尺寸门槛（小于 3pt 的马赛克看不见任何块）。
 pub fn Annot::is_meaningful(self : Annot) -> Bool {
   match self.kind {
-    Tool::Pen | Tool::Highlighter => self.pts.length() >= 2
+    Tool::Pen | Tool::Highlighter | Tool::MosaicBrush => self.pts.length() >= 2
     Tool::Number => true
     // 文字看**有没有正文**，跟拖动距离无关：空串落下去是一条看不见的标注
     // （撤销要按两次），有字的哪怕只一个字也是完整一条（用户敲下回车就是它）。
     Tool::Text => self.text.length() > 0
     Tool::Rect | Tool::Ellipse | Tool::Arrow | Tool::Line | Tool::Mosaic =>
       self.x1 - self.x0 >= 3.0 || self.y1 - self.y0 >= 3.0
+    // 聚光灯要看**洞**有多大：小于 3pt 的洞等于整屏压暗，用户看不到自己想
+    // 突出的东西，落下去只剩下"屏幕怎么黑了"。
+    Tool::Spotlight => self.x1 - self.x0 >= 3.0 && self.y1 - self.y0 >= 3.0
+    // 测距是"量两个点之间有多远"：只看斜边长度，不看包围盒——一条 45° 的
+    // 短距离线包围盒可能很大，而一条水平的 3pt 线包围盒只有 3×0。阈值取
+    // 3pt，与其它工具同一条"点一下不算"的纪律。
+    Tool::Measure => measure_length(self.x0, self.y0, self.x1, self.y1) >= 3.0
+    // 括号沿**长边**铺开：长边 <3pt 时整条括号只有几个点叠在一起，看不见。
+    Tool::Bracket => self.x1 - self.x0 >= 3.0 || self.y1 - self.y0 >= 3.0
+    // 角度与测距同理：看射线长度，不看包围盒。
+    Tool::Angle => measure_length(self.x0, self.y0, self.x1, self.y1) >= 3.0
+    // 气泡（`T451`）：框要有面积，且要有正文——空气泡画出来是个白框，
+    // 用户会以为点错了。两条同时成立才算一条。
+    Tool::SpeechBubble =>
+      (self.x1 - self.x0 >= 8.0 && self.y1 - self.y0 >= 8.0) &&
+      self.text.length() > 0
     Tool::Select => false
   }
+}
+
+///|
+/// 测距工具（`T448`）的两点距离（逻辑点）。包围盒的对角线长度恰好等于端点
+/// 距离（归一化只翻转方向、不改长度），所以空标注判定可以直接吃包围盒，不必
+/// 去取 `pts`。
+pub fn measure_length(
+  x0 : Double,
+  y0 : Double,
+  x1 : Double,
+  y1 : Double,
+) -> Double {
+  let dx = x1 - x0
+  let dy = y1 - y0
+  (dx * dx + dy * dy).sqrt()
+}
+
+///|
+/// 测距读数（`T448`）：把逻辑点距离格式化成"123 px"。
+///
+/// 为什么用 px 而不是 mm/inch：截图工具量的是**像素**（用户要对比的是图里两
+/// 个东西差多少格），物理单位需要 DPI 与缩放，而截图上没有可靠的 DPI 来源。
+/// 取整到 0.1：整数在 2x 屏上看起来太粗，两位小数又是在暗示精度。
+///
+/// 这个函数是纯的，判据直接调它——格式化不该依赖字体或画布。
+pub fn measure_label(len : Double) -> String {
+  let v = if len < 0.0 { 0.0 } else { len }
+  // 保留一位小数：先放大 10 倍取整，再拆整数/小数两段拼。
+  let scaled = (v * 10.0 + 0.5).to_int()
+  let whole = scaled / 10
+  let frac = scaled % 10
+  "\{whole}.\{frac} px"
 }
 
 ///|
@@ -774,6 +974,76 @@ pub fn mosaic_cells(
 }
 
 ///|
+/// 画笔式马赛克（`T458`）：一条笔画覆盖到的块网格。
+///
+/// 与 `mosaic_cells`（整块矩形）不同，这里只取**笔画扫过的那些格**——上游的
+/// `brushFilter` 就是"拿着笔在敏感信息上涂一道"。包的实现是：对每个采样点按
+/// `radius` 为半径铺一个方块，方块再按 `block` 对齐到全局网格；同一格只收一次
+/// （用 `(gx, gy)` 的线性下标去重，别拿浮点坐标当键）。
+///
+/// 全局网格从 **0** 起对齐而不是从包围盒起对齐：同一笔在预览与烧入里可能各自
+/// 裁剪，若按各自包围盒对齐，块边界会错开半格——涂过的地方看着有一条没盖住的
+/// 缝。坐标是物理像素。
+pub fn mosaic_brush_cells(
+  pts : Array[(Double, Double)],
+  radius : Double,
+  block : Int32,
+  iw : Int32,
+  ih : Int32,
+) -> Array[(Int32, Int32, Int32, Int32)] {
+  let out : Array[(Int32, Int32, Int32, Int32)] = []
+  if pts.length() == 0 || block <= 0 || iw <= 0 || ih <= 0 {
+    return out
+  }
+  let r = if radius < 1.0 { 1.0 } else { radius }
+  let cols = (iw + block - 1) / block
+  let rows = (ih + block - 1) / block
+  // 用一张按格下标开的布尔表去重并**按行序输出**：输出顺序即重放顺序，
+  // 两条渲染链消费的是同一份数组，不需要再排序。
+  let hit : Array[Bool] = []
+  let mut i = 0
+  while i < cols * rows {
+    hit.push(false)
+    i = i + 1
+  }
+  let b = block.to_double()
+  for p in pts {
+    let (px, py) = p
+    let gx0 = maxi(0, ((px - r) / b).to_int())
+    let gx1 = minf((cols - 1).to_double(), ((px + r) / b).to_int().to_double()).to_int()
+    let gy0 = maxi(0, ((py - r) / b).to_int())
+    let gy1 = minf((rows - 1).to_double(), ((py + r) / b).to_int().to_double()).to_int()
+    let mut gy = gy0
+    while gy <= gy1 {
+      let mut gx = gx0
+      while gx <= gx1 {
+        hit[gy * cols + gx] = true
+        gx = gx + 1
+      }
+      gy = gy + 1
+    }
+  }
+  let mut gy = 0
+  while gy < rows {
+    let mut gx = 0
+    while gx < cols {
+      if hit[gy * cols + gx] {
+        let rx = gx * block
+        let ry = gy * block
+        let rw = minf((iw - rx).to_double(), b).to_int()
+        let rh = minf((ih - ry).to_double(), b).to_int()
+        if rw > 0 && rh > 0 {
+          out.push((rx, ry, rw, rh))
+        }
+      }
+      gx = gx + 1
+    }
+    gy = gy + 1
+  }
+  out
+}
+
+///|
 /// 撤销 / 重做。两条栈：`done` 是画上去的，`undone` 是被撤销下来待重做的。
 ///
 /// 一个容易写错的语义：**撤销之后再画新东西，`undone` 必须清空**。不清的话
@@ -850,6 +1120,367 @@ pub fn History::items(self : History) -> Array[Annot] {
 }
 
 ///|
+/// 删掉第 `idx` 条（`T452` 选中模型）。返回被删掉的那条，越界返回 `None`。
+///
+/// 为什么按**下标**而不是按对象身份：`Annot` 是值类型，两条一模一样的标注
+/// 在值上不可区分；下标是调用方（命中测试）当场算出来的，天然唯一。删掉之后
+/// 调用方必须把选中下标夹回合法区间——这里是"删了第 3 条，选中停在原地"
+/// 语义，而不是"选到下一条"。
+pub fn History::remove_at(self : History, idx : Int32) -> Annot? {
+  if idx < 0 || idx >= self.done.length() {
+    return None
+  }
+  let a = self.done[idx]
+  let _ = self.done.remove(idx)
+  if self.undone.length() > 0 {
+    self.undone = []
+  }
+  Some(a)
+}
+
+///|
+/// 原地替换第 `idx` 条（拖动 / 微调）。越界返回 `false`。
+///
+/// 不碰 `undone`：这是"改一条已存在的标注"，不是"画了一条新的"，把重做栈
+/// 清掉会让用户丢掉自己刚撤销的那几步。代价是撤销**不会**把这次移动退回去
+/// ——这条边界在 `TODO.md` 的 `T452` 里写明了。
+pub fn History::replace_at(self : History, idx : Int32, a : Annot) -> Bool {
+  if idx < 0 || idx >= self.done.length() {
+    return false
+  }
+  self.done[idx] = a
+  true
+}
+
+///|
+/// 层级（`T453`）：把第 `idx` 条往上挪一层（压住它上面那一条）。返回它的
+/// 新下标；已在最顶 / 越界返回 `None`。
+///
+/// 上下层就是数组顺序：`done` 末尾是最后画的，也就是最上面那层。绘制、命中
+/// 测试（从后往前找）都按这个序走，所以"挪层级"只改数组，不改任何几何。
+///
+/// 不动 `undone`：与 `replace_at` 同一口径——这是编辑既有对象，不是新画一笔。
+pub fn History::raise_at(self : History, idx : Int32) -> Int32? {
+  let n = self.done.length()
+  if idx < 0 || idx >= n - 1 {
+    return None
+  }
+  let a = self.done[idx]
+  let b = self.done[idx + 1]
+  self.done[idx] = b
+  self.done[idx + 1] = a
+  Some(idx + 1)
+}
+
+///|
+/// 降一层（`T453`）：与 `raise_at` 对称，已在最底 / 越界返回 `None`。
+pub fn History::lower_at(self : History, idx : Int32) -> Int32? {
+  if idx <= 0 || idx >= self.done.length() {
+    return None
+  }
+  let a = self.done[idx]
+  let b = self.done[idx - 1]
+  self.done[idx] = b
+  self.done[idx - 1] = a
+  Some(idx - 1)
+}
+
+///|
+/// 置顶（`T453`）：挪到数组末尾。返回新下标，已在末尾 / 越界返回 `None`。
+pub fn History::raise_to_front(self : History, idx : Int32) -> Int32? {
+  let n = self.done.length()
+  if idx < 0 || idx >= n - 1 {
+    return None
+  }
+  let a = self.done[idx]
+  let _ = self.done.remove(idx)
+  self.done.push(a)
+  Some(n - 1)
+}
+
+///|
+/// 置底（`T453`）：挪到数组开头。返回新下标（恒为 0），已在开头 / 越界返回
+/// `None`。
+pub fn History::send_to_back(self : History, idx : Int32) -> Int32? {
+  if idx <= 0 || idx >= self.done.length() {
+    return None
+  }
+  let a = self.done[idx]
+  let _ = self.done.remove(idx)
+  self.done.insert(0, a)
+  Some(0)
+}
+
+///|
+/// 命中测试（`T452`）：点 `(x, y)` 是否落在一条标注上，`tol` 是容差（逻辑点）。
+///
+/// 分两档：**线状**标注（直线 / 箭头 / 画笔 / 高亮 / 测距 / 角度 / 括号）按
+/// 点到折线的距离判，因为它们的包围盒可能很大而实际笔画只占一小条——只判
+/// 包围盒会让"点空白处也选中了整条斜线"；**面状**标注（矩形 / 椭圆 / 马赛克
+/// / 聚光 / 气泡 / 文字 / 序号）按包围盒加容差判。
+///
+/// 这是从**上往下**找第一个命中的：调用方应当从 `items().length()-1` 倒着遍历，
+/// 后画的压住先画的，点到的就该是看得见的那条。
+pub fn Annot::hit_test(
+  self : Annot,
+  x : Double,
+  y : Double,
+  tol : Double,
+) -> Bool {
+  if x < self.x0 - tol ||
+    x > self.x1 + tol ||
+    y < self.y0 - tol ||
+    y > self.y1 + tol {
+    return false
+  }
+  match self.kind {
+    Tool::Line | Tool::Arrow | Tool::Measure | Tool::Angle =>
+      if self.pts.length() >= 2 {
+        let (ax, ay) = self.pts[0]
+        let (bx, by) = self.pts[1]
+        point_seg_dist(x, y, ax, ay, bx, by) <= tol + self.width / 2.0
+      } else {
+        true
+      }
+    Tool::Pen | Tool::Highlighter | Tool::MosaicBrush =>
+      // 折线逐段判；点数 < 2 时退回包围盒（单点本来就没有线段）。
+      if self.pts.length() < 2 {
+        true
+      } else {
+        let big = if self.width > 6.0 { self.width / 2.0 } else { 6.0 }
+        let mut hit = false
+        let mut i = 0
+        while i + 1 < self.pts.length() {
+          let (ax, ay) = self.pts[i]
+          let (bx, by) = self.pts[i + 1]
+          if point_seg_dist(x, y, ax, ay, bx, by) <= tol + big {
+            hit = true
+            break
+          }
+          i = i + 1
+        }
+        hit
+      }
+    Tool::Bracket => {
+      // 括号是折线，但用户点它时想的是"这段内容旁边那个记号"，容差给足。
+      let pts = bracket_points(self, bracket_depth(self.width))
+      if pts.length() < 2 {
+        true
+      } else {
+        let mut hit = false
+        let mut i = 0
+        while i + 1 < pts.length() {
+          if point_seg_dist(
+              x,
+              y,
+              pts[i].0,
+              pts[i].1,
+              pts[i + 1].0,
+              pts[i + 1].1,
+            ) <=
+            tol + self.width / 2.0 {
+            hit = true
+            break
+          }
+          i = i + 1
+        }
+        hit
+      }
+    }
+    _ => true
+  }
+}
+
+///|
+/// 点到线段的最短距离（`Annot::hit_test` 用）。零长线段退化成点到点。
+pub fn point_seg_dist(
+  px : Double,
+  py : Double,
+  ax : Double,
+  ay : Double,
+  bx : Double,
+  by : Double,
+) -> Double {
+  let dx = bx - ax
+  let dy = by - ay
+  let l2 = dx * dx + dy * dy
+  if l2 < 0.000001 {
+    return measure_length(px, py, ax, ay)
+  }
+  let t = clamp_d(((px - ax) * dx + (py - ay) * dy) / l2, 0.0, 1.0)
+  measure_length(px, py, ax + t * dx, ay + t * dy)
+}
+
+///|
+/// 在选中下标集合里找某个下标的位置。多选（`T453`）里"这条在不在选中里"
+/// 是最常用的一步，单拎出来是为了能用判据钉住。
+pub fn index_of_i32(xs : Array[Int32], v : Int32) -> Int32? {
+  for i in 0..<xs.length() {
+    if xs[i] == v {
+      return Some(i)
+    }
+  }
+  None
+}
+
+///|
+/// 对齐（`T453`）：多选语义的最小切片——把 `items` 里**所有**标注按同一条
+/// 轴对齐到它们的公共包围盒边/中线。返回挪动后的新数组（不改入参）。
+///
+/// 为什么按"公共包围盒"而不是"第一个选中项"：截图上的标注没有真正的选择框
+/// 锚点，用户心里的"对齐"是"这几个东西左边缘齐平"，公共包围盒（整体外接框）
+/// 是唯一不需要额外状态的定义。
+///
+/// `axis`：0 = 左齐、1 = 水平居中、2 = 右齐、3 = 上齐、4 = 垂直居中、
+/// 5 = 下齐（与 `PARITY.md` 的 align×6 同序）。
+pub fn align_annots(items : Array[Annot], axis : Int32) -> Array[Annot] {
+  let out : Array[Annot] = []
+  if items.length() < 2 || axis < 0 || axis > 5 {
+    for a in items {
+      out.push(a)
+    }
+    return out
+  }
+  let mut x0 = items[0].x0
+  let mut y0 = items[0].y0
+  let mut x1 = items[0].x1
+  let mut y1 = items[0].y1
+  for a in items {
+    if a.x0 < x0 {
+      x0 = a.x0
+    }
+    if a.y0 < y0 {
+      y0 = a.y0
+    }
+    if a.x1 > x1 {
+      x1 = a.x1
+    }
+    if a.y1 > y1 {
+      y1 = a.y1
+    }
+  }
+  for a in items {
+    let (dx, dy) = if axis == 0 {
+      (x0 - a.x0, 0.0)
+    } else if axis == 1 {
+      ((x0 + x1) / 2.0 - (a.x0 + a.x1) / 2.0, 0.0)
+    } else if axis == 2 {
+      (x1 - a.x1, 0.0)
+    } else if axis == 3 {
+      (0.0, y0 - a.y0)
+    } else if axis == 4 {
+      (0.0, (y0 + y1) / 2.0 - (a.y0 + a.y1) / 2.0)
+    } else {
+      (0.0, y1 - a.y1)
+    }
+    out.push(a.translated(dx, dy))
+  }
+  out
+}
+
+///|
+/// 分布（`T454`）：把中间那些标注的间距（以各自的中心点计）摊匀，两端的
+/// 保持不动——这与设计工具的"水平/垂直等距分布"是同一条定义。
+///
+/// 为什么按**中心**而不是按边距：截图上的标注大小不一，按间隙匀分会让大块
+/// 挤掉小块的位置；按中心等距是"视觉重心均匀"，也是用户看到的效果。
+///
+/// `axis`：0 = 水平（按 x 中心）、1 = 垂直（按 y 中心）。少于三条时原样返回
+/// ——两条之间没有"中间项"可摊。
+pub fn distribute_annots(items : Array[Annot], axis : Int32) -> Array[Annot] {
+  let out : Array[Annot] = []
+  let n = items.length()
+  if n < 3 || axis < 0 || axis > 1 {
+    for a in items {
+      out.push(a)
+    }
+    return out
+  }
+  // 按中心排序，但要把结果写回**原下标**——调用方按 `sel` 的下标对位替换。
+  let order : Array[Int32] = []
+  for i in 0..<n {
+    order.push(i)
+  }
+  let center = fn(a : Annot) -> Double {
+    if axis == 0 {
+      (a.x0 + a.x1) / 2.0
+    } else {
+      (a.y0 + a.y1) / 2.0
+    }
+  }
+  // 冒泡排序：n 是选中的标注条数，量级是"个位数到十几个"，不值得引入比较器。
+  for i in 0..<n {
+    for j in 0..<(n - 1 - i) {
+      if center(items[order[j]]) > center(items[order[j + 1]]) {
+        let t = order[j]
+        order[j] = order[j + 1]
+        order[j + 1] = t
+      }
+    }
+  }
+  // 两端的中心固定，中间的按等差落点。
+  let first = center(items[order[0]])
+  let last = center(items[order[n - 1]])
+  let step = (last - first) / (n - 1).to_double()
+  for i in 0..<n {
+    out.push(items[i])
+  }
+  for k in 0..<n {
+    let src = order[k]
+    let target = first + step * k.to_double()
+    let d = target - center(items[src])
+    let (dx, dy) = if axis == 0 { (d, 0.0) } else { (0.0, d) }
+    out[src] = items[src].translated(dx, dy)
+  }
+  out
+}
+
+///|
+/// 整体平移（拖动 / 方向键微调）。所有坐标一起挪：包围盒、原始点序、以及
+/// 序号/气泡这类把参数存在别处的标注（它们没有额外坐标）。
+pub fn Annot::translated(self : Annot, dx : Double, dy : Double) -> Annot {
+  let pts : Array[(Double, Double)] = []
+  for p in self.pts {
+    pts.push((p.0 + dx, p.1 + dy))
+  }
+  Annot::{
+    ..self,
+    x0: self.x0 + dx,
+    y0: self.y0 + dy,
+    x1: self.x1 + dx,
+    y1: self.y1 + dy,
+    pts,
+  }
+}
+
+///|
+/// 框选式多选（`T455`）：返回**包围盒完全落在框内**的标注下标，按历史顺序
+/// 从下往上升序。
+///
+/// 判据用"整条都在框里"而不是"与框相交"：
+/// - 相交式在拖出一个小框时会把半个屏幕的线都选上，用户预期是"圈住的那些"；
+/// - 面状标注（矩形/马赛克/聚光/气泡/文字/序号）本来就有明确的包围盒，
+///   完全包含是唯一没有歧义的读法。
+///
+/// 线状标注（画笔/高亮/直线）的包围盒可能远大于笔画本身，但框选是用户
+/// **主动画一个框**的动作，此时按包围盒判与 `Annot::hit_test` 的"点选判距离"
+/// 不冲突：点选要精确，框选要区域。空框（宽或高 ≤ 0）返回空数组——拖一下
+/// 没动不该选中一片。
+pub fn annots_in_rect(items : Array[Annot], box : Rect) -> Array[Int32] {
+  let out : Array[Int32] = []
+  if box.width() <= 0.0 || box.height() <= 0.0 {
+    return out
+  }
+  for i in 0..<items.length() {
+    let a = items[i]
+    if a.x0 >= box.x0 && a.x1 <= box.x1 && a.y0 >= box.y0 && a.y1 <= box.y1 {
+      out.push(i)
+    }
+  }
+  out
+}
+
+///|
 /// 下一个序号：**已有编号的最大值 + 1**，不是"条数 + 1"。
 ///
 /// 两个理由：①非序号标注（矩形、画笔……）也占条数，按条数算会莫名跳号——
@@ -866,6 +1497,47 @@ pub fn History::next_number(self : History) -> Int32 {
     }
   }
   n + 1
+}
+
+///|
+/// 序号清零重排（`T456`）：按**历史顺序**（从下往上画，也就是用户看到的
+/// 叠放次序）把序号重新编成 1,2,3…，其余标注不动。返回重排后的序号条数。
+///
+/// 与 `next_number` 的"不重排"是两条**互斥**口径，用户得自己选：
+/// - 默认**不重排**——撤销中间一条就让后面全改号，截图上的"第 3 点"会指错；
+/// - 但删掉序号后又补盖，会留下 1,2,4 这样的空洞；等用户主动清零时，说明
+///   他认了"重新标号"这件事，此时重排正是他要的。
+///
+/// 三个细节：①圆心不动（`pts` 与包围盒中心保持原样），只换编号与半径——
+/// 一位数 12pt / 两位数 13.5 / 三位 15（`badge_radius`），换了号不换半径会
+/// 出现"11"顶满圆或"2"缩在小子弹壳里；②只碰 `done`，`undone` 里的标注本来就是
+/// 撤掉不显示的，改它会让一次重做冒出一个突兀的号；③不返回新数组下标——
+/// 标注自身不动位置，只是内容变了，选中集合不受影响。
+pub fn History::renumber_from_zero(self : History) -> Int32 {
+  let mut n = 0
+  for i in 0..<self.done.length() {
+    let a = self.done[i]
+    if a.kind == Tool::Number {
+      n = n + 1
+      let r = badge_radius(n)
+      let cx = (a.x0 + a.x1) / 2.0
+      let cy = (a.y0 + a.y1) / 2.0
+      let pts : Array[(Double, Double)] = [(cx, cy)]
+      self.done[i] = Annot::{
+        kind: a.kind,
+        rgb: a.rgb,
+        width: r,
+        x0: cx - r,
+        y0: cy - r,
+        x1: cx + r,
+        y1: cy + r,
+        pts,
+        label: n,
+        text: a.text,
+      }
+    }
+  }
+  n
 }
 
 ///|
@@ -913,4 +1585,396 @@ pub fn toolbar_hit(vw : Double, vh : Double, x : Double, y : Double) -> Tool? {
     i = i + 1
   }
   None
+}
+
+///|
+/// 聚光灯（`T447`）：把选区**以外**的整块区域压暗，只留选区里的内容明亮。
+///
+/// 为什么不画一条"半透明大矩形再挖洞"：`fill_polygon` 没有带洞多边形，画布也
+/// 没有混合模式。等价做法是把"外框减洞"拆成上下左右四块矩形——洞的边界与
+/// 选区严格对齐，四块之间不重叠也不留缝（`spotlight_bands` 的判据就钉这条）。
+///
+/// `bounds` 是允许压暗的范围（通常就是整张图），`a` 的包围盒是洞。洞超出
+/// `bounds` 的部分不会产生零宽/负宽块（判据里有这一档）。
+pub fn spotlight_bands(
+  a : Annot,
+  bx0 : Double,
+  by0 : Double,
+  bx1 : Double,
+  by1 : Double,
+) -> Array[(Double, Double, Double, Double)] {
+  let out : Array[(Double, Double, Double, Double)] = []
+  let hx0 = maxf(a.x0, bx0)
+  let hy0 = maxf(a.y0, by0)
+  let hx1 = minf(a.x1, bx1)
+  let hy1 = minf(a.y1, by1)
+  // 洞把整块都占满了：没有可压暗的地方。
+  if hx1 <= hx0 || hy1 <= hy0 {
+    return out
+  }
+  // 上 / 下两块横跨全宽，左 / 右两块只填中间高度——顺序无所谓，判据按这
+  // 四个位置断言，改顺序就要改判据，所以顺序在这里写死。
+  if hy0 > by0 {
+    out.push((bx0, by0, bx1 - bx0, hy0 - by0))
+  }
+  if by1 > hy1 {
+    out.push((bx0, hy1, bx1 - bx0, by1 - hy1))
+  }
+  if hx0 > bx0 {
+    out.push((bx0, hy0, hx0 - bx0, hy1 - hy0))
+  }
+  if bx1 > hx1 {
+    out.push((hx1, hy0, bx1 - hx1, hy1 - hy0))
+  }
+  out
+}
+
+///|
+/// 聚光灯的压暗浓度（0..255，越高压得越暗）。上游默认档在"仍然看得见周围"与
+/// "重点足够突出"之间；176（约 69%）是这几张真截图上试出来的——再高就像黑屏。
+pub fn spotlight_alpha() -> Int32 {
+  176
+}
+
+///|
+/// 测距的两个端点短横（`T448`）：垂直于测量线的 6pt 小刻度，画在两端。
+///
+/// 只画直线不画刻度的话，用户分不清"这条线是标注还是量尺"；上游的 distance
+/// 工具也是两端带刻度。退化长度（0）返回空——法向量要做除法，除 0 得到 NaN。
+pub fn measure_ticks(
+  x0 : Double,
+  y0 : Double,
+  x1 : Double,
+  y1 : Double,
+) -> Array[((Double, Double), (Double, Double))] {
+  let dx = x1 - x0
+  let dy = y1 - y0
+  let len = (dx * dx + dy * dy).sqrt()
+  if len < 0.001 {
+    return []
+  }
+  // 单位法向量 × 半刻度长 6pt。
+  let nx = -dy / len * 6.0
+  let ny = dx / len * 6.0
+  [
+    ((x0 - nx, y0 - ny), (x0 + nx, y0 + ny)),
+    ((x1 - nx, y1 - ny), (x1 + nx, y1 + ny)),
+  ]
+}
+
+///|
+/// 测距读数的落点（`T448`）：线段中点，沿法向偏移 -14pt（往上/往左一侧）。
+///
+/// 返回到文本**左上角**而不是中心：`DrawList::text` 与 `canvas_draw_text` 都
+/// 吃左上角，两边各减一半宽度的话，预览与烧入会因字体度量不同而错位。
+/// 调用方拿到落点后再按自己的度量把宽度减掉一半做水平居中。
+pub fn measure_label_anchor(
+  ax : Double,
+  ay : Double,
+  bx : Double,
+  by : Double,
+) -> (Double, Double) {
+  let x0 = ax
+  let y0 = ay
+  let x1 = bx
+  let y1 = by
+  let dx = x1 - x0
+  let dy = y1 - y0
+  let len = (dx * dx + dy * dy).sqrt()
+  let mx = (x0 + x1) / 2.0
+  let my = (y0 + y1) / 2.0
+  if len < 0.001 {
+    return (mx, my - 14.0)
+  }
+  // 法向朝上（y 负方向）的那一侧；dy 为 0 时法向就是 (0,-1)。
+  let nx = -dy / len
+  let ny = dx / len
+  let sign = if ny <= 0.0 { 1.0 } else { -1.0 }
+  (mx + nx * 14.0 * sign, my + ny * 14.0 * sign - 8.0)
+}
+
+///|
+/// 括号工具（`T449`）的折线：一个花括号，沿包围盒的**长边**铺开。
+///
+/// 方向：包围盒高 >= 宽时在左边画竖括号（开口朝右，扣住内容），否则在上边画
+/// 横括号（开口朝下）。`depth` 是括号向外伸出的深度（逻辑点）。
+///
+/// 形状用 `sin` 采样两条对称弧拼成：上/左半从一端走到中点尖，下/右半镜像。
+/// 每半 12 段——再多点只是更光滑，12 段在 2x 屏上看不出折角。退化（任一边为 0）
+/// 返回空：画出来只会是一堆叠在同一点上的线段。
+pub fn bracket_points(a : Annot, depth : Double) -> Array[(Double, Double)] {
+  let w = a.x1 - a.x0
+  let h = a.y1 - a.y0
+  if w <= 0.0 && h <= 0.0 {
+    return []
+  }
+  let out : Array[(Double, Double)] = []
+  let steps = 12
+  if h >= w {
+    // 竖括号：贴在左边界外，从 (x0,y0) 到 (x0,y1)，中点在 x0-depth。
+    let mut i = 0
+    while i <= steps {
+      let t = i.to_double() / steps.to_double()
+      let x = a.x0 - depth * @math.sin(t * 1.5707963)
+      let y = a.y0 + h / 2.0 * t
+      out.push((x, y))
+      i = i + 1
+    }
+    let mut k = 1
+    while k <= steps {
+      let t = k.to_double() / steps.to_double()
+      let x = a.x0 - depth * @math.cos(t * 1.5707963)
+      let y = a.y0 + h / 2.0 + h / 2.0 * t
+      out.push((x, y))
+      k = k + 1
+    }
+  } else {
+    // 横括号：贴在顶边界上方，从 (x0,y0) 到 (x1,y0)，中点在 y0-depth。
+    let mut i = 0
+    while i <= steps {
+      let t = i.to_double() / steps.to_double()
+      let y = a.y0 - depth * @math.sin(t * 1.5707963)
+      let x = a.x0 + w / 2.0 * t
+      out.push((x, y))
+      i = i + 1
+    }
+    let mut k = 1
+    while k <= steps {
+      let t = k.to_double() / steps.to_double()
+      let y = a.y0 - depth * @math.cos(t * 1.5707963)
+      let x = a.x0 + w / 2.0 + w / 2.0 * t
+      out.push((x, y))
+      k = k + 1
+    }
+  }
+  out
+}
+
+///|
+/// 括号的伸出深度：线宽的两倍，夹在 6..24pt——太浅看不出是括号，太深会盖住
+/// 旁边的正文。
+pub fn bracket_depth(width : Double) -> Double {
+  let d = width * 2.0
+  if d < 6.0 {
+    6.0
+  } else if d > 24.0 {
+    24.0
+  } else {
+    d
+  }
+}
+
+///|
+/// 角度工具的读数（`T450`）：拖拽射线与**水平参考射线**之间的夹角（度）。
+///
+/// 为什么参考射线取水平：当前标注模型是"一次拖拽 = 一条标注"，没有第三点
+/// 可放；上游 `angleTool` 是三点两射线的量角器，这里退一步用"相对水平"的
+/// 倾角——它仍是用户最常问的那个问题（"这条线歪了几度"），而且判据能把它
+/// 钉死。三点式的欠账写在 TODO 条目里。
+///
+/// 返回值 0..180：`atan2` 给出 -180..180，取绝对值再处理反向（朝左的射线
+/// 与水平参考的夹角应当是钝角，不是负数）。
+pub fn angle_deg(ax : Double, ay : Double, bx : Double, by : Double) -> Double {
+  let dx = bx - ax
+  let dy = by - ay
+  let deg = @math.atan2(dy, dx) * (180.0 / 3.141592653589793)
+  if deg < 0.0 {
+    -deg
+  } else {
+    deg
+  }
+}
+
+///|
+/// 角度读数格式化：一位小数 + 度数符号（`"42.3°"`）。与 `measure_label`
+/// 同一套"放大 10 倍取整再拼"的做法，避免 `to_string` 在 Double 上给出
+/// `42.333333` 这种读不了的尾巴。
+pub fn angle_label(deg : Double) -> String {
+  let v = if deg < 0.0 { 0.0 } else if deg > 180.0 { 180.0 } else { deg }
+  let scaled = (v * 10.0 + 0.5).to_int()
+  "\{scaled / 10}.\{scaled % 10}°"
+}
+
+///|
+/// 角度提要画的三个图元：参考射线终点、圆弧采样点、读数落点。
+///
+/// - 参考射线沿 +x 方向，长度 = 拖拽射线长度（两条一样长才看得出"夹角"）；
+/// - 圆弧半径取 `min(28, 0.35 × 长度)`——太大会盖住顶点附近的内容，太小
+///   弧线会和两条射线糊成一团；从角 0 采样到 θ，每 2° 一段；
+/// - 读数落在弧的**角平分线**方向上、半径再往外 14pt，返回到文本左上角
+///   （与 `measure_label_anchor` 同一口径，调用方按自己的度量减一半宽度）。
+pub fn angle_geometry(
+  ax : Double,
+  ay : Double,
+  bx : Double,
+  by : Double,
+) -> ((Double, Double), Array[(Double, Double)], (Double, Double)) {
+  let dx = bx - ax
+  let dy = by - ay
+  let len = (dx * dx + dy * dy).sqrt()
+  let deg = angle_deg(ax, ay, bx, by)
+  let ref_end = (ax + len, ay)
+  let arc : Array[(Double, Double)] = []
+  if len >= 0.001 {
+    let r = if len * 0.35 < 28.0 { len * 0.35 } else { 28.0 }
+    let steps = maxi(2, (deg / 2.0).to_int())
+    let mut i = 0
+    while i <= steps {
+      let t = deg * (i.to_double() / steps.to_double())
+      let rad = t * (3.141592653589793 / 180.0)
+      arc.push((ax + r * @math.cos(rad), ay + r * @math.sin(rad)))
+      i = i + 1
+    }
+    // 读数：角平分线方向。
+    let half = deg / 2.0 * (3.141592653589793 / 180.0)
+    let rr = r + 16.0
+    (ref_end, arc, (ax + rr * @math.cos(half), ay + rr * @math.sin(half)))
+  } else {
+    (ref_end, arc, (ax + 16.0, ay - 8.0))
+  }
+}
+
+///|
+/// 语音气泡（`T451`）：云朵状外框 + 左下小尾巴，正文放在框内。
+///
+/// 为什么不做"圆角矩形 + 三角尾巴"：上游 `speechBubble` 是漫画式云朵，用户
+/// 一眼能认出"这是说的话"；圆角矩形与批注框混淆，还会被当成"另一个矩形工具"。
+///
+/// 形状用**一串等半径小圆沿轮廓采样**拼出来，而不是在圆角矩形上盖三角形：
+/// 画布只有多边形填充，没有布尔运算，云朵轮廓必须自己算成一条闭合折线。
+/// 参数只有一个 `bump`（每个鼓包的半径）：太小看不出云朵、太大会糊成正圆。
+pub const BUBBLE_BUMP : Double = 11.0
+
+///|
+/// 气泡的鼓包半径：随框子尺寸走一点点，但夹在 7..16pt——小于 7 像锯齿，
+/// 大于 16 在单行迷你气泡上糊成一团。
+pub fn bubble_bump(w : Double, h : Double) -> Double {
+  let m = if w < h { w } else { h }
+  let r = m * 0.16
+  if r < 7.0 {
+    7.0
+  } else if r > 16.0 {
+    16.0
+  } else {
+    r
+  }
+}
+
+///|
+/// 云朵轮廓（闭合折线）。`a` 的包围盒就是气泡框；尾巴挂在左下角，长 `h*0.22`
+/// 夹 10..26pt，宽度 `h*0.18` 夹 8..20pt。
+///
+/// 采样：沿每条边按 `2r` 的节距布圆心，每个圆心画半圈凸弧（`steps`=8 段），
+/// 相邻半圆在切点相接，于是外轮廓是一串连着的鼓包。四角用 3/4 圈，保证拐角
+/// 也是圆的而不是尖的。**尾巴插在左下的两个鼓包之间**：从轮廓上取两点的
+/// 外法向把尖角撑出去，再原路接回，闭合折线不交叉。
+///
+/// 退化：宽或高 < 2r 时返回空——半圆圆心会重叠成一坨，画出来是个圆饼。
+pub fn bubble_outline(a : Annot) -> Array[(Double, Double)] {
+  let w = a.x1 - a.x0
+  let h = a.y1 - a.y0
+  let r = bubble_bump(w, h)
+  if w < 2.0 * r || h < 2.0 * r {
+    return []
+  }
+  let steps = 8
+  let x0 = a.x0
+  let y0 = a.y0
+  let x1 = a.x1
+  let y1 = a.y1
+  let out : Array[(Double, Double)] = []
+  // 四条边：从 (cx,cy) 沿外法向画半圈。角度口径与屏幕一致：0=+x，y 向下。
+  // 上边：圆心 y=y0，从 π 扫到 0（顺时针经过顶点）。
+  let mut cx = x0 + r
+  while cx <= x1 - r + 0.0001 {
+    let mut i = 0
+    while i <= steps {
+      let t = 3.141592653589793 * i.to_double() / steps.to_double()
+      out.push((cx + r * @math.cos(t), y0 - r * @math.sin(t)))
+      i = i + 1
+    }
+    cx = cx + 2.0 * r
+  }
+  // 右边：圆心 x=x1，从 -π/2 扫到 π/2。
+  let mut cy = y0 + r
+  while cy <= y1 - r + 0.0001 {
+    let mut i = 0
+    while i <= steps {
+      let t = -3.141592653589793 / 2.0 +
+        3.141592653589793 * i.to_double() / steps.to_double()
+      out.push((x1 + r * @math.cos(t), cy + r * @math.sin(t)))
+      i = i + 1
+    }
+    cy = cy + 2.0 * r
+  }
+  // 下边：圆心 y=y1，从 0 扫到 -π（即经 3π/2 方向），逆序以保持顺时针。
+  let mut cx2 = x1 - r
+  while cx2 >= x0 + r - 0.0001 {
+    let mut i = 0
+    while i <= steps {
+      let t = -3.141592653589793 * i.to_double() / steps.to_double()
+      out.push((cx2 + r * @math.cos(t), y1 - r * @math.sin(t)))
+      i = i + 1
+    }
+    cx2 = cx2 - 2.0 * r
+  }
+  // 左边：圆心 x=x0，从 π/2 扫到 3π/2。
+  let mut cy2 = y1 - r
+  while cy2 >= y0 + r - 0.0001 {
+    let mut i = 0
+    while i <= steps {
+      let t = 3.141592653589793 / 2.0 +
+        3.141592653589793 * i.to_double() / steps.to_double()
+      out.push((x0 + r * @math.cos(t), cy2 + r * @math.sin(t)))
+      i = i + 1
+    }
+    cy2 = cy2 - 2.0 * r
+  }
+  out
+}
+
+///|
+/// 尾巴三角：尖角朝左下，底边贴着气泡框下沿。
+///
+/// 三点：左下角附近的两个基点 + 一个往外伸的尖点。`bubble_outline` 已经画了
+/// 一圈鼓包，尾巴直接叠上去（不挖口子）——两者都是同色填充，重叠处看不出来，
+/// 而这比"在轮廓上打洞"少一处会算错的接缝。
+pub fn bubble_tail(a : Annot) -> Array[(Double, Double)] {
+  let h = a.y1 - a.y0
+  let tw = clamp_d(h * 0.18, 8.0, 20.0)
+  let th = clamp_d(h * 0.22, 10.0, 26.0)
+  let bx = a.x0 + tw * 0.9
+  [
+    (bx - tw / 2.0, a.y1 - h * 0.06),
+    (bx + tw / 2.0, a.y1 - h * 0.06),
+    (bx - tw * 0.35, a.y1 + th),
+  ]
+}
+
+///|
+/// 小数夹取（`annot.mbt` 里自带一份，不去依赖 `main.mbt` 的 `clampf`：纯几何
+/// 函数要能在判据里单独调，不该拖一个界面文件的私有助手）。
+pub fn clamp_d(v : Double, lo : Double, hi : Double) -> Double {
+  if v < lo {
+    lo
+  } else if v > hi {
+    hi
+  } else {
+    v
+  }
+}
+
+///|
+/// 气泡正文的落点（左上角）：框内留 `pad`，垂直居中按行高估。
+/// 正文是单行（当前文字标注没有换行排版），高度按 `TEXT_LINE` 估。
+pub fn bubble_text_anchor(a : Annot, size : Double) -> (Double, Double) {
+  let pad = clamp_d(size * 0.55, 6.0, 14.0)
+  let line = size * TEXT_LINE
+  let h = a.y1 - a.y0
+  let ty = if h > line + 2.0 * pad {
+    a.y0 + (h - line) / 2.0
+  } else {
+    a.y0 + pad
+  }
+  (a.x0 + pad, ty)
 }
