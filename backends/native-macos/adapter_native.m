@@ -1305,6 +1305,14 @@ void moonui_native_window_show(moonui_ptr w) {
   TRACE("window_show");
   @autoreleasepool {
     NSWindow *win = moonui_native_nswindow(w);
+    /* 托盘叫回主窗的场景（moon-shot `T469` 用户实测）：点托盘菜单时前台是
+     * 别的应用，只 `makeKeyAndOrderFront:` 不激活进程，窗会排在活跃应用
+     * 窗口的后面。进程不活跃时先发一次激活请求——托盘点击算用户手势，
+     * 系统放行；已活跃时多发无益。（`T244` 的坑别踩回去：那只挡合成事件
+     * 的送达，不影响这里的激活请求排队生效。） */
+    if (![NSApp isActive]) {
+      [NSApp activateIgnoringOtherApps:YES];
+    }
     [win makeKeyAndOrderFront:nil];
   }
 }

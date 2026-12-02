@@ -101,6 +101,12 @@ moonui_ptr moonui_native_window_new(const char *title, int title_len, int width,
  * 三端各用 owned window 语义达成（mac addChildWindow / Win32 owned WS_POPUP /
  * GTK transient 无边框窗），不自己模拟置顶。owner 失效或不支持时返回 0。 */
 moonui_ptr moonui_native_popup_window_new(moonui_ptr owner, int width, int height);
+/* 上屏并把窗带到自己应用层的最前。mac 半在进程不活跃时先发一次激活请求
+ * （`activateIgnoringOtherApps:`）再 `makeKeyAndOrderFront:`——托盘叫回主窗
+ * 这类场景里前台是别的应用，只 orderFront 窗会排在活跃应用的窗口后面
+ * （moon-shot `T469` 用户实测：托盘「设置」开出的窗被挡住）。Windows 半
+ * `ShowWindow` 的前台规则由系统管（后台进程抢焦点会被拦成任务栏闪烁），
+ * 本机没有 Windows 真机证据，不动；GTK 半是 `gtk_window_present`。 */
 void moonui_native_window_show(moonui_ptr w);
 /* 把整棵子树当场画完（`T324` 帧原子化）。mac/GTK 是合成层整帧呈现，空实现；
  * Win32 每只控件一个 HWND、每只各欠一条 `WM_PAINT`，不在这里收笔就会被消息泵

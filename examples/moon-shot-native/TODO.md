@@ -1110,6 +1110,11 @@ X11 明确不做，诚实缺席）。
   **补修（2026-12-02，用户报）**：主设置页上鼠标一移就弹出放大镜——`loupe_bolt`
   的显隐条件只看了 `cursor`/`img`，没看页别；加 `shot.mode is ShotPage` 后主页面
   不再出放大镜。判据：145/145。
+  **补修②（2026-12-02，用户报）**：托盘「设置」开出的主窗被前台应用挡住——
+  mac `window_show` 只 `makeKeyAndOrderFront:` 不激活进程，后台应用的窗排在
+  活跃应用窗口后面。改为进程不活跃时先发 `activateIgnoringOtherApps:` 再上屏
+  （`backends/native-macos/adapter_native.m`）；Windows 半不动（后台抢焦点由
+  系统拦，无真机证据），GTK 半本来就是 `gtk_window_present`。
   **同日补**：独立图标 `assets/logo/moonshot.{png,ico}`（`moonshot_draw.js`
   自绘），Dock/任务栏与托盘用同一枚；`logo-check.js` 有逐像素对拍。
   **订正**：`T466` 的"mac 必须建窗前调 `set_dock_visible`"被 `dt3` 实测推翻
