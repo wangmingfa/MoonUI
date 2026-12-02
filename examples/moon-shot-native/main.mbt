@@ -109,9 +109,15 @@ struct Shot {
   mut auto : Bool
   /// 悬停节流的时间戳（`native_time_ms`），约 60ms 一次重查命中。
   mut hover_ms : Int32
-  /// 外部可见窗口缓存（`T436`）：命中查表用。启动时抓一次、悬停重查有节流；
+  /// 可见窗口缓存（`T436`/`T471`）：命中查表用。进截图层时重查一次，悬停期间
+  /// 按较慢的节流（`winref_ms`）再刷——用户可能在截图时开合别的窗口。列表用
+  /// `native_window_list_excluding_window(win_shot)` 取，所以主设置窗与贴图窗
+  /// 都在里面（它们跟别人的窗一样能框），只有整屏覆盖窗被排除。
   /// 空 = 本平台缺席（Wayland）或没有可见窗，悬停保持手动框选。
-  windows : Array[@native-common.WindowInfo]
+  mut windows : Array[@native-common.WindowInfo]
+  /// 窗口列表上次重查的时刻（`native_time_ms`）。与 60ms 的指针命中节流分开：
+  /// 枚举是系统调用 + 一次打包，没必要跟着指针跑。
+  mut winref_ms : Int32
   /// 样式面板当前选中的颜色 / 线宽下标（`T427`）：只影响**接下来**画的标注。
   mut style_color : Int32
   mut style_width : Int32
@@ -2248,13 +2254,10 @@ fn main raise {
   let shot = Shot::{
     mode: mode0,
     rect: Rect::new(0.0, 0.0, 0.0, 0.0),
-    windows: @native-common.relocate_window_list(
-      @native-common.native_window_list(),
-      disp_x,
-      disp_y,
-      sys_scale,
-      scale,
-    ),
+    // 初始为空：这时两只窗还没建，枚举出来的列表进图层时立刻会被重查覆盖
+    // （见 `refresh_windows`）。取证开关 `MOON_SHOT_DEMO_HOVER` 需要启动即有的
+    // 列表，它在建窗之后自己查一次。
+    windows: [],
     style_color: clamp_i32(settings.color, 0, style_colors().length() - 1),
     style_width: clamp_i32(settings.width, 0, style_widths().length() - 1),
     style_font: text_font_default(),
@@ -2296,6 +2299,7 @@ fn main raise {
     sel_preview: Rect::new(0.0, 0.0, 0.0, 0.0),
     auto: false,
     hover_ms: 0,
+    winref_ms: 0,
     status: if png.length() == 0 {
       "抓屏失败：检查屏幕录制授权"
     } else {
@@ -2500,6 +2504,23 @@ fn main raise {
     _ => ()
   }
   win_main.set_content(main_root)
+  // 可见窗口重查（`T471`）：进截图层时算一次，悬停期间按 `winref_ms` 慢节流
+  // 再算。**排除集只有覆盖窗**——主设置窗与贴图窗都是用户桌面上正常的一只窗，
+  // 悬停移上去就该框它（`native_window_list_excluding_window`）。
+  //
+  // 为什么必须现在查、而不是启动查一次：`shot.windows` 之外，窗口的矩形在
+  // 拖窗/换 Space 之后都会变，而这里用的是屏幕绝对坐标——枚举一次就固定下来
+  // 会让框选落在旧位置上。
+  let refresh_windows = fn() -> Unit raise @moonui.UiError {
+    shot.windows = @native-common.relocate_window_list(
+      @native-common.native_window_list_excluding_window(win_shot.handle()),
+      disp_x,
+      disp_y,
+      sys_scale,
+      scale,
+    )
+    shot.winref_ms = @native-common.native_time_ms()
+  }
   // 放大镜摆位（`T467` ③）：把"光标处的放大镜该在哪、多大、露不露"算成一次
   // 三件事——尺寸（`set_custom_size`，HEX 文案宽度决定）、落点
   // （`set_display_offset`，越界翻边与夹取都在这）、可见性（拖拽中/没光标时
@@ -2590,6 +2611,12 @@ fn main raise {
         Some((hx, hy)) => {
           let dpx = (hx * scale).to_int()
           let dpy = (hy * scale).to_int()
+          // 启动时 `shot.windows` 是空的（两只窗还没建），这条探针要验"命中
+          // 自己的主设置窗"就必须自己先查一次——正常路径由 `enter_capture`
+          // 查。
+          refresh_windows() catch {
+            _ => ()
+          }
           match @native-common.hit_window(shot.windows, dpx, dpy) {
             Some(wi) => {
               shot.rect = Rect::new(
@@ -3836,6 +3863,8 @@ fn main raise {
     }
     shot.mode = ShotPage
     shot.status = ""
+    // 窗口列表在建窗之后才存在，进图层时重查一次（`T471`）。
+    refresh_windows()
     println("MODE capture")
     recapture()
   }
@@ -4309,6 +4338,13 @@ fn main raise {
               (!shot.has_region || shot.auto)
             if want_hit {
               shot.hover_ms = now
+              // 列表慢节流重查（`T471`）：用户可能在截图时开合/挪动别的窗口，
+              // 或者把主设置窗拖到别处。250ms 足够跟上，又不至于每 60ms 枚举一次。
+              if now - shot.winref_ms >= 250 {
+                refresh_windows() catch {
+                  _ => ()
+                }
+              }
               let hpx = (p.x * shot.scale).to_int()
               let hpy = (p.y * shot.scale).to_int()
               match @native-common.hit_window(shot.windows, hpx, hpy) {

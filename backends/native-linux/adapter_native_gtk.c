@@ -3009,6 +3009,10 @@ moonbit_bytes_t moonui_native_window_list(void) {
   return moonbit_make_bytes(0, 0);
 }
 
+moonbit_bytes_t moonui_native_window_list_excluding_window(moonui_ptr which) {
+  return moonbit_make_bytes(0, 0);
+}
+
 moonbit_bytes_t moonui_native_window_capture_at(int x, int y) {
   return moonbit_make_bytes(0, 0);
 }

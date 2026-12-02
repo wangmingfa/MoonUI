@@ -1917,10 +1917,13 @@ typedef struct {
   int title_len;
 } MoonuiWindowListEntry;
 
-/* lp 高 32 位是"本次收集到第几条"的游标（collect=1 时推进），低 1 位 collect。 */
+/* 枚举上下文。`exclude` 决定本进程的窗怎么算（`T471`，与 mac 的 `exclude_no`
+ * 同口径）：0 = 本进程的窗一只都不报（"外部窗口"语义）；非 0 = 只排除
+ * `exclude` 这一只，其余自有窗照报（悬停框选要能框到自己的主设置窗）。 */
 typedef struct {
   MoonuiWindowListEntry *entries; /* collect=1 时的目标缓冲 */
   int count;                       /* collect=0 时累加合格条数 */
+  HWND exclude;
 } MoonuiWindowListCtx;
 
 /* 按点抓窗口自身内容（`T438`，声明与口径见 adapter.h）。过滤条件必须与
@@ -2087,7 +2090,13 @@ static BOOL moonui_native_window_list_enum(HWND hwnd, LPARAM lp) {
   }
   GetWindowThreadProcessId(hwnd, &pid);
   if (pid == GetCurrentProcessId()) {
-    return TRUE;
+    if (ctx->exclude == 0) {
+      return TRUE;
+    }
+    /* 只跳过要排除的那一只，其余自有窗留在列表里。 */
+    if (hwnd == ctx->exclude) {
+      return TRUE;
+    }
   }
   /* 工具窗（WS_EX_TOOLWINDOW：浮动调色板、部分托盘气泡）不算"用户想框选的
    * 应用窗"，滤掉。这是本机没有 DWM 头时能做的最接近 cloaked 过滤的近似：
@@ -2128,7 +2137,7 @@ static BOOL moonui_native_window_list_enum(HWND hwnd, LPARAM lp) {
   return TRUE;
 }
 
-moonbit_bytes_t moonui_native_window_list(void) {
+static moonbit_bytes_t moonui_native_window_list_impl(HWND exclude) {
   MoonuiWindowListCtx count_ctx;
   MoonuiWindowListCtx fill_ctx;
   MoonuiWindowListEntry *entries;
@@ -2142,6 +2151,7 @@ moonbit_bytes_t moonui_native_window_list(void) {
   TRACE("window_list");
   count_ctx.entries = 0;
   count_ctx.count = 0;
+  count_ctx.exclude = exclude;
   EnumWindows(moonui_native_window_list_enum, (LPARAM)&count_ctx);
   count = count_ctx.count;
   if (count <= 0) {
@@ -2154,6 +2164,7 @@ moonbit_bytes_t moonui_native_window_list(void) {
   }
   fill_ctx.entries = entries;
   fill_ctx.count = 0;
+  fill_ctx.exclude = exclude;
   EnumWindows(moonui_native_window_list_enum, (LPARAM)&fill_ctx);
   count = fill_ctx.count; /* 两遍之间窗口集合可能变（极少），以填的为准 */
   cnt32 = (int32_t)count;
@@ -2194,6 +2205,19 @@ moonbit_bytes_t moonui_native_window_list(void) {
   trimmed = moonbit_make_bytes(at, 0);
   memcpy(trimmed, out, (size_t)at);
   return trimmed;
+}
+
+moonbit_bytes_t moonui_native_window_list(void) {
+  return moonui_native_window_list_impl(0);
+}
+
+moonbit_bytes_t moonui_native_window_list_excluding_window(moonui_ptr which) {
+  HWND hwnd = moonui_native_hwnd(which);
+  if (hwnd == 0) {
+    /* 句柄无效：退回"连本进程的窗一起排除"（同 mac 的取舍）。 */
+    return moonui_native_window_list_impl(0);
+  }
+  return moonui_native_window_list_impl(hwnd);
 }
 
 /* 这只窗口当下所在那块屏的工作区，虚拟屏幕绝对坐标、物理像素（T42）。

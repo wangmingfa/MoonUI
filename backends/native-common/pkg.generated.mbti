@@ -507,6 +507,8 @@ pub fn native_window_is_key(@moonui.NativeHandle) -> Int32 raise @moonui.UiError
 
 pub fn native_window_list() -> Array[WindowInfo]
 
+pub fn native_window_list_excluding_window(@moonui.NativeHandle) -> Array[WindowInfo] raise @moonui.UiError
+
 pub fn native_window_list_from_bytes(Bytes) -> Array[WindowInfo]
 
 pub fn native_window_min_size(@moonui.NativeHandle) -> (Int32, Int32) raise @moonui.UiError

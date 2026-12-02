@@ -45,9 +45,9 @@ X11 明确不做，诚实缺席）。
 并顺手拼回一张记进历史，零新 ABI）、
 `T461`（贴图窗管理页：`⌘P` 开面板列每张贴图的尺寸与落点，点行提到最前、
 点 × 关闭，零新 ABI）。
-后续条目取新号（下一条 `T471`；`T466` 不进 Dock/任务栏、`T467` 放大镜跟随延迟、
-`T469` 主设置页 + 托盘常驻、`T470` 两窗改造已在主清单「真后端：Demo 覆盖」节
-收账，别复用这四个号）。
+后续条目取新号（下一条 `T472`；`T466` 不进 Dock/任务栏、`T467` 放大镜跟随延迟、
+`T469` 主设置页 + 托盘常驻、`T470` 两窗改造、`T471` 悬停框选自有窗已在主清单
+「真后端：Demo 覆盖」节收账，别复用这五个号）。
 
 ---
 
@@ -1220,6 +1220,26 @@ X11 明确不做，诚实缺席）。
   **证据边界**：真机目视（点「开始截图」后主设置窗留在屏上、且出现在抓到的
   底图里）待机器解锁空闲后补跑；Windows / Linux 的"藏覆盖窗"老路本轮未改，
   只有编译期通过。
+- [x] **悬停框选框不到自己的主设置窗**（`T471`，2026-12-02）
+  用户报：截图时鼠标移到 moon-shot 主界面，选框不切过去，别的窗口都正常。
+  两个原因叠在一起：①`moonui_native_window_list` 过滤的是"本进程**全部**窗"
+  （`T436` 的原意只是滤掉整屏覆盖窗，否则悬停永远命中自己），于是主设置窗
+  也跟着被滤了；②`shot.windows` 只在 `main` 启动时枚举一次，那时两只窗还没
+  建，之后不刷新（拖窗 / 换 Space 之后矩形也会过期）。
+  **实现**：新 ABI `moonui_native_window_list_excluding_window(which)`——打包
+  布局、坐标系、z 序与 `moonui_native_window_list` 逐字节相同，唯一区别是本
+  进程的窗只排除 `which`（mac 按 `CGWindowID`，Windows 按 `HWND` 比对），
+  句柄无效时退回全排除。老 ABI 不动（它的"只看外部窗"语义是窗口截图命中与
+  取证枚举要的）。moon-shot 侧 `shot.windows` 改可变、新增 `winref_ms`，
+  `refresh_windows()` 在 `enter_capture` 里查一次、悬停期间按 250ms 慢节流
+  重查（与 60ms 的指针命中节流分开）；`MOON_SHOT_DEMO_HOVER` 探针自己先查
+  一次（启动时列表是空的）。
+  **判据**：`moon test packages/moonui examples/moon-shot-native
+  backends/native-common` 589/589；`moon check --deny-warn` 净；`clang
+  -fsyntax-only`（mac adapter）净；`scripts/abi-symbols.sh` 286 × 3 端；abi
+  覆盖率棘轮已 `--update`（新符号一个）。
+  **证据边界**：真机目视（鼠标移到主设置窗上，选框跟着贴上去）待补跑；
+  Windows / Linux 只过了编译期。
 - [x] **设置面板**（`T442`，2026-12-01）
   快捷键、保存目录、默认标注样式、主题。
   新文件 `settings.mbt`：`Settings`（save_dir / color / width / theme）+ 纯函数

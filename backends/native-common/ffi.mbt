@@ -197,6 +197,9 @@ extern "c" fn c_screen_work_area_origin() -> Int64 = "moonui_native_screen_work_
 extern "c" fn c_window_list() -> Bytes = "moonui_native_window_list"
 
 ///|
+extern "c" fn c_window_list_excluding_window(which : Int64) -> Bytes = "moonui_native_window_list_excluding_window"
+
+///|
 extern "c" fn c_display_list() -> Bytes = "moonui_native_display_list"
 
 ///|
@@ -1493,6 +1496,21 @@ fn rd_i32(b : Bytes, at : Int32) -> Int32 {
 /// 数组会把"窗口矩形乱码"喂给选区，比不返回更坏。
 pub fn native_window_list() -> Array[WindowInfo] {
   native_window_list_from_bytes(c_window_list())
+}
+
+///|
+/// 同上，但**只排除 `which` 这一只窗**（`T471`）。本进程的其余窗照报——
+/// 截图工具的"悬停自动框选"要把自己的主设置窗当普通窗框进来，而整屏覆盖窗
+/// 必须滤掉（它盖住一切，留着等于悬停永远命中自己）。
+///
+/// 句柄无效时后端退回 `native_window_list` 那套"本进程全排除"，所以调用方
+/// 只管传覆盖窗句柄，不必先判有效性。Wayland 同 `native_window_list` 缺席。
+pub fn native_window_list_excluding_window(
+  which : @moonui.NativeHandle,
+) -> Array[WindowInfo] raise @moonui.UiError {
+  native_window_list_from_bytes(
+    c_window_list_excluding_window(handles.resolve(which).0),
+  )
 }
 
 ///|

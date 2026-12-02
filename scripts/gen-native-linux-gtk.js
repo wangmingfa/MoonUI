@@ -3507,6 +3507,8 @@ ABSENT.set("moonui_native_webview_load", `  return -2;`);
  * 拿到空数组就保持手动框选，不弹错。不做 X11 的 XQueryTree 假装 Wayland 能用
  * （同抓屏那条裁决：X11 明确不做）。 */
 ABSENT.set("moonui_native_window_list", `  return moonbit_make_bytes(0, 0);`);
+/* 同上，只排除某一只窗那版（`T471`）：同一条 Wayland 裁决，空包诚实缺席。 */
+ABSENT.set("moonui_native_window_list_excluding_window", `  return moonbit_make_bytes(0, 0);`);
 /* 按点抓窗口内容（`T438`）：与上一条同一条裁决——Wayland 既不暴露窗口坐标、
  * 也不允许客户端读别的应用的内容（安全模型如此，不是没实现）。空包是诚实缺席，
  * 调用方回落到"屏幕抓屏的那块"。 */

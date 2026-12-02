@@ -2893,13 +2893,16 @@ moonbit_bytes_t moonui_native_display_list(void) {
  * 覆盖窗，够用。
  *
  * 过滤：只留 layer == 0 的（普通应用窗；menu bar / Dock / 桌面图标层都不是 0）、
- * 尺寸为正、且**不是我们自己的进程**（覆盖窗本身必须滤掉，否则悬停永远命中
- * 自己那张整屏窗，等于把所有外部窗口都盖住了）。z 序：CGWindowList 从前到后，
- * 直接照抄。
+ * 尺寸为正，本进程的窗按 `exclude_no` 处理（`T471`）：
+ *   `exclude_no == 0`  本进程的窗**一只都不报**（`moonui_native_window_list`，
+ *                      "外部窗口"语义：覆盖窗稀释进来会永远命中自己）；
+ *   否则               只排除 windowNumber == `exclude_no` 的那一只，其余自有窗
+ *                      照报（`_excluding_window`：主设置窗要能被悬停框中）。
+ * z 序：CGWindowList 从前到后，直接照抄。
  *
  * 授权：kCGWindowName 需要屏幕录制授权才读得到，没授权时标题为空串——这不
  * 影响命中（命中不看标题），只影响 UI 上要不要显示窗口名，所以照报。 */
-moonbit_bytes_t moonui_native_window_list(void) {
+static moonbit_bytes_t moonui_native_window_list_impl(CGWindowID exclude_no) {
   CFArrayRef cf;
   NSArray *list;
   CFIndex i, n;
@@ -2925,11 +2928,21 @@ moonbit_bytes_t moonui_native_window_list(void) {
     NSDictionary *d = [list objectAtIndex:(NSUInteger)i];
     NSNumber *layer = [d objectForKey:(id)kCGWindowLayer];
     NSNumber *owner = [d objectForKey:(id)kCGWindowOwnerPID];
+    NSNumber *num = [d objectForKey:(id)kCGWindowNumber];
     if (layer == nil || [layer intValue] != 0) {
       continue;
     }
-    if (owner == nil || [owner intValue] == (int)self_pid) {
+    if (owner == nil) {
       continue;
+    }
+    if ([owner intValue] == (int)self_pid) {
+      if (exclude_no == 0) {
+        continue;
+      }
+      /* 只跳过要排除的那一只，其余自有窗留在列表里。 */
+      if (num != nil && (CGWindowID)[num unsignedIntValue] == exclude_no) {
+        continue;
+      }
     }
     count += 1;
   }
@@ -2952,6 +2965,7 @@ moonbit_bytes_t moonui_native_window_list(void) {
       NSDictionary *d = [list objectAtIndex:(NSUInteger)i];
       NSNumber *layer = [d objectForKey:(id)kCGWindowLayer];
       NSNumber *owner = [d objectForKey:(id)kCGWindowOwnerPID];
+      NSNumber *num = [d objectForKey:(id)kCGWindowNumber];
       NSDictionary *bounds;
       CGRect r;
       NSString *title;
@@ -2961,8 +2975,17 @@ moonbit_bytes_t moonui_native_window_list(void) {
       if (layer == nil || [layer intValue] != 0) {
         continue;
       }
-      if (owner == nil || [owner intValue] == (int)self_pid) {
+      if (owner == nil) {
         continue;
+      }
+      if ([owner intValue] == (int)self_pid) {
+        if (exclude_no == 0) {
+          continue;
+        }
+        /* 只跳过要排除的那一只，其余自有窗留在列表里。 */
+        if (num != nil && (CGWindowID)[num unsignedIntValue] == exclude_no) {
+          continue;
+        }
       }
       bounds = [d objectForKey:(id)kCGWindowBounds];
       if (bounds == nil ||
@@ -3016,6 +3039,20 @@ moonbit_bytes_t moonui_native_window_list(void) {
       return trimmed;
     }
   }
+}
+
+moonbit_bytes_t moonui_native_window_list(void) {
+  return moonui_native_window_list_impl(0);
+}
+
+moonbit_bytes_t moonui_native_window_list_excluding_window(moonui_ptr which) {
+  NSWindow *only = moonui_native_nswindow(which);
+  if (only == nil) {
+    /* 句柄无效：退回"连本进程的窗一起排除"。宁可少框一只自己的窗，也不能
+     * 把整屏覆盖窗报进命中表——那会让悬停永远停在它身上。 */
+    return moonui_native_window_list_impl(0);
+  }
+  return moonui_native_window_list_impl((CGWindowID)[only windowNumber]);
 }
 
 /* CGImage → PNG 字节（`T438` 窗口截图与抓屏共用这一步编码）。空包 = 编码失败。 */

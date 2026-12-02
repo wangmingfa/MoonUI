@@ -427,6 +427,24 @@ moonbit_bytes_t moonui_native_display_list(void);
  * 命中逻辑不看标题。 */
 moonbit_bytes_t moonui_native_window_list(void);
 
+/* 可见窗口枚举，但只排除 `which` **这一只**（`T471`）。打包布局、坐标系、z 序
+ * 与 `moonui_native_window_list` 逐字节相同，唯一区别是"本进程的窗怎么算"：
+ *
+ *   `moonui_native_window_list`   本进程的窗**一只都不报**——它服务"外部窗口"
+ *                                 这个语义（窗口截图命中、取证枚举），把覆盖窗
+ *                                 报进来会永远命中自己那张整屏窗。
+ *   `_excluding_window`           本进程的窗**只排除 `which`**，其余照报。
+ *
+ * 截图工具的"悬停自动框选"要的是后者（`T471`）：主设置窗跟别人的窗一样是
+ * 桌面的一部分，用户把鼠标移上去就该框它；只有整屏覆盖窗必须滤掉，否则它盖
+ * 住一切、悬停永远命中它自己。
+ *
+ * 三端：mac / Windows 按上面的口径真过滤；Linux Wayland 诚实缺席（空包），
+ * 与 `window_list` 同一条边界。`which` 无效（已销毁 / 平台没有这个句柄概念）
+ * 时 mac / Windows 退回"连本进程的窗一起排除"——宁可少框一只自己的窗，也
+ * 不能把整屏覆盖窗报进命中表。 */
+moonbit_bytes_t moonui_native_window_list_excluding_window(moonui_ptr which);
+
 /* 按点抓**某个窗口自身的内容**（`T438` 窗口截图）。入参是物理像素屏幕坐标
  * （与 `window_list` / `screen_capture` 同一坐标系），抓"该点命中的最上层外部
  * 窗口"整窗。返回 PNG 字节；空包 = 没命中窗口 / 平台缺席 / 抓取失败。
