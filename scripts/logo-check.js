@@ -162,8 +162,8 @@ function main() {
   else pass('白底反解公式', '合成白底图反解回原色（a=255 精确，其余按 1/af 放大舍入容差）');
 
   // ---- ⑥ moon-shot 图标：自绘脚本与入库产物逐像素一致 ----
-  // （`T469` 收尾）主图与托盘图各自对拍 PNG，ICO 再走多尺寸对拍——两张图
-  // 都只在 scripts/logo-check.js 与资产的闭环里，改了 draw.js 没重渲就会红。
+  // （`T469` 收尾）对拍 PNG，ICO 再走多尺寸对拍——图只在 scripts/logo-check.js
+  // 与资产的闭环里，改了 draw.js 没重渲就会红。
   const moonshot = require('../assets/logo/moonshot_draw.js');
   const msAppDrawn = moonshot.draw();
   const msAppPng = img.decodePNG(
@@ -172,13 +172,6 @@ function main() {
   const msAppIco = img.icoFromImage(msAppDrawn, moonshot.ICO_SIZES);
   icoEqual('moonshot.ico 六条像素', msAppIco,
     fs.readFileSync(path.join(LOGO, 'moonshot.ico')));
-  const msTrayDrawn = moonshot.drawTray();
-  const msTrayPng = img.decodePNG(
-    fs.readFileSync(path.join(LOGO, 'moonshot_tray.png')));
-  rgbaEqual('moonshot_tray.png 自绘 256 托盘图', msTrayDrawn, msTrayPng);
-  const msTrayIco = img.icoFromImage(msTrayDrawn, moonshot.TRAY_ICO_SIZES);
-  icoEqual('moonshot_tray.ico 六条像素', msTrayIco,
-    fs.readFileSync(path.join(LOGO, 'moonshot_tray.ico')));
 
   // ---- ⑤ PNG 编解码自洽（合成图往返） ----
   const enc = img.encodePNG(synthetic, 1024, 1024);

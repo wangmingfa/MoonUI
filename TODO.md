@@ -2708,9 +2708,9 @@
   干净 worktree 上同样复现（40/47），与 `T399` 记的像素 flake 同类，非本刀引入；
   ②真窗读数（关窗后 Dock 图标消失 / 托盘「退出」才退出）本机未取——机器锁屏，
   需解锁空闲后真跑 `moon run examples/moon-shot-native` 目视 + 托盘点「退出」。
-  **同日补**：独立图标 `assets/logo/moonshot{,_tray}.{png,ico}`（`moonshot_draw.js`
-  自绘：夜色底 + 琥珀四角框 + 月牙；托盘是同族透明底小图），`app.set_icon` /
-  `set_tray_icon` 两条都改指它，`scripts/logo-check.js` 加两图两 ICO 的逐像素对拍。
+  **同日补**：独立图标 `assets/logo/moonshot.{png,ico}`（`moonshot_draw.js`
+  自绘：夜色底 + 琥珀四角框 + 月牙），Dock / 任务栏与托盘用**同一枚**
+  （用户口径；曾试过给托盘另做小图，已删），`scripts/logo-check.js` 加逐像素对拍。
 
 ## 真后端：Demo 覆盖
 
