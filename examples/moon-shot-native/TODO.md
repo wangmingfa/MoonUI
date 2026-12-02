@@ -1115,6 +1115,10 @@ X11 明确不做，诚实缺席）。
   活跃应用窗口后面。改为进程不活跃时先发 `activateIgnoringOtherApps:` 再上屏
   （`backends/native-macos/adapter_native.m`）；Windows 半不动（后台抢焦点由
   系统拦，无真机证据），GTK 半本来就是 `gtk_window_present`。
+  **补修③（2026-12-02，用户报）**：截图页固定顶栏盖住系统菜单栏，改成跟着
+  选区走的悬浮面板（纯函数 `hint_panel_layout`：选区外上→外下→内侧顶边，
+  没选区锚底部工具条上方；状态文案同行并入面板），geom 判据 5 条，
+  moon-shot 150/150。
   **同日补**：独立图标 `assets/logo/moonshot.{png,ico}`（`moonshot_draw.js`
   自绘），Dock/任务栏与托盘用同一枚；`logo-check.js` 有逐像素对拍。
   **订正**：`T466` 的"mac 必须建窗前调 `set_dock_visible`"被 `dt3` 实测推翻

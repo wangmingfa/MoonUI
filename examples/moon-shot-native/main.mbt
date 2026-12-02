@@ -1231,9 +1231,11 @@ fn paint(dl : @moonui.DrawList, env : @moonui.PaintEnv, st : Shot) -> Unit {
   }
   // 放大镜不在这里画（`T467` ③）：它是根之上的那只小自绘面（`loupe`），
   // 鼠标每移一步只重画那一小块，不再牵动这张全屏面。
-  let bar_h = 40.0
+  // 提示浮层（用户报 `T469`）：固定顶栏把系统菜单栏整个盖住，改成跟着选区
+  // 走的悬浮面板——选区上方放得下放上方，不够放下方，外面两侧都放不下才贴
+  // 选区内侧；没选区时锚在底部工具条上方。落点是纯函数 `hint_panel_layout`
+  // （geom.mbt，判据在 geom_wbtest.mbt），这里只量字画框。
   let ui = chrome(st.theme)
-  dl.fill_rect(0.0, 0.0, w, bar_h, rgb=ui.bar_bg, alpha=235)
   let hint = if st.edit is Some(_) {
     // 编辑态的提示要写"输入法可用"：用户按了 T 点了画布却没反应时，第一反应
     // 就是"是不是不准打字"，这条文案是唯一的自解释。
@@ -1249,13 +1251,32 @@ fn paint(dl : @moonui.DrawList, env : @moonui.PaintEnv, st : Shot) -> Unit {
   } else {
     "Moon Shot · MoonUI    拖拽框选    Enter 保存整屏（或双击选整屏）    Esc 回主页面"
   }
-  dl.text(hint, 16.0, 12.0, size=13.0, bold=true, rgb=ui.bar_text)
-  if st.status.length() > 0 {
-    let (tw, _) = env.measure_text(st.status, 12.0, false)
+  let (hint_tw, hint_th) = env.measure_text(hint, 13.0, true)
+  let (status_tw, status_th) = env.measure_text(st.status, 12.0, false)
+  let has_status = st.status.length() > 0
+  let pad_x = 12.0
+  let panel_h = 30.0
+  let panel_w = if has_status {
+    hint_tw + 24.0 + status_tw + 2.0 * pad_x
+  } else {
+    hint_tw + 2.0 * pad_x
+  }
+  let sel = if st.has_region { Some(st.rect) } else { None }
+  let (px, py) = hint_panel_layout(w, h, sel, panel_w, panel_h)
+  dl.fill_rect(px, py, panel_w, panel_h, radius=10.0, rgb=ui.bar_bg, alpha=235)
+  dl.text(
+    hint,
+    px + pad_x,
+    py + (panel_h - hint_th) / 2.0 + 1.0,
+    size=13.0,
+    bold=true,
+    rgb=ui.bar_text,
+  )
+  if has_status {
     dl.text(
       st.status,
-      maxf(16.0, w - tw - 16.0),
-      13.0,
+      px + panel_w - pad_x - status_tw,
+      py + (panel_h - status_th) / 2.0 + 1.0,
       size=12.0,
       rgb=ui.ok_text,
     )

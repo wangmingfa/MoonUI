@@ -482,3 +482,41 @@ pub fn region_display_px(
   }
   (x, y, w, h)
 }
+
+///|
+/// 提示浮层的落点（用户报 `T469`：固定顶栏把系统菜单栏盖住了）。规则按用户
+/// 口径：有选区时优先放选区**外**——上方放得下放上方，不够放下方；外面两侧
+/// 都放不下才贴选区**内侧**顶边。没选区时锚在底部工具条上方居中（底部安全，
+/// 永不碰菜单栏）。水平一律锚点居中、垂直夹进视口，保证面板完整可见。
+/// 返回面板左上角。纯几何，判据在 `geom_wbtest.mbt`。
+pub fn hint_panel_layout(
+  vw : Double,
+  vh : Double,
+  sel : Rect?,
+  pw : Double,
+  ph : Double,
+) -> (Double, Double) {
+  let gap = 10.0
+  let margin = 8.0
+  let pw = clampf(pw, 0.0, maxf(0.0, vw - 2.0 * margin))
+  let ph = clampf(ph, 0.0, maxf(0.0, vh - 2.0 * margin))
+  let (cx, y0) = match sel {
+    Some(r) => ((r.x0 + r.x1) / 2.0, r.y0 - gap - ph)
+    None => (vw / 2.0, vh - ph - 72.0)
+  }
+  let mut y = y0
+  if y < margin {
+    // 上方不够：先试下方；下方也放不下才贴选区内侧顶边。无选区的底部锚点
+    // 不走这个分支（极矮视口的越界交给最后的夹取）。
+    match sel {
+      Some(r) => {
+        let below = r.y1 + gap
+        y = if below + ph <= vh - margin { below } else { r.y0 + gap }
+      }
+      None => ()
+    }
+  }
+  let y = clampf(y, margin, maxf(margin, vh - margin - ph))
+  let x = clampf(cx - pw / 2.0, margin, maxf(margin, vw - margin - pw))
+  (x, y)
+}

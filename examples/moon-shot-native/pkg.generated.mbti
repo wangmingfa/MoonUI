@@ -102,6 +102,8 @@ pub fn gif_palette_rgb(Int32) -> (Int32, Int32, Int32)
 
 pub fn has_mosaic(Array[Annot]) -> Bool
 
+pub fn hint_panel_layout(Double, Double, Rect?, Double, Double) -> (Double, Double)
+
 pub fn index_of_i32(Array[Int32], Int32) -> Int32?
 
 pub fn join_pngs(Array[Bytes]) -> Bytes
