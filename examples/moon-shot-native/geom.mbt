@@ -76,6 +76,87 @@ pub fn Rect::height(self : Rect) -> Double {
 }
 
 ///|
+/// 缓出曲线（`T472` 选区过渡）：`t ∈ [0, 1]` 映射到 `[0, 1]`，起步快、收尾慢。
+///
+/// 为什么不用线性：框选框从一只窗跳到另一只窗，线性插值看起来像"匀速滑过去"，
+/// 而缓出更像"啪地跳过去、最后一下吸住"，与系统窗口动画一个手感。三次方
+/// 够用——更高阶收尾太拖，140ms 的短动画里看不出差别。
+///
+/// 越界输入夹到边界，不返回外插值（外插会让框选中途冲出视口）。
+pub fn ease_out_cubic(t : Double) -> Double {
+  let c = clampf(t, 0.0, 1.0)
+  let u = 1.0 - c
+  1.0 - u * u * u
+}
+
+///|
+/// 矩形插值（`T472`）：`t = 0` 给 `a`，`t = 1` 给 `b`。
+///
+/// 逐边而不是"插中心 + 插尺寸"：后者的中间帧会先平移再缩放，框会飘到两只窗
+/// 之间的空地上；逐边是四条边各自收拢，看起来就是"框住的范围在换"。
+pub fn rect_lerp(a : Rect, b : Rect, t : Double) -> Rect {
+  let c = clampf(t, 0.0, 1.0)
+  Rect::{
+    x0: a.x0 + (b.x0 - a.x0) * c,
+    y0: a.y0 + (b.y0 - a.y0) * c,
+    x1: a.x1 + (b.x1 - a.x1) * c,
+    y1: a.y1 + (b.y1 - a.y1) * c,
+  }
+}
+
+///|
+/// 一次选区过渡（`T472`）：从 `from` 走 `dur_ms` 到 `to`。
+///
+/// 时刻用 `native_time_ms` 那套截断成 `Int32` 的毫秒（`T221` 的差值口径）：
+/// 只做减法、不比大小，回绕也成立。
+pub struct RectAnim {
+  from : Rect
+  to : Rect
+  start_ms : Int32
+  dur_ms : Int32
+}
+
+///|
+/// 过渡已走的比例，`[0, 1]`。`dur_ms <= 0` 视为瞬间完成——不能让一次写坏的
+/// 时长变成除零。
+pub fn RectAnim::progress(self : RectAnim, now_ms : Int32) -> Double {
+  if self.dur_ms <= 0 {
+    return 1.0
+  }
+  (now_ms - self.start_ms).to_double() / self.dur_ms.to_double()
+}
+
+///|
+/// 这一拍该画在哪：还没走完就按缓出插值，走完就精确落在 `to`。
+///
+/// 起点与终点完全相同（原地不动）时也走这条，结果就是 `to` 本身——调用方
+/// 不必先判"要不要动"。
+pub fn RectAnim::at(self : RectAnim, now_ms : Int32) -> Rect {
+  let t = ease_out_cubic(self.progress(now_ms))
+  rect_lerp(self.from, self.to, t)
+}
+
+///|
+/// 走完了没有。调用方据此把 `anim` 置空、停掉那一条重绘链。
+pub fn RectAnim::done(self : RectAnim, now_ms : Int32) -> Bool {
+  self.progress(now_ms) >= 1.0
+}
+
+///|
+/// 两个矩形是不是"看不出区别"（四条边都在 `eps` 之内）。
+///
+/// 悬停每 60ms 命中一次同一个窗口：每次重新起一段过渡会有两个坏处——过渡
+/// 永远走不完（每 60ms 被重置），而且这 140ms 里白排一整条重绘链。判据放宽
+/// 到 0.5pt：同一只窗的物理像素换算与 `clamp_inside` 都是确定性的，抖动不会
+/// 超过它；换窗一定远超它。
+pub fn rects_close(a : Rect, b : Rect, eps : Double) -> Bool {
+  absf(a.x0 - b.x0) <= eps &&
+  absf(a.y0 - b.y0) <= eps &&
+  absf(a.x1 - b.x1) <= eps &&
+  absf(a.y1 - b.y1) <= eps
+}
+
+///|
 /// 半开半闭的口径（左边/上边算在内）。判据里别拿"刚好落在右边上"当内部：
 /// 右边同时是调整热区，语义上属于边。
 pub fn Rect::contains(self : Rect, x : Double, y : Double) -> Bool {

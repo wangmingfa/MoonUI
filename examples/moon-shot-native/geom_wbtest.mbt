@@ -815,3 +815,88 @@ test "hint_panel_layout: 水平与面板宽都夹进视口" {
     (8.0, 260.0),
   )
 }
+
+///|
+/// 缓出曲线咬的是"线性插值"和"外插"。线性在 t=0.5 给 0.5，缓出必须更大
+/// （起步快）；越界输入必须夹住——外插会让框选中途冲出视口，屏幕上表现为
+/// "框飞出去又弹回来"。
+test "moon-shot 几何：缓出曲线端点锚定、中点先快、越界夹住" {
+  assert_true(near(ease_out_cubic(0.0), 0.0))
+  assert_true(near(ease_out_cubic(1.0), 1.0))
+  // 线性在这儿是 0.5；三次缓出 1-0.5³ = 0.875。
+  assert_true(ease_out_cubic(0.5) > 0.5)
+  assert_true(near(ease_out_cubic(0.5), 0.875))
+  // 单调不减：任何一段都不许回头。
+  assert_true(ease_out_cubic(0.25) < ease_out_cubic(0.5))
+  assert_true(ease_out_cubic(0.5) < ease_out_cubic(0.75))
+  // 越界夹到端点，不外插。
+  assert_true(near(ease_out_cubic(-3.0), 0.0))
+  assert_true(near(ease_out_cubic(4.0), 1.0))
+}
+
+///|
+/// 矩形插值咬的是"逐边插"与"插中心"。两只窗一上一下时两种写法在 t=0.5
+/// 恰好同值，所以这里用"一大一小、错开"的一对：逐边插的中间帧四条边各自
+/// 在两者之间，中心也确实在两者中心之间——**但边不会越出两端**。真按
+/// 中心+尺寸插，中间帧可能出现比两端都大的框（尺寸插值负向外插那种）。
+test "moon-shot 几何：矩形插值端点精确、中间帧夹在两端之间" {
+  let a = Rect::new(100.0, 100.0, 400.0, 300.0)
+  let b = Rect::new(600.0, 500.0, 700.0, 560.0)
+  let s = rect_lerp(a, b, 0.0)
+  assert_true(near(s.x0, 100.0) && near(s.x1, 400.0))
+  let e = rect_lerp(a, b, 1.0)
+  assert_true(near(e.x0, 600.0) && near(e.x1, 700.0))
+  let m = rect_lerp(a, b, 0.5)
+  assert_true(near(m.x0, 350.0) && near(m.x1, 550.0))
+  assert_true(near(m.y0, 300.0) && near(m.y1, 430.0))
+  // 中间帧的每条边都在两端的对应边之间，不许越出去。
+  assert_true(m.x0 >= a.x0 && m.x0 <= b.x0)
+  assert_true(m.x1 >= a.x1 && m.x1 <= b.x1)
+  assert_true(m.y0 >= a.y0 && m.y0 <= b.y0)
+  assert_true(m.y1 >= a.y1 && m.y1 <= b.y1)
+  // 归一性：插出来的仍然是 x0<=x1、y0<=y1。
+  assert_true(m.x0 <= m.x1 && m.y0 <= m.y1)
+  // 插值也要夹 t：外插同样会让框越界。
+  let o = rect_lerp(a, b, 5.0)
+  assert_true(near(o.x0, 600.0) && near(o.x1, 700.0))
+}
+
+///|
+/// "同不同"的判据只能靠误差带：这一条咬两件事——同一只窗重算（误差远小于
+/// 0.5pt）不许被当成换窗，换窗（哪怕只差几十个点）必须被认出。
+test "moon-shot 几何：矩形近似相等只放行亚像素抖动" {
+  let a = Rect::new(10.0, 20.0, 110.0, 220.0)
+  let same = Rect::new(10.2, 19.8, 110.3, 220.1)
+  assert_true(rects_close(a, same, 0.5))
+  let nudged = Rect::new(12.0, 20.0, 110.0, 220.0)
+  assert_true(!rects_close(a, nudged, 0.5))
+  assert_true(rects_close(a, a, 0.0))
+}
+
+///|
+/// 过渡本身：还没到时长时停在中间，走满后精确落在终点，且越界/坏时长都不
+/// 会卡在中间不动。
+test "moon-shot 几何：过渡按时间走到终点并精确落位" {
+  let from = Rect::new(100.0, 100.0, 400.0, 300.0)
+  let to = Rect::new(600.0, 500.0, 700.0, 560.0)
+  let anim = { from, to, start_ms: 1000, dur_ms: 140, }
+  // 起手在 from。
+  let p0 = anim.at(1000)
+  assert_true(rects_close(p0, from, 0.001))
+  // 走到一半：既不在 from 也不在 to（缓出下已走 87.5%，所以离 to 更近）。
+  let mid = anim.at(1070)
+  assert_true(!rects_close(mid, from, 1.0))
+  assert_true(!rects_close(mid, to, 1.0))
+  // 走满：精确在 to，且报告 done。
+  let end = anim.at(1140)
+  assert_true(rects_close(end, to, 0.001))
+  assert_true(anim.done(1140))
+  assert_true(!anim.done(1100))
+  // 时刻回绕（`Int32` 差值口径）：start 在回绕前，now 在回绕后，差值仍对。
+  let wrap = { from, to, start_ms: 2147483600, dur_ms: 140, }
+  assert_true(!wrap.done(2147483647))
+  // 坏时长不许变成"永远不动"：`dur_ms = 0` 立刻算走完、落在 to。
+  let instant = { from, to, start_ms: 0, dur_ms: 0, }
+  assert_true(instant.done(0))
+  assert_true(rects_close(instant.at(0), to, 0.001))
+}

@@ -78,6 +78,8 @@ pub fn distribute_annots(Array[Annot], Int32) -> Array[Annot]
 
 pub fn draw_main_window(@moonui.DrawList, @moonui.PaintEnv, Theme, String, Int32, Int32, String) -> Unit
 
+pub fn ease_out_cubic(Double) -> Double
+
 pub fn ellipse_ring(Double, Double, Double, Double, Double, Int32) -> Array[(Double, Double)]
 
 pub fn find_overlap(Array[Int32], Array[Int32], Int32, Int32, Int32, Int32) -> Int32?
@@ -183,6 +185,10 @@ pub fn recent_parse(String) -> Array[RecentEntry]
 pub fn recent_row_label(Int32, RecentEntry, Int32) -> String
 
 pub fn recent_to_text(Array[RecentEntry]) -> String
+
+pub fn rect_lerp(Rect, Rect, Double) -> Rect
+
+pub fn rects_close(Rect, Rect, Double) -> Bool
 
 pub fn region_display_px(Rect, Double, Int32, Int32) -> (Int32, Int32, Int32, Int32)
 
@@ -396,6 +402,16 @@ pub fn Rect::new(Double, Double, Double, Double) -> Self
 pub fn Rect::resize(Self, Handle, Double, Double) -> Self
 pub fn Rect::translated(Self, Double, Double) -> Self
 pub fn Rect::width(Self) -> Double
+
+pub struct RectAnim {
+  from : Rect
+  to : Rect
+  start_ms : Int32
+  dur_ms : Int32
+}
+pub fn RectAnim::at(Self, Int32) -> Rect
+pub fn RectAnim::done(Self, Int32) -> Bool
+pub fn RectAnim::progress(Self, Int32) -> Double
 
 pub(all) struct Settings {
   mut save_dir : String

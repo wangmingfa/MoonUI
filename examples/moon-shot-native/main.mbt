@@ -42,6 +42,10 @@ struct Shot {
   /// `ShotPage` = 整屏截图覆盖页。两页同一个窗口，只换形态与绘制。
   mut mode : UiMode
   mut rect : Rect
+  /// 选区过渡（`T472`）：悬停自动框选换到另一只窗时，从旧框滑到新框。
+  /// `None` = 没有在过渡。`rect` 始终是**终点**——命中判定、保存、标注坐标
+  /// 都按它算，过渡只影响绘制，所以过渡途中按下鼠标不会框住一个幻影位置。
+  mut anim : RectAnim?
   mut drag : Drag
   mut has_region : Bool
   mut saved : Bool
@@ -1095,10 +1099,21 @@ fn paint(dl : @moonui.DrawList, env : @moonui.PaintEnv, st : Shot) -> Unit {
   }
   // 底图由下层原生 Image 控件铺（方向交给平台，不用 `DrawList::image`——
   // 那条在 mac 上按 T410 契约是 y 反的，拿来铺正立桌面会倒置）。
-  let x0 = st.rect.x0
-  let y0 = st.rect.y0
-  let rw = st.rect.width()
-  let rh = st.rect.height()
+  // 画哪个矩形（`T472`）：有过渡时按当前时刻插值，没有就是 `st.rect` 本身。
+  // 只在绘制这一处换手——`st.rect` 仍是终点，命中/保存/标注全按终点算，所以
+  // 过渡途中下手拖动时，用户拖到的正是最终那个框，不会框住半路上的幻影。
+  //
+  // 时刻在这里现取而不是缓存：`paint` 的每次调用都对应一张真正的帧，缓存的
+  // 时刻会让"重画但没人推进时间"的那一帧停在原地。
+  let anim = st.anim
+  let shown = match anim {
+    Some(a) => a.at(@native-common.native_time_ms())
+    None => st.rect
+  }
+  let x0 = shown.x0
+  let y0 = shown.y0
+  let rw = shown.width()
+  let rh = shown.height()
   if st.has_region || dragging(st.drag) {
     // 选区外压暗；选区保持透明，让下层 Image 原亮度透出来。
     let dim = 0x0B0D12
@@ -1124,7 +1139,7 @@ fn paint(dl : @moonui.DrawList, env : @moonui.PaintEnv, st : Shot) -> Unit {
       while i < handles.length() {
         let hd = handles[i]
         if compact == false || is_corner(hd) {
-          let (hx, hy) = st.rect.handle_point(hd)
+          let (hx, hy) = shown.handle_point(hd)
           dl.fill_rect(
             hx - s / 2.0,
             hy - s / 2.0,
@@ -1255,7 +1270,9 @@ fn paint(dl : @moonui.DrawList, env : @moonui.PaintEnv, st : Shot) -> Unit {
   } else {
     hint_tw + 2.0 * pad_x
   }
-  let sel = if st.has_region { Some(st.rect) } else { None }
+  // 提示面板跟着**画出来的**框走：跟着终点走会让面板在过渡期间先跳过去，
+  // 看起来像两段动画不同步。
+  let sel = if st.has_region { Some(shown) } else { None }
   let (px, py) = hint_panel_layout(w, h, sel, panel_w, panel_h)
   dl.fill_rect(px, py, panel_w, panel_h, radius=10.0, rgb=ui.bar_bg, alpha=235)
   dl.text(
@@ -2254,6 +2271,7 @@ fn main raise {
   let shot = Shot::{
     mode: mode0,
     rect: Rect::new(0.0, 0.0, 0.0, 0.0),
+    anim: None,
     // 初始为空：这时两只窗还没建，枚举出来的列表进图层时立刻会被重查覆盖
     // （见 `refresh_windows`）。取证开关 `MOON_SHOT_DEMO_HOVER` 需要启动即有的
     // 列表，它在建窗之后自己查一次。
@@ -2378,6 +2396,7 @@ fn main raise {
     }
     shot.has_region = false
     shot.auto = false
+    shot.anim = None
     // 没有 `History::clear`，也不新加一个只给这里用的方法：撤销栈与这里
     // 无关，空历史就是"还没画"。把 `undone` 清掉，`done` 本身是空数组即可。
     shot.hist = History::new()
@@ -2587,6 +2606,40 @@ fn main raise {
     println("MAIN_HIDDEN dock=hidden")
   })
   let ticker = @moonui.Ticker()
+  // 选区过渡的独立节拍（`T472`）：`post_animation` 在同一只 ticker 上只认
+  // 一条链，跟自动保存/贴图那些共用会把它们挤掉。150ms / 15ms 一拍 ≈ 10 帧，
+  // 缓出下前几帧就走掉大半，看起来是一次"跳过去"而不是匀速滑行。
+  let anim_ticker = @moonui.Ticker()
+  let anim_dur_ms = 150
+  // 起一段过渡：`from` 取"此刻画在屏幕上的那个框"，而不是 `shot.rect`——
+  // 上一段过渡还没走完就换窗时，从幻影位置接着走不会倒回旧窗。
+  let start_rect_anim = fn(to : Rect) -> Unit {
+    let now = @native-common.native_time_ms()
+    let from = match shot.anim {
+      Some(a) => if a.done(now) { shot.rect } else { a.at(now) }
+      None => shot.rect
+    }
+    shot.anim = Some({ from, to, start_ms: now, dur_ms: anim_dur_ms, })
+    let _ = app.post_animation(anim_ticker, 15, fn(
+      _f,
+    ) -> Bool raise @moonui.UiError {
+      let t = @native-common.native_time_ms()
+      match shot.anim {
+        Some(a) =>
+          if a.done(t) {
+            // 收尾精确落位：插值的最后一步浮点可能差一丁点，直接赋终点。
+            shot.rect = a.to
+            shot.anim = None
+            face.repaint()
+            false
+          } else {
+            face.repaint()
+            true
+          }
+        None => false
+      }
+    })
+  }
   // 演示 / 取证开关：设 `MOON_SHOT_DEMO_REGION=1` 时启动就摆一个居中选区，
   // 不用人手拖也能看到暗化层、八个手柄与尺寸角标（真跑截图取证用；正常启动
   // 不设这个变量，行为不受影响）。
@@ -4125,7 +4178,10 @@ fn main raise {
               // 的小选区整块变成热区，永远判不到 Body（也就永远平移不了）。
               // 用户一旦按下鼠标，自动框选（`T436`）就交还给用户：命中手柄/
               // 内部照常调整，没命中就开始手拖——`auto` 清掉后悬停不再覆盖。
+              // 过渡也当场停（`T472`）：`rect` 是终点，用户拖的是终点形状，
+              // 再让绘制继续插值就成了"拖一个、看另一个"。
               shot.auto = false
+              shot.anim = None
               let tol = 7.0
               let mut started = false
               // 选中模型（`T452`）：先让选区手柄/内部吃掉点击——选区是外壳，
@@ -4349,12 +4405,22 @@ fn main raise {
               let hpy = (p.y * shot.scale).to_int()
               match @native-common.hit_window(shot.windows, hpx, hpy) {
                 Some(wi) => {
-                  shot.rect = Rect::new(
+                  let next = Rect::new(
                     wi.x.to_double() / shot.scale,
                     wi.y.to_double() / shot.scale,
                     (wi.x + wi.w).to_double() / shot.scale,
                     (wi.y + wi.h).to_double() / shot.scale,
                   ).clamp_inside(lw, lh)
+                  // 换窗才起过渡（`T472`）：同一只窗每 60ms 重命中一次，重新
+                  // 起过渡会让它永远走不完；`rects_close` 放行亚像素抖动。
+                  // 从"没有选区"到"有选区"也走过渡——框从无到有的那一下同样
+                  // 需要个落点感，起点取零尺寸框会从屏幕左上角飞来，太远，
+                  // 所以这一跳直接就位。
+                  if !shot.has_region {
+                    shot.rect = next
+                  } else if !rects_close(shot.rect, next, 0.5) {
+                    start_rect_anim(next)
+                  }
                   shot.has_region = true
                   shot.auto = true
                   shot.status = "窗口：\{wi.title}（Enter 保存 / 拖动手柄微调）"
@@ -4363,8 +4429,11 @@ fn main raise {
                 None =>
                   if shot.auto {
                     // 光标移到没有窗口的地方：撤掉自动选区，回到"等待框选"。
+                    // 过渡一并作废（`T472`）：留着它，画面会继续画一个已经
+                    // 不存在的框。
                     shot.has_region = false
                     shot.auto = false
+                    shot.anim = None
                     shot.status = ""
                     face.repaint()
                   }
