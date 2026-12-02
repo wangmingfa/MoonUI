@@ -307,6 +307,27 @@ moonbit_bytes_t moonui_native_screen_capture(int x, int y, int w, int h);
 moonbit_bytes_t moonui_native_screen_capture_display(int index, int x, int y,
                                                      int w, int h);
 
+/* 按显示器抓屏，但**只排除 `which` 这一只窗**（`T470` 两窗改造）。口径与
+ * `moonui_native_screen_capture_display` 完全相同（index / 物理像素 / 这块屏
+ * 自己的左上原点），区别只在排除集合：那条排除本进程**全部**窗，这条只摘
+ * `which`。
+ *
+ * 为什么需要这一档：截图工具两窗形态下，主设置窗与贴图窗是"用户桌面的一部分"
+ * ——Snow Shot 的快捷键截图同样能拍到自己的主界面。只有整屏覆盖窗必须藏，
+ * 否则拍出来是一张盖满蓝框的自己的画。整窗排除做不到这件事。
+ *
+ * 三端：mac 走 SCK 的 `excludingWindows:` 只放覆盖窗那一条。Windows / Linux
+ * 的抓屏没有"排除某窗"这一档（BitBlt / portal 拍屏上有什么就是什么），**不做
+ * 假装**：这两端返回空 bytes（诚实缺席），调用方走老路——先把覆盖窗藏掉、等
+ * 一拍再抓、抓完叫回来。两窗改造只改 mac 的行为，Windows/Linux 保持"藏覆盖
+ * 窗"的既有路径。
+ *
+ * 空 bytes = index 越界 / `which` 无效 / 平台缺席 / 抓取失败。 */
+moonbit_bytes_t
+moonui_native_screen_capture_display_excluding_window(int index, int x, int y,
+                                                      int w, int h,
+                                                      moonui_ptr which);
+
 /* 窗口层级：0 = 普通，1 = 浮动（压在其他普通窗之上），2 = 屏保级（全屏截图
  * 覆盖窗用，高于浮动）。找不到窗口是空操作。
  *
@@ -1233,12 +1254,13 @@ int moonui_native_set_app_name(const char *name, int name_len);
  * `WS_EX_TOOLWINDOW`（任务栏不列，Alt-Tab 也不列），Linux 见下。`on = 1` 是默认
  * 形态（Regular / 普通窗），调用它把已经改掉的形态改回来。
  *
- * **调用时机（mac）**：`init` 之后任意时刻可调，**包括窗口已经上屏之后**。
- * `T466` 曾按"已 orderFront 的窗切 Accessory 不会补做摘图标"把它限制在建窗
- * 之前；`T469` 用 `/tmp/docktest/dt3` 实测推翻：Regular → Accessory →
- * Regular 三次切换，`activationPolicy` 逐次读回 0/1/0，窗口始终可 key。
- * 所以切页时动态摘/补 Dock 图标是允许的（moon-shot 的主页面 ↔ 截图页就靠
- * 这条）。返回 0 = 收下，-1 = 还没初始化。
+ * **调用时机（mac）**：`init` 之前或之后都行。`init` **之前**调是"启动就不要
+ * Dock"的首选路径（`T469` 补修⑧）：那时只记意图，`init` 一步选好进取形态，
+ * 不会先亮一次图标再播 tile 退场动画。`init` 之后同样可调，**包括窗口已经
+ * 上屏之后**：`T466` 曾按"已 orderFront 的窗切 Accessory 不会补做摘图标"把
+ * 它限制在建窗之前；`T469` 用 `/tmp/docktest/dt3` 实测推翻：Regular →
+ * Accessory → Regular 三次切换，`activationPolicy` 逐次读回 0/1/0，窗口始终
+ * 可 key。返回 0 = 收下（未 init 时只记账），-1 = 参数不可读，-3 = 平台无此概念。
  *
  * **Linux**：这一侧**诚实缺席**，恒返回 -3。GTK4 客户端能做的只有 X11 的
  * `_NET_WM_STATE_SKIP_TASKBAR`，要引 `gdk/x11/gdkx.h` 并做 X11/Wayland 分叉；

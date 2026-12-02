@@ -3906,6 +3906,9 @@ int64_t moonui_native_window_traffic_light_position(moonui_ptr w) { return 0; }
 moonbit_bytes_t moonui_native_screen_capture(int x, int y, int w, int h) { return 0; }
 moonbit_bytes_t moonui_native_screen_capture_display(int index, int x, int y,
                                                      int w, int h) { return 0; }
+moonbit_bytes_t moonui_native_screen_capture_display_excluding_window(int index, int x, int y,
+                                                      int w, int h,
+                                                      moonui_ptr which) { return 0; }
 int64_t moonui_native_screen_work_area(void) { return 0; }
 int64_t moonui_native_screen_bounds(void) { return 0; }
 int64_t moonui_native_screen_work_area_origin(void) { return 0; }

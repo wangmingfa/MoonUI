@@ -10336,10 +10336,12 @@ int moonui_native_app_activation_policy(void) {
 int moonui_native_set_dock_visible(int on) {
   int i;
   TRACE("set_dock_visible");
-  if (!moonui_native_inited) {
-    return -1;
-  }
+  /* init 之前也收（`T469` 补修⑧）：记下意图即可——建窗时按它加
+   * WS_EX_TOOLWINDOW，这一位本来就是逐窗口在 window_new 里读的。 */
   moonui_native_dock_hidden = on ? 0 : 1;
+  if (!moonui_native_inited) {
+    return 0;
+  }
   for (i = 0; i < MOONUI_MENU_WINDOWS; ++i) {
     if (moonui_native_win_menu[i].hwnd != 0) {
       moonui_native_dock_apply(moonui_native_win_menu[i].hwnd);
@@ -15724,6 +15726,24 @@ moonbit_bytes_t moonui_native_screen_capture_display(int index, int x, int y,
   GdipDisposeImage((GpImage *)gpbmp);
   stream->lpVtbl->Release(stream);
   return out;
+}
+
+/* "只排除这一只窗"的按显示器抓屏（`T470`）：声明见 adapter.h 段注。
+ *
+ * Windows 的 BitBlt 没有排除档——屏上有什么就拍什么，所以这里诚实返回空包，
+ * 让调用方走"藏覆盖窗 → 等一拍 → 抓 → 叫回来"的老路（那是两窗改造之前就
+ * 在跑、已验证的路径）。不在这里偷偷藏窗：抓屏是同步调用，藏完立刻抓多半
+ * 还抓到没合成完的旧帧，等待时机归调用方的动画节拍管。 */
+moonbit_bytes_t moonui_native_screen_capture_display_excluding_window(
+    int index, int x, int y, int w, int h, moonui_ptr which) {
+  (void)index;
+  (void)x;
+  (void)y;
+  (void)w;
+  (void)h;
+  (void)which;
+  TRACE("screen_capture_display_excluding_window(absent)");
+  return moonbit_make_bytes(0, 0);
 }
 
 static MoonuiCanvas *moonui_canvas_of(moonui_ptr p) {

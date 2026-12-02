@@ -2291,12 +2291,13 @@ pub impl @moonui.Backend for NativeBackend with fn set_app_name(self, name) -> U
 }
 
 ///|
-/// Dock / 任务栏图标（`T466`）。与 `set_app_name` 同档不 check_initialized 的
-/// 反面：C 侧要动 `NSApp`/窗口扩展样式，没 init 时没有 NSApp 可改——返回 -1
-/// 由 `native_set_dock_visible` 报成错，不静默。建窗前后都可调（`T469` 实测
-/// 已上屏的窗 Regular ↔ Accessory 往返生效，见 adapter.h 该条）。
+/// Dock / 任务栏图标（`T466`）。**不** check_initialized（`T469` 补修⑧）：
+/// 托盘常驻的应用要在 init 之前就把"不要 Dock"告诉后端，init 才能一步选好
+/// 进程形态——先 Regular 再摘会让 Dock 先亮一次图标、再播退场动画。C 侧此刻
+/// 只记账，init 与建窗时按它落地；建窗之后照样可切（`T469` 实测已上屏的窗
+/// Regular ↔ Accessory 往返生效，见 adapter.h 该条）。
 pub impl @moonui.Backend for NativeBackend with fn set_dock_visible(self, on) -> Unit raise @moonui.UiError {
-  self.check_initialized()
+  let _ = self
   native_set_dock_visible(on)
 }
 

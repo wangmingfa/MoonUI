@@ -215,6 +215,16 @@ extern "c" fn c_screen_capture_display(
 ) -> Bytes = "moonui_native_screen_capture_display"
 
 ///|
+extern "c" fn c_screen_capture_display_excluding_window(
+  index : Int32,
+  x : Int32,
+  y : Int32,
+  w : Int32,
+  h : Int32,
+  which : Int64,
+) -> Bytes = "moonui_native_screen_capture_display_excluding_window"
+
+///|
 extern "c" fn c_window_screen_origin(w : Int64) -> Int64 = "moonui_native_window_screen_origin"
 
 ///|
@@ -1124,6 +1134,34 @@ pub fn native_screen_capture_display(
   h : Int32,
 ) -> Bytes {
   c_screen_capture_display(index, x, y, w, h)
+}
+
+///|
+/// 按显示器抓屏，但只把 `which` 这一只窗从画面里摘掉（`T470`）。口径与
+/// `native_screen_capture_display` 完全相同。
+///
+/// 给两窗形态的截图工具用：主设置窗与贴图窗要留在画面里（Snow Shot 的快捷键
+/// 截图同样拍得到自己的主界面），只有整屏覆盖窗必须躲开。
+///
+/// 空 bytes = 平台缺席（Windows / Linux 的抓屏没有排除档）/ 抓失败。调用方在
+/// 空包上走老路：藏覆盖窗、等一拍、用 `native_screen_capture_display` 抓、
+/// 再叫回来。
+pub fn native_screen_capture_display_excluding_window(
+  index : Int32,
+  x : Int32,
+  y : Int32,
+  w : Int32,
+  h : Int32,
+  which : @moonui.NativeHandle,
+) -> Bytes raise @moonui.UiError {
+  c_screen_capture_display_excluding_window(
+    index,
+    x,
+    y,
+    w,
+    h,
+    handles.resolve(which).0,
+  )
 }
 
 ///|
@@ -2664,13 +2702,17 @@ pub fn native_set_app_name(name : String) -> Unit raise @moonui.UiError {
 /// Dock / 任务栏图标（`T466`）。`on = false` 是"不上托盘的辅助应用"：
 /// mac 摘 Dock 图标（辅助应用形态），Windows 给窗口加 `WS_EX_TOOLWINDOW`，
 /// Linux 只有 X11 能请求跳过任务栏（Wayland 由 compositor 决定，协议不提供）。
-/// mac 必须在建窗之前调（进程级 activation policy，已上屏的窗不会补摘）。
+///
+/// **init 之前也能调**（`T469` 补修⑧）：那时只记意图，init / 建窗按它落地——
+/// 这是"启动就不要 Dock 图标、且不闪一下"的唯一路径。已 init 之后随时可切，
+/// 已上屏的窗也会跟着变（mac）；Windows 的 `WS_EX_TOOLWINDOW` 是逐窗口样式，
+/// 已建的窗逐个补/摘。
 pub fn native_set_dock_visible(on : Bool) -> Unit raise @moonui.UiError {
   match c_set_dock_visible(bool_to_c(on)) {
     0 => ()
     _ =>
       raise @moonui.OperationFailed(
-        "Dock/任务栏形态设置失败（-1 = 还没初始化）",
+        "Dock/任务栏形态设置失败（-3 = 本平台没有这个概念）",
       )
   }
 }

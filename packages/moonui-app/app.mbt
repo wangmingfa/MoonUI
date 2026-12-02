@@ -14,8 +14,22 @@
 /// let g = @moonui.Gallery::demo(app)
 /// app.run()
 /// ```
-pub fn new_app() -> @moonui.App[@native-common.NativeBackend] raise @moonui.UiError {
+///
+/// `dock_visible`（`T469` 补修⑧）：默认 `true`。托盘常驻、不要 Dock 图标的
+/// 应用（moon-shot）传 `false`——它在 `init` **之前**就把进程形态定成辅助应用，
+/// 不经过"先亮图标、再播退场动画"的中间态。init 之后再调
+/// `App::set_dock_visible(false)` 也行，只是 Dock 会先闪一下。
+pub fn new_app(
+  dock_visible~ : Bool = true,
+) -> @moonui.App[@native-common.NativeBackend] raise @moonui.UiError {
   let b = @native-common.NativeBackend()
+  if !dock_visible {
+    // init 前的调用不要求已初始化（C 侧只记意图），init 据此一步选形态。
+    // Linux 桩报 -3（平台无此概念），吞掉——应用照常能跑。
+    @native-common.native_set_dock_visible(false) catch {
+      _ => ()
+    }
+  }
   b.init()
   let app = @moonui.App(b)
   // T84 帧钟接线（零 C——帧钟是 MoonBit 侧 pump 的账）：时刻从平台来

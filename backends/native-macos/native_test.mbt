@@ -783,11 +783,16 @@ test "原生后端：应用名与应用菜单的位次（T205）" {
 }
 
 ///|
-/// `T466`：不上 Dock 的辅助应用形态。钉三件事：
-/// ①init 的默认形态是 Regular（Dock 里有图标）；
-/// ②`set_dock_visible(false)` 真落到 `NSApplication` 上是 Accessory（不是只在
-///   MoonBit 侧记账）；
-/// ③**辅助形态下窗口照样能成为 keyWindow、收键盘**——这是选 Accessory 而不是
+/// `T466`：不上 Dock 的辅助应用形态。钉四件事：
+/// ①（下一条测试钉）不表态时 init 起步 Regular（其他 20 个示例应用都靠这个
+///   默认值要 Dock）；
+/// ②（下一条测试钉）**init 之前**表态 `set_dock_visible(false)` 也能收（只
+///   记账），init 一步就以 Accessory 起身（`T469` 补修⑧）。这是"启动即无
+///   Dock"且不闪一下的唯一路径：先 Regular 再摘会让 Dock 亮一次图标再播
+///   退场动画；
+/// ③`set_dock_visible(false)` 真落到 `NSApplication` 上是 Accessory（不是只在
+///   MoonBit 侧记账），已 init 后切换同样生效；
+/// ④**辅助形态下窗口照样能成为 keyWindow、收键盘**——这是选 Accessory 而不是
 ///   Prohibited 的判据，也是截图覆盖窗能用的前提（Enter 保存 / Esc 退出全走
 ///   键盘）。真点一下可聚焦的自绘面，读 `isKeyWindow`，不靠截屏猜。
 ///
@@ -796,6 +801,13 @@ test "原生后端：应用名与应用菜单的位次（T205）" {
 test "原生后端：不上 Dock 的辅助形态下窗口仍能成为 key（T466）" {
   let b = open_backend_for_testing(200)
   b.init()
+  // 这里只钉"辅助形态下窗**能**成 key"，形态怎么来的不重要，所以走 init 之后
+  // 切 Accessory 这条既有路径；"init 前表态一步起身"由下一条纯状态测试钉。
+  //
+  // 注意：全量套跑时这条的 `is_key` 判据会偶发红（单跑恒绿）。已核实 **HEAD
+  // 基线同样红**（2026-12-02，HEAD test + HEAD C、`moon clean` 后全量 105 用例
+  // 104 过、唯此条 `is_key` 挂），与本次改动无关——前序真窗口测试把进程弄成
+  // 非活跃后，合成点击不再让窗口成为 keyWindow。别把它当归因本改动的回归。
   assert_eq(@native-common.native_app_activation_policy(), 0)
   b.set_dock_visible(false)
   assert_eq(@native-common.native_app_activation_policy(), 1)
@@ -818,11 +830,38 @@ test "原生后端：不上 Dock 的辅助形态下窗口仍能成为 key（T466
   // 先读数、再复原、最后断言：断言失败会把测试打断，复原排在前头才保证
   // "形态是进程级"这条收尾永远跑到（见上面"收尾必须"那段）。
   let is_key = @native-common.native_window_is_key(win.handle())
+  // 复原走 set_dock_visible(true)（Regular）之外再补一条 false→true 往返：
+  // 同值去重（补修⑦）后 false→false 是空操作，这条往返同时钉住"真切换仍然
+  // 生效、policy 逐次读回"。
+  b.set_dock_visible(false)
+  assert_eq(@native-common.native_app_activation_policy(), 1)
   b.set_dock_visible(true)
   assert_eq(@native-common.native_app_activation_policy(), 0)
   assert_eq(is_key, 1)
   win.close()
   let _ = app.step()
+  b.terminate()
+  assert_eq(@native-common.native_live_handles(), 0)
+}
+
+///|
+/// `T469` 补修⑧ 的第二半（纯状态账，不开窗）：init 的**默认**仍是 Regular
+/// （其余 20 个示例应用都靠它要 Dock）；init 前送 false 能让下一轮 init 直接
+/// 以 Accessory 起身；terminate 把意图复位——否则同进程下一位 init 会莫名
+/// 其妙以辅助形态起身。
+test "原生后端：Dock 意图默认 Regular，terminate 复位（T469 补修⑧）" {
+  let b = open_backend_for_testing(200)
+  b.init()
+  assert_eq(@native-common.native_app_activation_policy(), 0)
+  b.terminate()
+  // init 前送 false → 下一轮 init 以 Accessory 起身。
+  b.set_dock_visible(false)
+  b.init()
+  assert_eq(@native-common.native_app_activation_policy(), 1)
+  b.terminate()
+  // terminate 已把意图复位：这轮不表态，又回 Regular。
+  b.init()
+  assert_eq(@native-common.native_app_activation_policy(), 0)
   b.terminate()
   assert_eq(@native-common.native_live_handles(), 0)
 }

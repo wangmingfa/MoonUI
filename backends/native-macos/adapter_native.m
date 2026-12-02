@@ -83,8 +83,42 @@ static char moonui_native_error[512];
 
 /* 进程级单例标志：重复 init 直接返回成功，没初始化过的 terminate 是空操作。 */
 static int moonui_native_inited = 0;
+/* Dock 形态意图（`T469` 补修⑧）：1 = 要 Dock（默认），0 = 辅助应用形态。
+ *
+ * 它有两处用途，都与"启动时别让 Dock 先亮一下图标"有关：
+ * ①`init` 之前先调 `moonui_native_set_dock_visible(false)`（不要求已 init），
+ *   init 看到 0 就不再设 Regular，直接以 Accessory 起身；
+ * ②`set_dock_visible` 的去重判据仍读 **AppKit 真实 policy**，这条只记意图。 */
+static int moonui_native_dock_state = 1;
 /* 主循环已结束（moonui_native_quit 置位）。moonui_native_main_step 从这里开始返回 0。 */
 static int moonui_native_loop_ended = 0;
+/* 把进程形态按意图复原（`T469` 补修⑩）。有三种 AppKit 调用会**偷偷**把
+ * activation policy 打回 Regular，且都不在 `set_dock_visible` 的调用路径上：
+ * ①`[NSApp finishLaunching]`——按 Info.plist 重算，未打包可执行没有
+ *   `LSUIElement` 就落回 Regular；
+ * ②`[NSApp setApplicationIconImage:]`——实测在 init 选了 Accessory 之后调它，
+ *   下一次读 policy 已经是 Regular（AppKit 认为"给应用装 Dock 图标"隐含要
+ *   Regular）；
+ * ③`[NSApp activateIgnoringOtherApps:YES]` 本身不改 policy，但配合前两者会把
+ *   进程拉成前台应用。
+ * 所以凡是在 init 之后动过这几处的地方，事后都调一次这条按意图复原。
+ * 判据读真实 policy（与补修⑦同一套）：相同就不下发，避免白给 Dock 发通知、
+ * 重放 tile 退场动画。 */
+static void moonui_native_dock_policy_restore(void) {
+  NSApplicationActivationPolicy want =
+      moonui_native_dock_state ? NSApplicationActivationPolicyRegular
+                               : NSApplicationActivationPolicyAccessory;
+  if (NSApp != nil && [NSApp activationPolicy] != want) {
+    [NSApp setActivationPolicy:want];
+  }
+}
+
+/* `[NSApp finishLaunching]` 只跑一次（`T469` 补修⑩）：它按 Info.plist 重算
+ * activation policy，每跑一次就把 init 里选好的形态打回 Regular。而本后端在
+ * 一次启动里会进两次 init（`new_app()` 的 `Backend::init` 一次、`App::run`
+ * 又一次），第二次的 finishLaunching 就是用户看到的"启动图标又回来了"。
+ * terminate 不清这一位：它是 NSApp 的一次性生命周期，不是每轮 App 的账。 */
+static int moonui_native_finished_launching = 0;
 
 /* 菜单栏那两段（定义在本文件末尾的"菜单栏"一节）：terminate 要先松菜单回调再排
  * 槽位表，而定义排在 terminate 后面，所以这里先声明。 */
@@ -956,9 +990,20 @@ int moonui_native_init(void) {
   @autoreleasepool {
     /* 自己接管 NSApplication 单例：libui 的 uiInit 在 darwin 侧干的就是这件事，
      * 这里直接做，不经过它。activation policy 设成 Regular 让窗口能拿到焦点、
-     * 出现在 Dock 里（探针里量过：不设的话 isKey 恒 0）。 */
+     * 出现在 Dock 里（探针里量过：不设的话 isKey 恒 0）。
+     *
+     * "启动就不要 Dock 图标"的应用（moon-shot，`T469` 补修⑧）走
+     * `moonui_native_set_dock_visible(false)` **在 init 之前**——那条路径会把这个
+     * 默认值置成 Accessory，这里就不设 Regular 了（先设 Regular 再摘会让 Dock
+     * 先亮一次图标再播退场动画，用户实测启动时闪一下）。 */
     [NSApplication sharedApplication];
-    [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+    /* 一步到位选形态：要 Dock 的设 Regular（伴奏：不设的话窗口拿不到焦点，
+     * 探针里 isKey 恒 0）；不要 Dock 的设 Accessory（窗口照样能成 keyWindow，
+     * `T466` 真点过）。两个方向都是直接设，绝不"先 Regular 再摘"。 */
+    [NSApp setActivationPolicy:
+              moonui_native_dock_state
+                  ? NSApplicationActivationPolicyRegular
+                  : NSApplicationActivationPolicyAccessory];
     [NSApp activateIgnoringOtherApps:YES];
     /* 没有菜单栏的 NSApplication 在第一次装菜单时会自己补一只空的，但那一步发生
      * 在 [NSApp run] 里——本后端自己泵循环、不 run，所以这里把空的主菜单先建
@@ -1053,6 +1098,9 @@ void moonui_native_terminate(void) {
     moonui_native_app_name = nil;
   }
   moonui_native_inited = 0;
+  /* Dock 意图同样属于"这一轮 App"的账：不还回去，同进程下一位 init 会莫名其妙
+   * 以辅助形态起身（`T469` 补修⑧：init 前调的意图就是这么被送进去的）。 */
+  moonui_native_dock_state = 1;
   moonui_native_loop_ended = 0;
   @autoreleasepool {
     /* 漏网窗口的通知观察者先摘干净（MRC 不摘会野指针），再清强引用表。 */
@@ -1655,9 +1703,14 @@ moonbit_bytes_t moonui_native_screen_capture(int x, int y, int w, int h) {
  * `index` 按 `[NSScreen screens]` 的顺序，但**不能**拿 SCDisplay 列表的同序项
  * 凑数——两份列表的来源不同（NSScreen 是 AppKit 的，SCDisplay 来自 SCK），
  * 顺序不保证一致。这里用 NSScreen 的 `CGDirectDisplayID` 去 SCK 列表里按
- * displayID 找同一块屏，找不到才算失败。 */
-moonbit_bytes_t moonui_native_screen_capture_display(int index, int x, int y,
-                                                     int w, int h) {
+ * displayID 找同一块屏，找不到才算失败。
+ *
+ * `exclude`（`T470` 两窗改造）：0 = 排除本进程**全部**窗（老口径，截图工具自己
+ * 的界面不该进画面）；非 0 = 只排除这一只窗，其余自窗照常拍进去。两窗形态下
+ * 主设置窗与贴图窗都是"用户桌面的一部分"，只有整屏覆盖窗要藏——跟 Snow Shot
+ * 同一条取舍。 */
+static moonbit_bytes_t moonui_native_screen_capture_display_impl(
+    int index, int x, int y, int w, int h, NSWindow *exclude) {
   TRACE("screen_capture_display");
   if (index < 0 || w <= 0 || h <= 0) {
     return moonbit_make_bytes(0, 0);
@@ -1743,8 +1796,38 @@ moonbit_bytes_t moonui_native_screen_capture_display(int index, int x, int y,
        * 这块屏自己的点坐标，所以除一次 scale，不再平移。 */
       src_rect = CGRectMake((CGFloat)x / scale, (CGFloat)y / scale,
                             (CGFloat)w / scale, (CGFloat)h / scale);
-      filter = [[SCContentFilter alloc] initWithDisplay:target
-                                      excludingWindows:@[]];
+      /* 排除本进程自己的窗（`T469` 补修⑤）：截图工具不该把自己的覆盖窗拍进去。
+       * 这条同时是"不藏窗"的前提——藏掉 Accessory 应用的最后一只窗会让进程
+       * 失活，macOS 切回上一个活跃应用所在的 Space，抓屏就抓到别的虚拟桌面
+       * （用户实测：点「开始截图」后覆盖窗显示的是终端那个 Space）。窗留在
+       * 屏上、只从抓屏内容里排除，进程保持活跃，抓的就是用户当下这个 Space。
+       *
+       * 只改按显示器这条：`moonui_native_screen_capture` 的 `T425` 判据要
+       * 抓**自己刚上屏的窗**来验像素，那条不能排除自窗。 */
+      {
+        NSMutableArray *own = [NSMutableArray array];
+        pid_t mypid = getpid();
+        CGWindowID exclude_no = 0;
+        if (exclude != nil) {
+          exclude_no = (CGWindowID)[exclude windowNumber];
+        }
+        for (SCWindow *sw in [content windows]) {
+          SCRunningApplication *app = [sw owningApplication];
+          if (app == nil || [app processID] != mypid) {
+            continue;
+          }
+          /* `exclude != nil`：只摘这一只窗。SCWindow 的窗口号与 NSWindow 的
+           * `windowNumber` 是同一个编号（SCK 的窗口表就来自 CGWindowList）。
+           * 覆盖窗是整屏无边框，SCK 里也可能被拆成多块，所以按编号比对而不是
+           * 按几何猜。 */
+          if (exclude != nil && [sw windowID] != exclude_no) {
+            continue;
+          }
+          [own addObject:sw];
+        }
+        filter = [[SCContentFilter alloc] initWithDisplay:target
+                                        excludingWindows:own];
+      }
       cfg = [[SCStreamConfiguration alloc] init];
       [cfg setWidth:(size_t)w];
       [cfg setHeight:(size_t)h];
@@ -1803,6 +1886,20 @@ moonbit_bytes_t moonui_native_screen_capture_display(int index, int x, int y,
     }
   }
   return moonbit_make_bytes(0, 0);
+}
+
+moonbit_bytes_t moonui_native_screen_capture_display(int index, int x, int y,
+                                                     int w, int h) {
+  return moonui_native_screen_capture_display_impl(index, x, y, w, h, nil);
+}
+
+moonbit_bytes_t moonui_native_screen_capture_display_excluding_window(
+    int index, int x, int y, int w, int h, moonui_ptr which) {
+  NSWindow *only = moonui_native_nswindow(which);
+  if (only == nil) {
+    return moonbit_make_bytes(0, 0);
+  }
+  return moonui_native_screen_capture_display_impl(index, x, y, w, h, only);
 }
 
 int moonui_native_snapshot_all(const char *dir, int dir_len) {
@@ -3217,7 +3314,18 @@ void moonui_native_main_steps(void) {
   /* finishLaunching 把 App 变成真正在跑的 App（建主菜单、激活）。libui 的
    * uiMainSteps 在 darwin 侧干的就是这件事，这里直接做。 */
   @autoreleasepool {
-    [NSApp finishLaunching];
+    /* `T469` 补修⑩：finishLaunching 按 Info.plist 重算 activation policy，
+     * 未打包的可执行没有 `LSUIElement`，重算落回 Regular。本后端一次启动会进
+     * 两次 init（`new_app()` 一次、`App::run()` 又一次），第二次的
+     * finishLaunching 就把 Accessory 打回 Regular——实测日志
+     * `after finishLaunching policy=1` 紧接 `policy=0`，lsappinfo 报
+     * `type="Foreground"`，Dock 图标复现。所以只跑一次。 */
+    if (!moonui_native_finished_launching) {
+      [NSApp finishLaunching];
+      moonui_native_finished_launching = 1;
+      /* finishLaunching 会重算 policy（见 helper 的段注）；按意图复原。 */
+      moonui_native_dock_policy_restore();
+    }
     /* 应用菜单的渲染名归系统接管（`T205` 的探针账）：finishLaunching 这一刻
      * 系统可能按进程名盖一次，这里把 set_app_name 报的名字再刷回去。 */
     moonui_native_app_name_apply();
@@ -7569,6 +7677,10 @@ int moonui_native_set_app_icon(const char *name, int name_len) {
     [img release];
     moonui_native_app_icon_content_value = permille;
     moonui_native_app_icon_installed = 1;
+    /* `T469` 补修⑩：`setApplicationIconImage:` 会把 ActivationPolicy 打回
+     * Regular（实测：init 选了 Accessory，这行之后读回 0）。装图标只是给 Dock
+     * 图标备一份位图，不该改进程形态——按意图复原。 */
+    moonui_native_dock_policy_restore();
   }
   return 0;
 }
@@ -7586,19 +7698,32 @@ int moonui_native_app_icon_present(void) {
  * moonui_native_app_name_apply 统一刷。 */
 int moonui_native_set_dock_visible(int on) {
   TRACE("set_dock_visible");
+  /* init 之前也收（`T469` 补修⑧）：只记意图、先不下发。init 据
+   * `moonui_native_dock_state` 一步选好起步形态，"启动即无 Dock"的应用因此
+   * 不必先亮一次图标再摘。此时没有 NSApp 可碰，连 setActivationPolicy: 都
+   * 不该调。 */
+  moonui_native_dock_state = on ? 1 : 0;
   if (!moonui_native_inited) {
-    return -1;
+    return 0;
   }
-  /* `T466`：`Accessory` 是"不上 Dock、不进 ⌘Tab、不占菜单栏"的辅助应用形态；
-   * 窗口照样能成为 keyWindow、收键盘（截图覆盖窗与悬浮面板要的正是这个）。
-   * 不选 `Prohibited`——那个连窗口都拿不到焦点。
+  /* 同值去重（`T469` 补修⑦）：对**相同**的 policy 重复调 setActivationPolicy:，
+   * AppKit 仍会给 Dock 发政策变更通知，Dock 便把 tile 的退场动画重放一遍——
+   * 用户实测：主设置页（已是 Accessory）进截图页时再调一次 false，Dock 里
+   * 闪出一个半大的图标，正是 tile 缩小退场动画的中间态。状态没变就不下发。
    *
-   * 调用时机（`T469` 订正）：建窗前后都可以调。旧注说"已 orderFront 的窗切
-   * Accessory 不会补做摘图标"，`/tmp/docktest/dt3` 实测推翻——已上屏的窗
-   * Regular → Accessory → Regular 往返三次，policy 逐次读回 0/1/0、窗始终可
-   * key。动态摘/补图标正是 moon-shot 主设置页 ↔ 截图页切换依赖的行为。 */
-  [NSApp setActivationPolicy:on ? NSApplicationActivationPolicyRegular
-                                : NSApplicationActivationPolicyAccessory];
+   * 判据读 **AppKit 的真实 policy**，不读自家记账（`T469` 补修⑨）：
+   * `finishLaunching` 不在本后端里重算 policy（探针量过），但读真实值本身
+   * 就是更稳的写法——任何第三方路径改过 policy 都能自愈。 */
+  {
+    NSApplicationActivationPolicy want =
+        on ? NSApplicationActivationPolicyRegular
+           : NSApplicationActivationPolicyAccessory;
+    NSApplicationActivationPolicy cur = [NSApp activationPolicy];
+    if (cur == want) {
+      return 0;
+    }
+    [NSApp setActivationPolicy:want];
+  }
   return 0;
 }
 

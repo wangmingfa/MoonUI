@@ -45,8 +45,9 @@ X11 明确不做，诚实缺席）。
 并顺手拼回一张记进历史，零新 ABI）、
 `T461`（贴图窗管理页：`⌘P` 开面板列每张贴图的尺寸与落点，点行提到最前、
 点 × 关闭，零新 ABI）。
-后续条目取新号（下一条 `T470`；`T466` 不进 Dock/任务栏、`T467` 放大镜跟随延迟、
-`T469` 主设置页 + 托盘常驻已在主清单「真后端：Demo 覆盖」节收账，别复用这三个号）。
+后续条目取新号（下一条 `T471`；`T466` 不进 Dock/任务栏、`T467` 放大镜跟随延迟、
+`T469` 主设置页 + 托盘常驻、`T470` 两窗改造已在主清单「真后端：Demo 覆盖」节
+收账，别复用这四个号）。
 
 ---
 
@@ -1123,6 +1124,63 @@ X11 明确不做，诚实缺席）。
   布局补两条硬保留带（顶部 34 = 菜单栏带、底部 72 = 工具条带），"下方"与
   "内侧"都不许闯；内侧档在可用带里贴下沿（全屏选区的内侧唯一避得开系统 UI
   的落点）。geom 判据 7 条，moon-shot 152/152。
+  **补修⑤（2026-12-02，用户报）**：点「开始截图」后，覆盖窗有时显示的是**另一个
+  虚拟桌面**的内容（用户录屏：主设置页在 MOSS 聊天那个 Space，覆盖窗里却是终端
+  那个 Space）。机制：抓屏前 `win.hide()`（`orderOut:`）藏掉 Accessory 应用的
+  **最后一只可见窗**会让进程失活，macOS 切回上一个活跃应用所在的 Space，随后
+  SCK 的显示器过滤器抓的就是那个 Space。修法：mac 的按显示器抓屏把**本进程自己
+  的窗**从 `excludingWindows` 里排除（`[sw owningApplication] processID ==
+  getpid()`，`backends/native-macos/adapter_native.m`），MoonBit 侧在
+  `capture_excludes_own = native_host_platform() == 1 && display_index >= 0`
+  时**不藏窗**（`recapture()` 与保存回退两处），窗留在屏上、只从抓屏内容里排除，
+  进程保持活跃，抓的就是用户当下这个 Space。Windows/Linux 的抓屏没有"排除自窗"
+  这一档，仍按老路藏窗再抓（这两端藏窗不会切虚拟桌面）。`moonui_native_screen_capture`
+  （全局矩形那条）**故意不动**：`T425` 判据要抓自己刚上屏的窗来验像素。
+  **附带行为变化**：排除的是本进程**所有**窗——贴图窗（`T439`）也在内，截图里
+  不再出现自己的贴图（旧行为：贴图留在屏上会被拍进去）。主设置页点「开始截图」
+  的口径不变：直接进截图模式、用户自己框选，mac 上全程不藏窗。
+  **补修⑥（2026-12-02，用户报）**：主设置页也**不亮 Dock 图标**——托盘常驻的
+  应用，Dock 里出现图标反而多余。进程策略从此**始终 Accessory**：启动摘掉、
+  `set_mode(MainPage)` 不再翻回 Regular、托盘「设置」不再补图标（三处补图标
+  的口全改）。`T466` 的"普通应用形态 = Dock 图标在"只对截图前的旧架构成立，
+  T469 常驻之后两页都不占 Dock。
+  **补修⑦（2026-12-02，用户报）**：进程已是 Accessory 时再调一次
+  `set_dock_visible(false)`（切截图页那次），AppKit 对**同值** policy 重复调用
+  仍给 Dock 发变更通知，Dock 把 tile 退场动画重放一遍——Dock 里闪出半大的
+  图标（用户截图）。修在 C 侧（`backends/native-macos/adapter_native.m`）：
+  `moonui_native_dock_state` 记账，状态没变不下发 `setActivationPolicy:`。
+  **补修⑧（2026-12-02，用户报）**：启动时 Dock 图标先亮一下再消失——init 原来
+  无条件设 Regular，应用随后调 false 才摘，中间那几帧 Dock 已把图标画出来并
+  播了退场动画。修法（**按需选择，不改全局默认**）：init 改读
+  `moonui_native_dock_state`，1 设 Regular（默认，另外 20 个示例应用照旧有
+  Dock/菜单栏）、0 设 Accessory；`moonui_native_set_dock_visible` 在 init
+  **之前**调不再报 -1，只记意图（init 一步选形态，不经过"先亮再摘"）；
+  terminate 把意图复位成 1。上层入口是
+  `@moonui-app.new_app(dock_visible=false)`——它在 init 前把意图送进去，
+  moon-shot 用它，`main` 里 init 后那次 `set_dock_visible(false)` 已删。
+  窗口在 Accessory 下照样能成 keyWindow（探针量过）。`T466` 真窗口判据同步
+  改：①不表态 init → policy=0；②init 前 false → policy=1、terminate 后复位；
+  ③true→false→true 往返钉"真切换仍生效"（盖住补修⑦的同值去重回归）。
+  真窗口 `moon test backends/native-macos -f "*T466*"` 1/1 通过（`moon clean`
+  后跑）。判据：moon-shot 152/152，`moon check --deny-warn` 净，C 语法净。
+  **补修⑩（同日，真机复测翻出，`new_app` 改完之后）**：init 前定好 Accessory，
+  启动时图标**照样**出现（lsappinfo 报 `type="Foreground"`）。C 侧临时探针
+  （写 `/tmp/dockdbg.txt`，验完即删）定位到**两个**都会把 policy 打回 Regular
+  的隐蔽路径：①`[NSApp finishLaunching]` 一次启动里被调了**两次**（
+  `new_app` 的 `Backend::init` 一次、`App::run` 再一次），它按 Info.plist
+  重算 policy，未打包可执行没有 `LSUIElement` 就落回 Regular；②
+  `[NSApp setApplicationIconImage:]`（moon-shot 启动时装应用图标）——Accessory
+  进程调它之后下次读 policy 已是 Regular。修法：`finishLaunching` 只跑一次
+  （`moonui_native_finished_launching`，terminate 不清），并抽
+  `moonui_native_dock_policy_restore()`，在 init、main_steps、set_app_icon 之后
+  按意图复原（判据读真实 policy，同值不下发）。真机判据：`lsappinfo info`
+  `type="UIElement"`（Accessory），启动过程无图标。`T466` 1/1、新状态测试
+  1/1、589/589 全过。
+  **证据边界**：C 探针路径是临时加的，已从工作树删除；`after finishLaunching
+  policy=1` → `policy=0` 与 `set_app_icon policy=1→0` 两组读数见本机验证。
+  **证据边界**：录屏帧确认了"覆盖窗与主页面不在同一 Space"；"藏最后一只窗→
+  进程失活→切 Space"是推断，未插桩；bug 是间歇性的（"有的时候"），真机复跑
+  待用户确认。判据：moon-shot 152/152，`moon check --deny-warn` 净，C 语法净。
   **同日补**：独立图标 `assets/logo/moonshot.{png,ico}`（`moonshot_draw.js`
   自绘），Dock/任务栏与托盘用同一枚；`logo-check.js` 有逐像素对拍。
   **订正**：`T466` 的"mac 必须建窗前调 `set_dock_visible`"被 `dt3` 实测推翻
@@ -1133,6 +1191,35 @@ X11 明确不做，诚实缺席）。
   `moon check --deny-warn` 全净；detlint 0/0；ABI 284×3。
   **证据边界**：真机目视（关窗后 Dock 图标消失、托盘「退出」才退出）待机器
   解锁空闲后补跑。
+- [x] **两窗改造：主设置窗 + 截图覆盖窗**（`T470`，2026-12-02）
+  用户口径：截图时主界面不该消失——Snow Shot 用快捷键截图能拍到它自己的主
+  界面，moon-shot 也要一样（"就当做一个其它普通应用处理"）。`T469` 的一窗两页
+  架构做不到：切页把同一只窗改成整屏，主页面必然没了；而且
+  `screen_capture_display` 排除本进程**全部**窗（补修⑤），就算窗留着也拍不到。
+  **实现**：`main.mbt` 建两只窗——`win_main`（普通窗、标题栏、可拖、
+  `CloseAction::Hide`、常驻）与 `win_shot`（无边框、level 2、整屏、启动时只建
+  不显）。绘图面拆成两只：`face`（截图页 + 全部画布手势）挂覆盖窗，新增
+  `main_face`（`draw_main_window`）挂主窗，事件处理器各自独立——设置页的点击
+  不再需要在画布处理器开头先判页别。`set_mode` 拆成 `enter_capture()` /
+  `exit_capture()`，只切显隐；`finish` / Esc / 右键 / 托盘「设置」走
+  `exit_capture`，托盘「截取」与全局热键走 `enter_capture`（热键在主页面上也
+  能直接开抓）。IME 代理全部改挂 `win_shot.handle()`（文字工具只在截图页）。
+  **新 ABI**：`moonui_native_screen_capture_display_excluding_window(index, x,
+  y, w, h, which)` —— 只把 `which` 这一只窗从 `excludingWindows` 摘掉，其余
+  本进程窗（主设置窗、贴图窗）照常拍进画面。mac 按 `CGWindowID`
+  （`NSWindow.windowNumber` 与 `SCWindow.windowID` 同一编号）比对；Windows /
+  Linux 的抓屏没有排除档，返回空包（诚实缺席），调用方走"藏覆盖窗 → 等
+  180ms → 抓 → 叫回来"的老路。老 ABI 与全局矩形那条**都不动**（`T425` 判据
+  依赖后者拍自己的窗）。
+  **行为变化**：①截图里现在能看到主设置窗和自己的贴图窗（用户明确要"贴图窗也
+  出现在截图里"）；②`probe` / `MOON_SHOT_START` 仍可进截图层，那种启动只亮
+  覆盖窗；③`MOON_SHOT_SMOKE_MS` 的读数改读覆盖窗（content / frameless /
+  movable / position），老读数读的是那只唯一的窗。
+  **判据**：`moon test examples/moon-shot-native` 152/152；`moon check
+  --deny-warn` 净；`clang -fsyntax-only`（mac adapter）净。
+  **证据边界**：真机目视（点「开始截图」后主设置窗留在屏上、且出现在抓到的
+  底图里）待机器解锁空闲后补跑；Windows / Linux 的"藏覆盖窗"老路本轮未改，
+  只有编译期通过。
 - [x] **设置面板**（`T442`，2026-12-01）
   快捷键、保存目录、默认标注样式、主题。
   新文件 `settings.mbt`：`Settings`（save_dir / color / width / theme）+ 纯函数

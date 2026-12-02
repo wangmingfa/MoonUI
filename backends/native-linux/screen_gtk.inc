@@ -310,3 +310,20 @@ moonbit_bytes_t moonui_native_screen_capture_display(int index, int x, int y,
   g_byte_array_unref(bytes);
   return out;
 }
+
+/* "只排除这一只窗"的按显示器抓屏（`T470`）：声明见 adapter.h 段注。
+ *
+ * portal 的截图没有排除档（它给的是 compositor 合成后的整张屏），所以这里
+ * 诚实返回空包，调用方走"藏覆盖窗 → 等一拍 → 抓 → 叫回来"的老路。Wayland
+ * 下调用方本来也把 `display_index` 留在 -1（走 `screen_capture` 那条），
+ * 这条在 Linux 上目前只是形状对齐。 */
+moonbit_bytes_t moonui_native_screen_capture_display_excluding_window(
+    int index, int x, int y, int w, int h, moonui_ptr which) {
+  (void)index;
+  (void)x;
+  (void)y;
+  (void)w;
+  (void)h;
+  (void)which;
+  return moonbit_make_bytes(0, 0);
+}
