@@ -1110,6 +1110,8 @@ X11 明确不做，诚实缺席）。
   **补修（2026-12-02，用户报）**：主设置页上鼠标一移就弹出放大镜——`loupe_bolt`
   的显隐条件只看了 `cursor`/`img`，没看页别；加 `shot.mode is ShotPage` 后主页面
   不再出放大镜。判据：145/145。
+  **同日补**：独立图标 `assets/logo/moonshot{,_tray}.{png,ico}`（`moonshot_draw.js`
+  自绘），Dock/任务栏与托盘各用一枚；`logo-check.js` 有逐像素对拍。
   **订正**：`T466` 的"mac 必须建窗前调 `set_dock_visible`"被 `dt3` 实测推翻
   （Regular↔Accessory 往返三次、policy 逐次 0/1/0、窗始终可 key），注释已改。
   **判据**：`main_window_wbtest.mbt` 4 条 + `tray_wbtest.mbt` 改签名后的分界

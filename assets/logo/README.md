@@ -11,6 +11,14 @@
   `luna_draw.js` 再跑一遍重出 PNG 与多尺寸 ICO。音乐播放器示例（`examples/lunamusic`）
   用它：`App::set_icon("assets/logo/luna")`。
 
+- **Moon Shot 截图工具图标** —— `moonshot.png` / `moonshot.ico` 是 Dock / 任务栏
+  用的带底主图（1024 圆角夜色底 + 琥珀四角框 + 奶油月牙）；`moonshot_tray.png` /
+  `moonshot_tray.ico` 是同族托盘小图（透明底，只留四角框与月牙——主图缩到菜单栏
+  18pt 只剩一块深色方块）。由 `moonshot_draw.js` 自绘，零 npm 依赖：
+  `node assets/logo/moonshot_draw.js`。`examples/moon-shot-native` 用它：
+  `app.set_icon("assets/logo/moonshot")` + `set_tray_icon(app, "assets/logo/moonshot_tray")`。
+  主图是满幅（alpha 包围盒 ~95%），留白同样交给后端。
+
 **2026-11-09 迁移说明**：两个重渲脚本已从 Python/Pillow 换成**零 npm 依赖**的
 Node（`scripts/png-image.js` 复刻 Pillow 的整数椭圆栅格化、定点 LANCZOS 与 RGBA
 预乘）。重渲出的 PNG/ICO **像素**与现存产物一致，但**字节**会变（Pillow 用自适应
