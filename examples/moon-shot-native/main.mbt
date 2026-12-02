@@ -1835,9 +1835,9 @@ fn shot_path() -> String {
 fn main raise {
   let app = @moonui-app.new_app()
   // 应用图标（`T469` 收尾）：`assets/logo/moonshot`（自绘，见
-  // `assets/logo/moonshot_draw.js`）。Dock / 任务栏与托盘用**两枚**同族图：
-  // 主图在 1024 画布上带夜色底与四角框，缩到菜单栏的 18pt 就只剩一块深色
-  // 方块，所以托盘另用 `moonshot_tray`（透明底 + 同色四角框与月牙）。
+  // `assets/logo/moonshot_draw.js`）。Dock / 任务栏与托盘用**同一枚**主图：
+  // `set_app_icon` 在 mac 上会按苹果图标网格给满幅图补留白，同一份 PNG 在
+  // Dock 与状态条上都按各自尺寸缩放，不存在"两份长得不一样"的问题。
   // 读取失败不该让应用起不来（图标只是装饰），因此 `catch` 只记读数。
   app.set_name("Moon Shot") catch {
     _ => ()
@@ -4924,9 +4924,8 @@ fn main raise {
   // Linux GTK4 半是显式缺席（返回 -1，见 adapter.h 托盘段）：那里 `catch` 静默
   // 收下，程序照常跑，只是没有托盘——不假装常驻。
   //
-  // 图标 stem：`assets/logo/moonshot_tray`（mac 补 `.png`、Windows 补 `.ico`；
-  // 主图 `moonshot` 是 Dock/任务栏用的带底版，菜单栏 18pt 下读不出形状，所以
-  // 托盘另用同族透明底小图）。cwd 是仓库根（`moon run` 的约定，见 moon.pkg 末尾）。
+  // 图标 stem：`assets/logo/moonshot`（mac 补 `.png`、Windows 补 `.ico`，
+  // 与 Dock/任务栏同一枚）。cwd 是仓库根（`moon run` 的约定，见 moon.pkg 末尾）。
   // `T469`：托盘常驻**不再需要环境变量**——主窗口关进托盘之后，托盘就是唯一
   // 入口，没有它用户就再也叫不回来。只有脚本链（`scripted`）不装：那些探针
   // 跑完必须退出，托盘留着反而多一个悬空入口。
@@ -4971,7 +4970,7 @@ fn main raise {
     // "有没有抛"；真正"装上了没有"读 `native_tray_probe`（原生对象自己的
     // 状态：位 0 建起来了 / 位 1 图标 / 位 2 菜单 / 8..23 顶层项数）。
     let mut icon_ok = true
-    @platform-services.set_tray_icon(app, "assets/logo/moonshot_tray") catch {
+    @platform-services.set_tray_icon(app, "assets/logo/moonshot") catch {
       _ => icon_ok = false
     }
     let mut menu_ok = true
