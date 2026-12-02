@@ -486,9 +486,17 @@ pub fn region_display_px(
 ///|
 /// 提示浮层的落点（用户报 `T469`：固定顶栏把系统菜单栏盖住了）。规则按用户
 /// 口径：有选区时优先放选区**外**——上方放得下放上方，不够放下方；外面两侧
-/// 都放不下才贴选区**内侧**顶边。没选区时锚在底部工具条上方居中（底部安全，
-/// 永不碰菜单栏）。水平一律锚点居中、垂直夹进视口，保证面板完整可见。
-/// 返回面板左上角。纯几何，判据在 `geom_wbtest.mbt`。
+/// 都放不下才放选区**内**。没选区时锚在底部工具条上方居中。
+///
+/// 两条硬保留带（用户实测"截取全屏时面板和工具条重叠"咬出来的）：
+/// - 顶部 `top_reserve`：覆盖窗盖得住菜单栏，浮层不许再压上去（全屏选区的
+///   "内侧顶边"就是菜单栏）；
+/// - 底部 `bottom_reserve`：工具条钉在底部（cells y0 = vh-52，含面板 padding），
+///   "选区下方"与"内侧"都不许闯进这条带。
+///
+/// 内侧档在可用带里**贴下沿**（工具条上方）——全屏选区的内侧唯一避不开系统
+/// UI 的落点就是它。水平一律锚点居中、垂直夹进视口。返回面板左上角。
+/// 纯几何，判据在 `geom_wbtest.mbt`。
 pub fn hint_panel_layout(
   vw : Double,
   vh : Double,
@@ -498,25 +506,36 @@ pub fn hint_panel_layout(
 ) -> (Double, Double) {
   let gap = 10.0
   let margin = 8.0
+  let top_reserve = 34.0
+  let bottom_reserve = 72.0
   let pw = clampf(pw, 0.0, maxf(0.0, vw - 2.0 * margin))
   let ph = clampf(ph, 0.0, maxf(0.0, vh - 2.0 * margin))
-  let (cx, y0) = match sel {
+  let y_bottom_most = maxf(margin, vh - bottom_reserve - ph)
+  let (cx, y_init) = match sel {
     Some(r) => ((r.x0 + r.x1) / 2.0, r.y0 - gap - ph)
-    None => (vw / 2.0, vh - ph - 72.0)
+    None => (vw / 2.0, vh - ph - bottom_reserve)
   }
-  let mut y = y0
-  if y < margin {
-    // 上方不够：先试下方；下方也放不下才贴选区内侧顶边。无选区的底部锚点
-    // 不走这个分支（极矮视口的越界交给最后的夹取）。
+  let mut y = y_init
+  if y < top_reserve {
+    // 上方不够：先试下方（不许闯底部工具条带）；再不行才进选区内侧。
     match sel {
       Some(r) => {
         let below = r.y1 + gap
-        y = if below + ph <= vh - margin { below } else { r.y0 + gap }
+        if below + ph <= vh - bottom_reserve {
+          y = below
+        } else {
+          // 内侧：可用带 = 选区内夹掉两条保留带；贴下沿放。
+          let lo = maxf(r.y0 + gap, top_reserve)
+          let hi = minf(r.y1 - ph - gap, y_bottom_most)
+          y = if hi >= lo { hi } else { lo }
+        }
       }
       None => ()
     }
   }
-  let y = clampf(y, margin, maxf(margin, vh - margin - ph))
+  // 无选区的底部锚点只在极矮视口下越界；内侧档已经自觉避开两条保留带，
+  // 这里的夹取只兜底。
+  y = clampf(y, margin, y_bottom_most)
   let x = clampf(cx - pw / 2.0, margin, maxf(margin, vw - margin - pw))
   (x, y)
 }
