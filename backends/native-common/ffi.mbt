@@ -556,6 +556,10 @@ extern "c" fn c_custom_on_clicked(
 extern "c" fn c_custom_set_focusable(c : Int64, on : Int32) -> Int32 = "moonui_native_custom_set_focusable"
 
 ///|
+/// 自绘面的鼠标穿透（`T467` ③）：0 = 已设置，-1 = 句柄为空。只对自绘面生效。
+extern "c" fn c_custom_set_mouse_transparent(c : Int64, on : Int32) -> Int32 = "moonui_native_custom_set_mouse_transparent"
+
+///|
 extern "c" fn c_widget_on_text_changed(
   c : Int64,
   call_closure : FuncRef[(() -> Unit) -> Unit],
@@ -1898,6 +1902,20 @@ pub fn native_custom_set_focusable(
 }
 
 ///|
+pub fn native_custom_set_mouse_transparent(
+  h : @moonui.NativeHandle,
+  on : Bool,
+) -> Unit raise @moonui.UiError {
+  let ptr = handles.resolve(h)
+  let rc = c_custom_set_mouse_transparent(ptr.0, if on { 1 } else { 0 })
+  if rc != 0 {
+    raise @moonui.OperationFailed(
+      "自绘面鼠标穿透设置失败：\{rc}（-1 句柄为空）",
+    )
+  }
+}
+
+///|
 pub fn native_widget_on_text_changed(
   h : @moonui.NativeHandle,
   handler : () -> Unit,
@@ -2341,6 +2359,10 @@ extern "c" fn c_set_app_icon(name : Bytes, name_len : Int32) -> Int32 = "moonui_
 extern "c" fn c_set_app_name(name : Bytes, name_len : Int32) -> Int32 = "moonui_native_set_app_name"
 
 ///|
+/// Dock / 任务栏图标（`T466`）：`on = false` 让本进程成为不上托盘的辅助应用。
+extern "c" fn c_set_dock_visible(on : Int32) -> Int32 = "moonui_native_set_dock_visible"
+
+///|
 extern "c" fn c_auto_dismiss_dialog(ms : Int32, index : Int32) -> Int32 = "moonui_native_auto_dismiss_dialog"
 
 ///|
@@ -2636,6 +2658,31 @@ pub fn native_set_app_name(name : String) -> Unit raise @moonui.UiError {
         "应用名收不下来（参数不可读）",
       )
   }
+}
+
+///|
+/// Dock / 任务栏图标（`T466`）。`on = false` 是"不上托盘的辅助应用"：
+/// mac 摘 Dock 图标（辅助应用形态），Windows 给窗口加 `WS_EX_TOOLWINDOW`，
+/// Linux 只有 X11 能请求跳过任务栏（Wayland 由 compositor 决定，协议不提供）。
+/// mac 必须在建窗之前调（进程级 activation policy，已上屏的窗不会补摘）。
+pub fn native_set_dock_visible(on : Bool) -> Unit raise @moonui.UiError {
+  match c_set_dock_visible(bool_to_c(on)) {
+    0 => ()
+    _ =>
+      raise @moonui.OperationFailed(
+        "Dock/任务栏形态设置失败（-1 = 还没初始化）",
+      )
+  }
+}
+
+///|
+/// 测试探针：当下 activation policy 类别（mac）。0 = Regular、1 = Accessory、
+/// 2 = Prohibited、-1 = 还没 init、-3 = 本平台没有这个概念。
+extern "c" fn c_app_activation_policy() -> Int32 = "moonui_native_app_activation_policy"
+
+///|
+pub fn native_app_activation_policy() -> Int32 {
+  c_app_activation_policy()
 }
 
 ///|

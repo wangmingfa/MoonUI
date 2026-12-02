@@ -14,7 +14,16 @@
   **永不复用、永不重排**。这文件是会进出的——做完一个月就删（上面第三条），一重排，README、提交信息、
   代码注释里所有"第几号"就集体指错。这坑刚撞过：2026-10-09 之前有条目按**行号**引用（"上面第 30 条"），
   两轮同步之后条目错位两行，那号谁也对不上，所以行号不算锚点，引用一律写永久号。
-  计数器：下一条新条目用 `T466`（2026-12-01 补记：`T465`/`T464`/`T463`/`T462` 是
+  计数器：下一条新条目用 `T470`（2026-12-02 补记：`T469` moon-shot 主设置页 +
+  托盘常驻（一窗两页、关窗收托盘摘 Dock 图标、托盘「退出」唯一完全退出），
+  同日完成，零新 ABI；并推翻 `T466` 的"mac 必须在建窗前切 activation policy"
+  ——`dt3` 实测往返切换有效。`T466` moon-shot 不进
+  Dock/任务栏（mac + Windows 落地，Linux 诚实缺席，见「真后端：Demo 覆盖」节）、
+  `T467` 放大镜跟随延迟三层收口（全屏重绘收掉 / 放大镜独立小面 + 鼠标穿透 ABI /
+  取色改一次 `canvas_read_region`）、`T468` Linux 任务栏隐藏补做（X11
+  `_NET_WM_STATE_SKIP_TASKBAR`，Wayland 无解）——`T466`/`T467` 当日完成，
+  `T468` 未开工）。
+  （2026-12-01 补记：`T465`/`T464`/`T463`/`T462` 是
   moon-shot 的**未开工**缺口，已在 `examples/moon-shot-native/TODO.md` 立项并写清
   阻塞面：`T462` 贴图编辑（无外部阻塞，工作量）、`T463` 文字对齐/换行/字重/斜体
   （斜体要三端 ABI，其余零新 ABI）、`T464` 录屏应用内开始/停止与裁剪（零新 ABI）、
@@ -1216,6 +1225,18 @@
 
 `T22` 落地之后**一个 `Unsupported` 都不剩了**（探针（`T82` 起那份共享实现住 backends/native-common/backend.mbt，libui-common 已删）：`grep -c 'Unsupported("' backends/native-common/backend.mbt` = 0）：剪贴板那一格 §48-19 由 `T19` 填掉、对话框那两条 §48-18 由 `T20` 填掉、文件选择那三条 §48-18 由 `T21` 填掉、菜单栏 §48-20 由 `T22` 填掉，§48 那张网格里"如实报不支持"这一层整段退场。**跟着退场的还有那套"两份钉子各钉一遍同一批字符串"的机制**：那两份（`backends/libui-windows/backend_wbtest.mbt` 与 `backends/libui-macos/macos_test.mbt`）里最后各剩一条"菜单如实报不支持"，`T22` 把两条都删了，所以这一节往后不再有"改一条文案要三处一起动"的账——`T16` 立的那条规矩留在这里只是为了说明为什么历史条目里到处是它。**这一节的账现在分两种**：`T37`/`T43`/`T44`/`T45`/`T46`/`T47`/`T51`/`T52`/`T53` 是那九批代码（剪贴板、对话框、文件面板、菜单栏、键盘与焦点、系统外观、缩放变化、按窗口的工作区、鼠标）欠 Windows 那台机器的真跑（这九笔已于 2026-10-10 在那台机器整批还清，见各条）；第七批（`T24` 的缩放）跟前面六批不一样——两份 C 一个字没动、`adapter.h` 与 `ffi.mbt` 的计数一个没加，那边欠的只是两条新测试的一次真跑，判据与两条负控制写在 `T51`；第八批（`T42` 的按窗口工作区）又回到那个套路，两份 C 各加两条入口、`adapter.h` 与 `ffi.mbt` 各从 73 条变 75 条、trait 多一条方法，所以 `T52` 欠的不止测试，还有 cl 从没编过的那两条 C；第九批（`T39` 的鼠标那一半，`T53`）也是那个套路，两份 C 各加五条产品入口加一条测试脚手架、`adapter.h` 与 `ffi.mbt` 各从 75 条变 81 条、trait 一条没加（鼠标五条也从 `poll_event` 里冒），`T53` 欠的同上，外加 cl 从没编过的那六条 C；`T38` 是 `T18` 定的 (a) 里"单侧未实现 → C 返回一个未实现码 → 共享实现映射成 `Unsupported`"那一半——它至今**没有这个物项**，因为这八批全都是两侧同轮落地（Win32 那半"同轮"到的程度是"写好、过类型闸门、过本机 MinGW 语法闸门"），谁也没处于"还没接"。剩下一条（`T41`）是 2026-10-09 按"macOS 上还缺什么才算框架完整"查出来的，`T39` 已在 2026-10-10 全部落地：`Event` 的 16 个变体真后端现在出**全部 16 个**（`Resize`/`Input`/`Close`/`Click`/`Change`/`MenuSelect` 之外，`T39` 补上 `KeyDown`/`KeyUp`/`Focus`/`Blur` 与 `MouseDown`/`MouseUp`/`MouseMove`/`Scroll`/`DoubleClick`，`T24` 补上 `ScaleChanged`）；`T40` 已经在 2026-10-10 落地读数那一半（两侧都现读，mac 跑绿，Windows 真跑已还，见 `T47`；"切了主题怎么通知 Core"另立 `T48`）、`T41`（无障碍翻译）已在 2026-10-11 落地——trait 44 → 45、adapter.h 81 → 82，`.mbti` 果然变了，mac 38/38 跑绿，Windows 真跑已还（`T58`，2026-10-11）；`T42` 已经在 2026-10-10 落地（`Backend` 多一条按窗口的 `window_work_area`，两份 C 各两条入口，mac 本机跑绿，Windows 真跑已还，见 `T52`），代价正是那次 `.mbti` 变更。`adapter.h` 现在 **82** 个 `moonui_*` 声明（`T23` 之前 47，`T19` 加两条剪贴板，`T20` 加两条对话框加一条脚手架，`T21` 加三条入口加一条 getter 加一条脚手架，`T22` 加两条入口加两条脚手架/快照，`T39` 加一条键盘监听加四条按键读数加一条焦点回读，再加两条测试脚手架 `moonui_send_key_in_window` / `moonui_focus_widget_in_window`，`T40` 加一条 `moonui_system_theme`，`T42` 加两条按窗口的工作区入口 `moonui_window_screen_origin` / `moonui_window_screen_size`，`T39` 的鼠标那一半加五条产品入口 `moonui_on_mouse` / `moonui_mouse_target` / `moonui_mouse_kind_button` / `moonui_mouse_pos` / `moonui_mouse_delta` 加一条测试脚手架 `moonui_send_mouse_in_window`），`ffi.mbt` 的 `extern "c"` 同步是 82，`backend.mbt` 里 `pub impl @moonui.Backend` 是 **45**（`T22` 因为菜单加了 `set_menu_item_checked`；`T42` 加 `window_work_area`；`T39` 一条没加——键盘、焦点和鼠标都是从 `poll_event` 里冒出来的事件，不需要新的下发口；`T40` 也没加，`system_theme` 那条方法本来就在 trait 里，这轮只是把实现里那句写死的 `@moonui.Light` 换成现读）。前面六批能力的形状走的是同一个套路，也就能一遍遍照抄：`adapter.h` 加入口 → 两份 C 各实现一遍 → `ffi.mbt` 加 `extern "c"` 与包装 → `backend.mbt` 那一条 `raise` 换成真调用 → 两份真窗口测试各钉一条同形的。第七批（`T24`）破了这个套路：**它一步 C 都没加**，因为要的那个数（逐窗口的 DPI）本来就有现成的读数口，每圈换算尺寸时已经在读，于是这轮只加了一次轮询加一张变化表。
 
+- [ ] `T468` **Linux 侧任务栏隐藏补做（X11，2026-12-02 记）**。
+  `T466` 在 Linux 上按裁决返回 `-3`（诚实缺席）：GTK4 没有任务栏提示 API，
+  Wayland 下客户端**无法**要求不进任务栏——这是协议层决定，不是没写完。
+  剩下的可做面只有 X11：拿到 `GdkX11Display` 的 `xid`，在 map 之前设
+  `_NET_WM_STATE_SKIP_TASKBAR`（`gdk_x11_get_default_xdisplay` +
+  `XChangeProperty`，要引 `gdkx.h`/`X11/Xatom.h`）。
+  **阻塞**：①要新的 C 依赖（`gdkx.h` 目前 `adapter_native_gtk.c` 一份没用）；
+  ②仓库口径是「Linux 只做 Wayland」，X11 分支要不要做、做了谁来验（本机没有
+  X11 桌面），得用户裁决，不是补一段 C 能收的。
+  **落地时**：`moonui_native_set_dock_visible` 改成"X11 下真设、Wayland 下仍
+  `-3`"；`gen-native-linux-gtk.js` 的 ABSENT 表要摘掉这条，`abi-coverage` 的
+  linux 列会从 absent 挪到 real/impl，基线跟着更新；判据只能在 X11 桌面真跑。
 - [x] `T326` **Windows 半的音频从空桩接到真实现：Media Foundation 解码 + WASAPI 共享模式出声，lunamusic 在 Windows 上能放歌了（2026-11-19 记 / 同日完成）。**
   挂账前的形状：`adapter_native.c` 的音频一节每个入口 `return -3`，壳里 `audio_load_error`（`examples/lunamusic-host/host.mbt`）把它映射成 `AudioError::Unsupported`，状态行说「本平台还没接音频」。
   做了什么：① 解码走 `IMFSourceReader`（`MFCreateSourceReaderFromURL` + `SetCurrentMediaType` 要求出设备混音格式，重采样由 MF 自己插）；② 出声走 WASAPI 共享模式（`IMMDeviceEnumerator` → `IAudioClient` → `GetMixFormat` → `Initialize(SHARED)` → `IAudioRenderClient`），引擎线程按 `GetCurrentPadding` 泵数据，位置账 = `pos_frames - padding`；③ 命令收在一条固定线程上（COM apartment 亲和：`IMFSourceReader` 只能在起它的那只线程里用），UI 线程用 `cmd_evt` / `sync_evt` 两只事件做同步命令；④ 播完回调按 `T85①` 的投递纪律经 `MOONUI_AUDIO_MSG`（`WM_APP+3`）投回窗口线程，换歌/停播 `token += 1` 作废已排队的过期回调。
@@ -2588,6 +2609,105 @@
   （采样点落在半覆盖像素上 → 锚点未对齐），单测/分段/`--no-parallelize` 全过，
   canvas 各包本地零改动。与 `T399`/`T6` 记的同类 flake 一致，本轮不修（不在
   moon-shot 范围），真机复现结论记在此备查。
+
+- [x] `T466` **moon-shot 启动后不进 Dock / 任务栏（2026-12-02 记，当日完成）**。
+  mac / Windows 落地，Linux 是**诚实缺席**。
+  **新 ABI（三端，两条）**：①`moonui_native_set_dock_visible(int on)`——mac 走
+  进程级 `[NSApp setActivationPolicy:]`：`0` → `Regular`、非 `0` → `Accessory`。
+  **不用 `Prohibited`**：Accessory 的窗照样能成为 key 收键盘，Prohibited 不行；
+  也**不能"先 Regular 上屏再切"**——AppKit 只在一个窗被 order front 之前看
+  activation policy，晚了 Dock 磁贴不会消失，所以 example 里这行调用在建窗之前
+  （`main.mbt` 注释写明）。Windows 是**逐窗** `WS_EX_TOOLWINDOW`：建窗时按全局
+  开关带上，已存在的窗再用 `SetWindowLongPtrW` + `SetWindowPos(…, SWP_FRAMECHANGED)`
+  补一遍；`-1` = 还没 init。②`moonui_native_app_activation_policy()` 探针
+  （`0=Regular / 1=Accessory / 2=Prohibited / -1=未 init / -3=不适用`），
+  让"形态真的变了"可断言，而不是只靠函数的返回值。
+  **Linux 口径**：GTK4 没有任务栏提示，X11 要 `_NET_WM_STATE_SKIP_TASKBAR`
+  （得引 `gdkx.h`，且 Wayland 明确不允许），本轮返回 `-3` 而不是假装成功
+  ——`abi-coverage` 把 `return -3;` 归为 absent（诚实的缺席），`return 0;` 才会
+  被记成"长得像真值的桩"。
+  Core 侧 `Backend::set_dock_visible` / `App::set_dock_visible` + `MockBackend`
+  记账，Canvas 转发；`Widget::set_mouse_transparent` 与三端 `set_custom_mouse_transparent`
+  是 `T467` 的配套 ABI，同一批进基线。
+  **判据**：`packages/moonui` 转发/记账；`backends/native-macos/native_test.mbt`
+  「不上 Dock 的辅助形态下窗口仍能成为 key」——`init` 后探针 `0`、关 Dock 后 `1`、
+  建窗上屏后 `native_window_is_key == 1`、收尾恢复 `Regular` 再 `terminate`，
+  `native_live_handles() == 0`。无头 627/627（三包），`moon check --deny-warn` 全净，
+  `scripts/detlint.sh` 六条 0/0，ABI 基线更新：macos real 282→284、
+  windows real 276→277 / absent 3→4、linux absent 31→33（`T466` 与 `T467`
+  的符号同一批）。
+  **真窗判据未取到（2026-12-02，如实记）**：本机当时锁屏（`lsappinfo front` 报
+  `loginwindow`），`isKeyWindow` 恒 0，新判据红在 `0 != 1`；同机既有的
+  `T210`（show 抢 key）、`T359①`（焦点写口）、`T129`（⌘A/⌘C/⌘V）**同一会话里
+  一起红**，读数同为 `0 != 1` / `-5`——是"锁屏下没有前台应用"这条既有环境前提，
+  不是本刀引入。⇒ 本条的真窗读数待机器解锁空闲后重跑
+  `moon clean && moon test backends/native-macos -f "*T466*"` 补齐。
+  顺带把 `focus_widget_in_window` 的激活改成与 `send_mouse_in_window` /
+  `send_key_in_window` 同一套"发完 `makeKeyAndOrderFront` 等到真 key（至多
+  300ms）"——辅助形态的进程激活链路更长，只发请求不等待时判据会读到 0。
+  已 key 的窗零代价，不算额外开销。
+  **边界**：①mac 是进程级——一个进程只能有一种形态，example 只有一个进程所以够用；
+  ②Windows 逐窗补样式对已显示的窗会闪一下边框重算，可接受未优化；③Linux 未做
+  X11 `SKIP_TASKBAR`，Wayland 下无解，后续若真做 X11 另立条目。
+- [x] `T467` **moon-shot 放大镜跟随延迟（2026-12-02 记，当日完成）**。
+  三层收口，最大的一层是"鼠标每动一像素就重画整屏覆盖层"。
+  **L0 原生队列先合并 `MouseMove`**：`backends/native-common/backend.mbt` 的
+  `poll_event` 里，原生队列中**同目标**的旧 `MouseMove` 在出队前就被最新一条
+  替掉（与 `push_move` 同一招）。不合并时一次全屏重绘追不上鼠标，事件却在队列
+  里堆成山、每条再触发一遍重绘——延迟的一半多出在这里。只丢同目标的旧 Move：
+  换目标意味着 hover 换人，旧 target 的 `MouseLeave` 不能丢。
+  **L1 不再全屏重绘**：`Drag::Idle` 的 `MouseMove` 原先无条件 `face.repaint()`
+  （整张屏的选区面 + 手柄 + 工具条全量重画）；现在只在"自动框选预填真的变了"
+  那两个分支里重画，光标纯移动不再碰 `face`。
+  **L2 放大镜独立成一只小自绘面**：`Widget::custom` + `set_mouse_transparent(true)`，
+  尺寸只 130×158 逻辑点左右，鼠标移动只重画这一小块（`set_custom_size` 只在
+  布局标记时生效，真正落屏是下一次布局推送，所以摆位与重画分开做）。
+  鼠标穿透是新 ABI：`Widget::mouse_transparent` + `hit_test` 跳过、Canvas
+  `hit_test` 跳过、`Backend::set_custom_mouse_transparent`、三端实现——mac
+  `MoonuiCustomView -hitTest:` 返回 nil、Windows `GetPropW` 标记 + 沿
+  `GW_HWNDPREV` 从顶往下找命中窗（自定义视图是子窗，z 序就是兄弟窗顺序）、
+  GTK4 `gtk_widget_set_can_target(FALSE)`。不做这层，小窗盖在选区面上会吃掉
+  点击。
+  **L3 取色一次读完**：13×13 的每格原先各来一次单像素读（169 次跨 FFI）；
+  改成一次 `canvas_read_region` 读整块再在内存里取格。
+  **收尾统一到 `loupe_bolt()`**：显隐由 `!dragging && cursor is Some && img is Some`
+  一处算，自己按 `loupe_shown` 去重（藏着的帧不重复下发 `set_visible`），
+  拖拽起止、双击整屏、工具键回 Idle、重抓、保存收尾这些"该变"的点都在
+  事件尾调一次，不再逐分支插调用；`finish` 里先 `show` 再 `bolt` 再 `face.repaint`
+  ——顺序反了会拿旧尺寸量一次。
+  **判据**：`packages/moonui` + `backends/canvas-shared` + `examples/moon-shot-native`
+  合计 627/627（moon-shot 自身 142/142）；`moon check --deny-warn` 全净。真机手感（跟随是否够顺）仍需
+  用户真跑目视——本机注入不了鼠标，只能证"结构上不再全屏重绘"。
+
+- [x] `T469` **moon-shot 改成"主设置页 + 托盘常驻"的形态（2026-12-02 记，同日完成）**。
+  用户口径：启动先给一页应用首页（所有设置项都在这里），托盘同时有图标；
+  关掉主窗口只收进托盘（Dock 图标消失），**托盘右键「退出」才是唯一完全退出**。
+  **一窗两页**：新建 `examples/moon-shot-native/main_window.mbt`（`UiMode::MainPage|
+  ShotPage`、`main_window_layout` / `main_window_hit` / `start_mode` / `draw_main_window`，
+  纯函数判据在 `main_window_wbtest.mbt` 4 条）。同一只窗、同一棵内容树，`set_mode`
+  只切形态再重画：截图页 frameless + movable=false + level 2 + 整屏 + bg 显示 +
+  Dock 摘；主页面 frameless=false + movable=true + level 0 + 440×520 居中 + bg 隐藏 +
+  Dock 挂。两个闭包 `recapture` / `set_mode` 上移到 `face.on_any` 之前（首页按钮、
+  右键回主页都要用），`finish` 定义在形态量之前，经 `set_mode_slot` 占位回主页。
+  **关闭语义**：`CloseAction::Hide` + Close 订阅里 `set_dock_visible(false)`；主页面
+  **不放**退出按钮，Esc 在截图页回主页面、主页面 Esc 什么都不做；右键也回到主页面。
+  **托盘**：`T469` 起一律装（`scripted` 除外），`MOON_SHOT_TRAY` 退成读数钩子；
+  `tray_resident(scripted)` 判据随之改签名（常驻 = 非脚本链）。保存收尾在常驻态
+  **回主页面、不退出**；脚本链仍 900ms 收尾退出。
+  **订正一条旧假设**：`T466` 写的"mac 必须在建窗之前调 `set_dock_visible`，AppKit
+  不给已上屏的窗补摘图标"被 `/tmp/docktest/dt3` 实测推翻——Regular → Accessory →
+  Regular 往返三次，`activationPolicy` 逐次读回 0/1/0、窗口始终可 key。`adapter.h` /
+  `adapter_native.m` / `packages/moonui/{app,backend}.mbt` / `native-common/backend.mbt`
+  的老注释全部按实测改写。**零新 ABI**。
+  **门禁**：`moon clean` 后 `moon test packages/moonui examples/moon-shot-native`
+  **582/582**（moon-shot 自身 145/145：原 142 + 新增主页面 4 条，旧托盘两条
+  判据合成一条；`moon check --deny-warn` 全净；
+  `scripts/detlint.sh` 六条 0/0；`scripts/abi-symbols.sh` 284×3 全有定义；
+  `abi-coverage` 284 符号口径不变。
+  **证据边界**：①`backends/canvas-shared` 单包 7 条红（焦点环/光标像素）在 HEAD
+  干净 worktree 上同样复现（40/47），与 `T399` 记的像素 flake 同类，非本刀引入；
+  ②真窗读数（关窗后 Dock 图标消失 / 托盘「退出」才退出）本机未取——机器锁屏，
+  需解锁空闲后真跑 `moon run examples/moon-shot-native` 目视 + 托盘点「退出」。
 
 ## 真后端：Demo 覆盖
 

@@ -114,6 +114,10 @@ struct CwRec {
   /// 可编辑四类（TextInput / PasswordInput / Spinbox / MultilineEntry）不靠
   /// 这一位——它们默认就能取焦（`editable` 判据），否则自绘输入框永远打不了字。
   mut focusable : Bool
+  /// 鼠标穿透（`T467` ③）：`set_custom_mouse_transparent` 落在这条账上。
+  /// `hit_test` 跳过为真的记账——指针穿到下面那一层（画布后端的命中也走
+  /// 同一套绘制序，跳过即可，不需要额外的原生对象开关）。
+  mut mouse_transparent : Bool
   /// 文本光标（`T374`）：字符下标（不是字节/UTF-16），只在 `editable` 记账上
   /// 有意义。0 = 文本最前，`edit_limit()` = 可编辑区间末尾。绘制时只有本窗
   /// 焦点落在这条记账上才画（`frame.mbt` 的 `caret_of`）。
@@ -333,6 +337,7 @@ fn CanvasBackend::alloc(
     visible: true,
     enabled: true,
     focusable: false,
+    mouse_transparent: false,
     caret: 0,
     sel: 0,
     scroll_y: 0.0,

@@ -3224,6 +3224,14 @@ int moonui_native_set_app_name(const char *name, int name_len) {
   return 0;
 }
 
+int moonui_native_set_dock_visible(int on) {
+  return -3;
+}
+
+int moonui_native_app_activation_policy(void) {
+  return -3;
+}
+
 int moonui_native_app_icon_present(void) {
   /* T298：set_app_icon 成功走过一次就回 1（app-id 已定，opt-in 时图标与桌面项
    * 也装了）；从没装过如实回 0——不是"还没来得及写"的中性桩。 */
@@ -4008,6 +4016,7 @@ int64_t moonui_native_widget_size(moonui_ptr c) { return 0; }
 int moonui_native_widget_on_clicked(moonui_ptr c, moonui_closure_fn fn, void *closure) { return 0; }
 int moonui_native_custom_on_clicked(moonui_ptr c, moonui_closure_fn fn, void *closure) { return 0; }
 int moonui_native_custom_set_focusable(moonui_ptr c, int on) { return 0; }
+int moonui_native_custom_set_mouse_transparent(moonui_ptr c, int on) { return 0; }
 int moonui_native_widget_on_text_changed(moonui_ptr c, moonui_closure_fn fn,
                                   void *closure) { return 0; }
 int moonui_native_widget_on_toggled(moonui_ptr c, moonui_closure_fn fn,

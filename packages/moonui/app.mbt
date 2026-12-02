@@ -520,6 +520,21 @@ pub fn[B : Backend] App::set_name(
 }
 
 ///|
+/// 应用图标是否出现在 Dock（mac）/ 任务栏（Windows、Linux X11）（`T466`）。
+/// 截图工具、悬浮面板这类没有常驻主窗的应用把它设成 `false`，退出后不在托盘中
+/// 留一个点不到图标的残影。
+///
+/// mac 在 `init` 之后任意时刻可调（含窗口已上屏之后，`T469` 实测往返切换
+/// 生效，见 `adapter.h` 的 `moonui_native_set_dock_visible`）；Linux Wayland
+/// 协议不提供跳过任务栏的请求，只有 X11 会话才会真正按这条走。
+pub fn[B : Backend] App::set_dock_visible(
+  self : App[B],
+  on : Bool,
+) -> Unit raise UiError {
+  Backend::set_dock_visible(self.backend, on)
+}
+
+///|
 /// 当前实际生效的外观。`System` 向 Backend 取值，Backend 也报告 `System`
 /// 时按 Light 兜底——和 `Theme::resolve` 一致，避免出现无法解析的外观。
 ///

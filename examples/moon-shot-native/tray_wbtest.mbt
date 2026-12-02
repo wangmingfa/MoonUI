@@ -33,21 +33,9 @@ test "T443 tray: 标签齐全且互不相同" {
 }
 
 ///|
-test "T443 tray: 安装条件——任一开关存在即装（值不参与）" {
-  assert_false(tray_enabled(None, None, None))
-  assert_true(tray_enabled(Some("1"), None, None))
-  // 存在即开：`0` 也算设了。
-  assert_true(tray_enabled(Some("0"), None, None))
-  assert_true(tray_enabled(None, Some("1"), None))
-  assert_true(tray_enabled(None, None, Some("0")))
-}
-
-///|
-test "T443 tray: 常驻只在真·常驻时成立，脚本链必须能退出" {
-  // 真·常驻：装了托盘且没有脚本开关。
-  assert_true(tray_resident(Some("1"), false))
-  // 取证/CI 链：哪怕装了托盘也必须退出，否则 `moon run` 不返回。
-  assert_false(tray_resident(Some("1"), true))
-  // 没装托盘就不是常驻。
-  assert_false(tray_resident(None, false))
+test "T469 tray: 常驻是默认形态，脚本链必须能退出" {
+  // 真·常驻：默认就是（托盘一律装）。
+  assert_true(tray_resident(false))
+  // 取证/CI 链：跑完必须退出，否则 `moon run` 不返回。
+  assert_false(tray_resident(true))
 }

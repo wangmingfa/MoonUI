@@ -864,6 +864,22 @@ int moonui_native_custom_on_clicked(moonui_ptr c, moonui_closure_fn fn, void *cl
  * WS_TABSTOP，按下的那一刻 SetFocus 自己）。 */
 int moonui_native_custom_set_focusable(moonui_ptr c, int on);
 
+/* 自绘面的鼠标穿透（`T467` ③）：`on` 非零时那只指针事件的命中要跳过这块面，
+ * 落到它下面那一层。
+ *
+ * 三端各自的原生口径：
+ *   - mac：`MoonuiCustomView` 的 `-hitTest:` 恒 nil（与 `MoonuiImeProxy` 同招）
+ *     ——AppKit 的命中直接穿过它，鼠标按下归下面的视图；
+ *   - Windows：`moonui_native_mouse_owner_of_msg` 沿父链反查 owner 时跳过这只
+ *     HWND（WH_GETMESSAGE 钩子是线程级的，自绘面子窗口没有 WM_NCHITTEST 可
+ *     借，只能在这一层筛）；
+ *   - GTK：`gtk_widget_set_can_target(FALSE)`，且 `moonui_owner_at` 的
+ *     `gtk_widget_pick` 本来就不会返回不接事件的控件（双保险）。
+ *
+ * 只对自绘面（`WidgetKind::Custom`）生效；别的控件是空操作。返回 0 = 已设置，
+ * -1 = 句柄为空。 */
+int moonui_native_custom_set_mouse_transparent(moonui_ptr c, int on);
+
 /* 注册"输入框里的字变了"（只有 TextInput 会真的收到）。签名与 on_clicked 完全
  * 一致，包括"回调不带文字"这一点：文字由 MoonBit 回读 moonui_widget_text，C 侧只
  * 报"出事了"——libui 的 f(uiEntry*, void*) 里那个 sender 因此被 trampoline 丢掉。
@@ -1204,6 +1220,32 @@ int moonui_native_set_app_icon(const char *name, int name_len);
  * 都行：已装的默认菜单会拆下按新名重装。
  * 0 = 收下了（Windows 没有应用菜单可挂，收下但无处显示）；-1 = 参数不可读。 */
 int moonui_native_set_app_name(const char *name, int name_len);
+
+/* 应用图标是否出现在任务栏 / Dock（`T466`）。`on = 0` 表示"这是一只不上托盘、
+ * 不进 Dock 的辅助应用"：mac 落 `NSApplicationActivationPolicyAccessory`（Dock
+ * 与 ⌘Tab 里不出现，无菜单栏；窗口照常能成为 key、收键盘），Windows 给窗口加
+ * `WS_EX_TOOLWINDOW`（任务栏不列，Alt-Tab 也不列），Linux 见下。`on = 1` 是默认
+ * 形态（Regular / 普通窗），调用它把已经改掉的形态改回来。
+ *
+ * **调用时机（mac）**：`init` 之后任意时刻可调，**包括窗口已经上屏之后**。
+ * `T466` 曾按"已 orderFront 的窗切 Accessory 不会补做摘图标"把它限制在建窗
+ * 之前；`T469` 用 `/tmp/docktest/dt3` 实测推翻：Regular → Accessory →
+ * Regular 三次切换，`activationPolicy` 逐次读回 0/1/0，窗口始终可 key。
+ * 所以切页时动态摘/补 Dock 图标是允许的（moon-shot 的主页面 ↔ 截图页就靠
+ * 这条）。返回 0 = 收下，-1 = 还没初始化。
+ *
+ * **Linux**：这一侧**诚实缺席**，恒返回 -3。GTK4 客户端能做的只有 X11 的
+ * `_NET_WM_STATE_SKIP_TASKBAR`，要引 `gdk/x11/gdkx.h` 并做 X11/Wayland 分叉；
+ * Wayland 协议本身不提供该提示（由 compositor 决定，客户端无从请求）。与其
+ * 在 Wayland 上"收下但什么也没发生"，不如按"本平台形态下不可用"报出来——
+ * 调用方拿到 -3 就当"这里不上托盘这条路没有"，不要把它当成功。 */
+int moonui_native_set_dock_visible(int on);
+
+/* 测试探针（仅 macOS）：当下 NSApplication 的 activation policy 类别。
+ * 0 = Regular（Dock/⌘Tab 有），1 = Accessory（没有），2 = Prohibited，
+ * -1 = 还没 init 或读到不认识的值。Windows / Linux 恒 -3（没有这个概念，
+ * 诚实缺席不假装）。 */
+int moonui_native_app_activation_policy(void);
 
 /* 测试探针：当前进程是否已经装上过图标（0/1）。mock 之外的两份 C adapter 都给。
  * Linux 半自 `T298` 起随 set_app_icon 成功置位（此前恒 0 = 从不装）。

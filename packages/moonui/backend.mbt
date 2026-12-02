@@ -410,6 +410,16 @@ pub(open) trait Backend {
   /// 只对 `WidgetKind::Custom` 有意义；别的 kind 上调用是空操作（原生控件
   /// 的焦点由系统按类决定，不归这条管）。
   fn set_custom_focusable(Self, NativeHandle, Bool) -> Unit raise UiError
+  /// 自绘面的**鼠标穿透**（`T467` ③）：`on=true` 时这块面变成"只看不抓"——
+  /// 原生命中（mac `hitTest`、Windows 鼠标钩子的 owner 反查、GTK `pick`）
+  /// 跳过它，指针事件落到它下面那一层。
+  ///
+  /// 与 `set_custom_focusable` 是同一条"逐控件显式 opt-in"的形状，方向相反：
+  /// 那条是"我要键盘"，这条是"我不要鼠标"。不要合并成一个"交互开关"——
+  /// 放大镜这类浮层要的正是"收不到任何事件、却照样画在最上层"。
+  ///
+  /// 只对 `WidgetKind::Custom` 有意义；别的 kind 上调用是空操作。
+  fn set_custom_mouse_transparent(Self, NativeHandle, Bool) -> Unit raise UiError
   /// 把这只窗口的键盘焦点**真的**交给 `widget`（`T359` ① 的写口）：原生那侧的
   /// first responder / 焦点真的换过去，不只是翻 Core 的账（`App::set_focus`
   /// 调用它）。
@@ -461,6 +471,14 @@ pub(open) trait Backend {
   /// 报一个像样的名字。init 前后都可调（建议装配最早段就报）；Windows 侧
   /// 收下但无处显示。
   fn set_app_name(Self, name : String) -> Unit raise UiError
+  /// 应用图标是否出现在 Dock / 任务栏（`T466`）。`false` = 不上托盘的辅助
+  /// 应用（截图工具、悬浮面板这类不该常驻任务栏的东西）。默认 `true`。
+  ///
+  /// 硬约束：Linux Wayland 协议不提供跳过任务栏的请求，只有 X11 会话里这条
+  /// 才真正生效，Wayland 上窗口仍可能出现在任务栏（平台边界，不谎报）。mac
+  /// 的 activation policy 是进程级的，但 `init` 之后任意时刻都能切——`T469`
+  /// 实测已上屏的窗 Regular ↔ Accessory 往返生效。
+  fn set_dock_visible(Self, on : Bool) -> Unit raise UiError
   /// 控件级右键上下文菜单（`T86①`）：把 Core 配置的一份菜单弹出来（在按下
   /// 右键的控件上方、鼠标当下的位置）。选中的语义沿 `T22` 现账：勾选态改在
   /// Core（`MenuBar::click` 那一套）、回调当场跑——弹窗是同步阻塞的嵌套循环，
@@ -584,6 +602,8 @@ pub struct MockBackend {
   mut app_icon : String?
   // 最后一次 set_app_name 的快照（`T205`），None = 没报过应用名
   mut app_name : String?
+  // Dock/任务栏图标开关（`T466`），默认 true = 普通应用
+  mut dock_visible : Bool
   // `T86①` 上下文菜单的 API 调用账：弹过几次 + 最后一份配置的菜单快照
   mut context_menu_installs : Int32
   mut context_menu_last : Menu?
@@ -663,6 +683,7 @@ pub fn MockBackend::MockBackend() -> MockBackend {
     menu_checks: [],
     app_icon: None,
     app_name: None,
+    dock_visible: true,
     context_menu_installs: 0,
     context_menu_last: None,
     slot_strings: Map([], capacity=8),
@@ -937,6 +958,12 @@ pub fn MockBackend::app_icon(self : MockBackend) -> String? {
 /// 最后一次 `set_app_name` 报的名字（`T205`），None = 没报过。
 pub fn MockBackend::app_name(self : MockBackend) -> String? {
   self.app_name
+}
+
+///|
+/// Dock/任务栏图标开关（`T466`），默认 `true`。
+pub fn MockBackend::dock_visible(self : MockBackend) -> Bool {
+  self.dock_visible
 }
 
 ///|
@@ -1637,6 +1664,13 @@ pub impl Backend for MockBackend with fn set_app_name(self, name) -> Unit raise 
 }
 
 ///|
+/// 只记账：mock 没有 Dock 可摘，判据靠 `dock_visible()` 读回。名字一样允许在
+/// init 之前报（与真后端同一口径），所以这里也不 check_initialized。
+pub impl Backend for MockBackend with fn set_dock_visible(self, on) -> Unit raise UiError {
+  self.dock_visible = on
+}
+
+///|
 /// 只记流水，不真的弹——mock 没有屏幕。判据是调用账：右键路由到控件之后，
 /// 框架确实按控件配的菜单请求了弹出（读数口在上面 `context_menu_install_count`
 /// / `context_menu_last`）。
@@ -1840,6 +1874,7 @@ pub extend MockBackend with Backend::{
   set_paint_order,
   set_focus_chain,
   set_custom_focusable,
+  set_custom_mouse_transparent,
   focus_widget,
   clipboard_text,
   set_clipboard_text,

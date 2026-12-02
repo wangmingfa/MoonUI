@@ -833,7 +833,25 @@ pub impl @moonui.Backend for NativeBackend with fn create_window(
               }
               let (px, py) = native_mouse_pos()
               let point = scale.to_logical_point(@moonui.PhysicalPoint(px, py))
-              self.push(@moonui.MouseMove(@moonui.EventTarget::of(h), point))
+              let ev = @moonui.MouseMove(@moonui.EventTarget::of(h), point)
+              // 同窗旧 MouseMove 合并成最新一份（与 `push_move` 同一招）。移动是
+              // 最高频的事件：不合并时，一次全屏重绘追不上鼠标，事件却在队列里
+              // 堆成山，每一条都会再触发一遍重绘——放大镜的跟随延迟一半出在这
+              // 里（`T467`）。只丢**同目标**的旧 Move：换目标意味着 hover 换人，
+              // 丢的那条恰恰是对方要的 MouseLeave 判据。
+              let target_ev = @moonui.EventTarget::of(h)
+              let kept : Array[@moonui.Event] = []
+              for e in self.queue {
+                let stale = match e {
+                  @moonui.MouseMove(t, _) => t == target_ev
+                  _ => false
+                }
+                if !stale {
+                  kept.push(e)
+                }
+              }
+              self.queue = kept
+              self.push(ev)
             } catch {
               _ => ()
             }
@@ -2121,6 +2139,20 @@ pub impl @moonui.Backend for NativeBackend with fn set_custom_focusable(
 }
 
 ///|
+/// 自绘面的鼠标穿透（`T467` ③)：C 侧那只 `MoonuiCustomView`（mac）/ 子窗口
+/// （Windows）/ GtkWidget（Linux）按这个开关把命中的口子关上。Core 同时自己
+/// 在 `hit_test` 里跳过这层，两边一致——只关一边会让"后端派给了根面、Core
+/// 却把它当命中层"之类的半截行为。
+pub impl @moonui.Backend for NativeBackend with fn set_custom_mouse_transparent(
+  self,
+  widget,
+  on,
+) -> Unit raise @moonui.UiError {
+  self.check_initialized()
+  native_custom_set_mouse_transparent(widget, on)
+}
+
+///|
 /// 焦点写口（`T359` ①）：把原生 first responder / 焦点真的搬到 `widget` 上，并
 /// **同步翻 `last_focus` 这份去重账**——不然下一圈 `poll_focus` 会把"原生焦点
 /// 变了"再报一遍 `Blur`+`Focus`，Core 的焦点账与订阅者收到两次同一件事（
@@ -2256,6 +2288,16 @@ pub impl @moonui.Backend for NativeBackend with fn set_app_icon(self, name) -> U
 pub impl @moonui.Backend for NativeBackend with fn set_app_name(self, name) -> Unit raise @moonui.UiError {
   let _ = self
   native_set_app_name(name)
+}
+
+///|
+/// Dock / 任务栏图标（`T466`）。与 `set_app_name` 同档不 check_initialized 的
+/// 反面：C 侧要动 `NSApp`/窗口扩展样式，没 init 时没有 NSApp 可改——返回 -1
+/// 由 `native_set_dock_visible` 报成错，不静默。建窗前后都可调（`T469` 实测
+/// 已上屏的窗 Regular ↔ Accessory 往返生效，见 adapter.h 该条）。
+pub impl @moonui.Backend for NativeBackend with fn set_dock_visible(self, on) -> Unit raise @moonui.UiError {
+  self.check_initialized()
+  native_set_dock_visible(on)
 }
 
 ///|
@@ -2502,6 +2544,7 @@ pub extend NativeBackend with @moonui.Backend::{
   set_paint_order,
   set_focus_chain,
   set_custom_focusable,
+  set_custom_mouse_transparent,
   clipboard_text,
   set_clipboard_text,
   system_theme,
@@ -2516,6 +2559,7 @@ pub extend NativeBackend with @moonui.Backend::{
   set_menu_item_checked,
   set_app_icon,
   set_app_name,
+  set_dock_visible,
   show_context_menu,
   set_window_minimized,
   set_window_maximized,

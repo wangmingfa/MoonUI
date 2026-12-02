@@ -162,6 +162,15 @@ pub struct Widget[B] {
   /// 是谁"，与推给后端的 `set_custom_focusable` 是同一份声明的两处记账——
   /// 后端那份管原生 first responder，这份管 Core 能不能在树里找到它。
   mut focusable : Bool
+  /// 鼠标穿透的 opt-in 账（`T467` ③）：`Widget::set_mouse_transparent(true)`
+  /// 翻它，自绘面变成"只看不抓"的一层——Core 的 `hit_test` 跳过它，后端
+  /// 的原生命中（mac `hitTest`、Windows 鼠标钩子反查、GTK `pick`）也跳过。
+  ///
+  /// 为什么需要：放大镜是根自绘面里的一块浮层，每移动一像素都重画。若它自己
+  /// 是命中层，后端会把每个 MouseMove 派给它而不是根面（消费顺序按层叠来），
+  /// 根面的框选/平移/悬停全哑；若干脆不做成独立面，就只能每帧重画整张全屏
+  /// 面（包含底图暗化与所有标注），跟随延迟就出在这里。
+  mut mouse_transparent : Bool
   mut access_role : AccessRole?
   mut access_label : String?
   mut access_description : String?
@@ -270,6 +279,7 @@ fn[B] Widget::from_parts(
     hover_style: None,
     hovered: false,
     focusable: false,
+    mouse_transparent: false,
     access_role: None,
     access_label: None,
     access_description: None,
@@ -598,6 +608,28 @@ pub fn[B : Backend] Widget::set_focusable(
   self.focusable = on
   match self.handle() {
     Some(h) => Backend::set_custom_focusable(self.backend, h, on)
+    None => ()
+  }
+}
+
+///|
+/// 翻这块自绘面的**鼠标穿透**（`T467` ③）：打开后指针事件不再落到这一层，
+/// 点击/拖动/悬停都穿到它下面的兄弟与父面。
+///
+/// 与 `set_focusable` 同一形状（Core 一本账 + 后端一本账），但语义是反向的：
+/// 焦点是"我要键盘"，穿透是"我不要鼠标"。两者互不牵连——穿透层照旧可以
+/// 不可聚焦，也不该因为它挡不挡鼠标而改变 Tab 链。
+///
+/// 只对 `WidgetKind::Custom` 有意义；其它 kind 是空操作（原生控件不该需要
+/// 这一层：它是给"画在上面、但不参与交互"的浮层用的）。
+pub fn[B : Backend] Widget::set_mouse_transparent(
+  self : Widget[B],
+  on : Bool,
+) -> Unit raise UiError {
+  self.check_open()
+  self.mouse_transparent = on
+  match self.handle() {
+    Some(h) => Backend::set_custom_mouse_transparent(self.backend, h, on)
     None => ()
   }
 }
@@ -2810,6 +2842,12 @@ fn[B : Backend] Widget::attach_subtree(self : Widget[B]) -> Unit raise UiError {
 /// 叶子：`Stack` 的数组靠后画在上层（§14、`apply_layers` 那段），其余容器互不重叠，
 /// 于是"后遍历到的赢"这一条对所有容器都恰好正确。
 fn[B] Widget::hit_test(self : Widget[B], p : LogicalPoint) -> Widget[B]? {
+  // 鼠标穿透层（`T467` ③）整棵子树都不参与命中：它画在最上面、只为看，
+  // 抓住指针就会把下面那层的框选/悬停全截走。子树也跳过——穿透的是一层
+  // 浮层，不是"这块面自己不收、里面的子控件照收"。
+  if self.mouse_transparent {
+    return None
+  }
   let here : Widget[B]? = match self.handle {
     Some(_) => if self.frame.contains(p) { Some(self) } else { None }
     None => None

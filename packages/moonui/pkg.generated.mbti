@@ -225,6 +225,7 @@ pub fn[B] App::set_anim_clock(Self[B], () -> Int32) -> Unit
 pub fn[B] App::set_anim_wake(Self[B], (Bool) -> Unit) -> Unit
 pub fn[B : Backend] App::set_clipboard_text(Self[B], String) -> Unit raise UiError
 pub fn[B] App::set_dock_enabled(Self[B], Bool) -> Unit
+pub fn[B : Backend] App::set_dock_visible(Self[B], Bool) -> Unit raise UiError
 pub fn[B] App::set_event_trace(Self[B], (DispatchTrace) -> Unit) -> Unit
 pub fn[B : Backend] App::set_focus(Self[B], EventTarget?) -> Unit raise UiError
 pub fn[B : Backend] App::set_font_family(Self[B], String?) -> Unit raise UiError
@@ -960,6 +961,7 @@ pub struct MockBackend {
   menu_checks : Array[(Int32, Bool)]
   mut app_icon : String?
   mut app_name : String?
+  mut dock_visible : Bool
   mut context_menu_installs : Int32
   mut context_menu_last : Menu?
   slot_strings : Map[String, String]
@@ -1003,6 +1005,7 @@ pub fn MockBackend::destroy_widget(Self, NativeHandle) -> Unit raise UiError
 pub fn MockBackend::destroy_window(Self, NativeHandle) -> Unit raise UiError
 pub fn MockBackend::detach_widget(Self, NativeHandle) -> Unit raise UiError
 pub fn MockBackend::dialog_requests(Self) -> Array[String]
+pub fn MockBackend::dock_visible(Self) -> Bool
 pub fn MockBackend::drawn(Self, NativeHandle) -> DrawList? raise UiError
 pub fn MockBackend::ensure_initialized(Self) -> Unit raise UiError
 pub fn MockBackend::fire_slot_callback(Self, String, Int32) -> Unit
@@ -1050,6 +1053,7 @@ pub fn MockBackend::select_folder(Self, String) -> String? raise UiError
 pub fn MockBackend::set_appearance(Self, Theme) -> Unit
 pub fn MockBackend::set_clipboard_text(Self, String) -> Unit raise UiError
 pub fn MockBackend::set_custom_focusable(Self, NativeHandle, Bool) -> Unit raise UiError
+pub fn MockBackend::set_custom_mouse_transparent(Self, NativeHandle, Bool) -> Unit raise UiError
 pub fn MockBackend::set_focus_chain(Self, NativeHandle, Array[NativeHandle]) -> Unit raise UiError
 pub fn MockBackend::set_host_platform(Self, HostPlatform) -> Unit
 pub fn MockBackend::set_local_date(Self, String?) -> Unit
@@ -1157,6 +1161,7 @@ pub struct MockWidget {
   mut image_natural : (Int32, Int32)?
   mut custom_draw : DrawList?
   mut focusable : Bool
+  mut mouse_transparent : Bool
   mut webview_source : String
   mut webview_is_html : Bool
   mut webview_loads : Int32
@@ -1728,6 +1733,7 @@ pub struct Widget[B] {
   mut hover_style : Style?
   mut hovered : Bool
   mut focusable : Bool
+  mut mouse_transparent : Bool
   mut access_role : AccessRole?
   mut access_label : String?
   mut access_description : String?
@@ -1884,6 +1890,7 @@ pub fn[B : Backend] Widget::set_icon(Self[B], String) -> Unit raise UiError
 pub fn[B : Backend] Widget::set_image_bytes(Self[B], Bytes) -> Unit raise UiError
 pub fn[B : Backend] Widget::set_image_path(Self[B], String) -> Unit raise UiError
 pub fn[B : Backend] Widget::set_insets(Self[B], EdgeInsets) -> Unit raise UiError
+pub fn[B : Backend] Widget::set_mouse_transparent(Self[B], Bool) -> Unit raise UiError
 pub fn[B : Backend] Widget::set_placeholder(Self[B], String) -> Unit raise UiError
 pub fn[B : Backend] Widget::set_placeholder_color(Self[B], Color) -> Unit raise UiError
 pub fn[B : Backend] Widget::set_range(Self[B], Int32, Int32) -> Unit raise UiError
@@ -2131,6 +2138,7 @@ pub(open) trait Backend {
   fn set_paint_order(Self, NativeHandle, Array[NativeHandle]) -> Unit raise UiError
   fn set_focus_chain(Self, NativeHandle, Array[NativeHandle]) -> Unit raise UiError
   fn set_custom_focusable(Self, NativeHandle, Bool) -> Unit raise UiError
+  fn set_custom_mouse_transparent(Self, NativeHandle, Bool) -> Unit raise UiError
   fn focus_widget(Self, NativeHandle, NativeHandle) -> Bool raise UiError
   fn clipboard_text(Self) -> String? raise UiError
   fn set_clipboard_text(Self, String) -> Unit raise UiError
@@ -2143,6 +2151,7 @@ pub(open) trait Backend {
   fn set_menu_item_checked(Self, Int32, Bool) -> Unit raise UiError
   fn set_app_icon(Self, String) -> Unit raise UiError
   fn set_app_name(Self, String) -> Unit raise UiError
+  fn set_dock_visible(Self, Bool) -> Unit raise UiError
   fn show_context_menu(Self, Menu) -> Unit raise UiError
   fn set_window_minimized(Self, NativeHandle, Bool) -> Unit raise UiError
   fn set_window_maximized(Self, NativeHandle, Bool) -> Unit raise UiError

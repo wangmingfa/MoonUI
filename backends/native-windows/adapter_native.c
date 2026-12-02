@@ -609,6 +609,9 @@ static const WCHAR moonui_native_slot_customclick_prop[] =
     L"moonui.slot.customclick";
 static const WCHAR moonui_native_custom_focusable_prop[] =
     L"moonui.customfocusable";
+/* 鼠标穿透（`T467` ③）：置位后鼠标钩子的 owner 反查跳过这只 HWND。 */
+static const WCHAR moonui_native_custom_mousetransparent_prop[] =
+    L"moonui.custommousethrough";
 static const WCHAR moonui_native_custom_pressed_prop[] =
     L"moonui.custompressed";
 /* 自绘面的双缓冲位图（`T346`）：见 `moonui_native_face_buffer`。 */
@@ -799,6 +802,7 @@ static void moonui_native_unmark_all(HWND hwnd) {
   RemovePropW(hwnd, moonui_native_inhibit_prop);
   RemovePropW(hwnd, moonui_native_slot_customclick_prop);
   RemovePropW(hwnd, moonui_native_custom_focusable_prop);
+  RemovePropW(hwnd, moonui_native_custom_mousetransparent_prop);
   RemovePropW(hwnd, moonui_native_custom_pressed_prop);
   RemovePropW(hwnd, moonui_native_bg_prop);
   RemovePropW(hwnd, moonui_native_fg_prop);
@@ -4439,6 +4443,10 @@ static DWORD moonui_native_window_style(void) {
   return WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
 }
 
+/* `T466`：Dock/任务栏形态开关（定义在 set_app_name 那一节），建窗时要按它
+ * 加 WS_EX_TOOLWINDOW。 */
+static int moonui_native_dock_hidden = 0;
+
 moonui_ptr moonui_native_window_new(const char *title,
                              int title_len,
                              int width,
@@ -4470,7 +4478,8 @@ moonui_ptr moonui_native_window_new(const char *title,
    * 象照旧；真正的原因在子控件那边缺 WS_CLIPSIBLINGS（见
    * moonui_native_create_control 的段注）。这两位各管一头：CLIPCHILDREN 管
    * "父窗画时别碰子的地盘"，CLIPSIBLINGS 管"子窗画时别碰兄弟的地盘"。 */
-  hwnd = CreateWindowExW(0, moonui_native_wnd_class_name, t,
+  hwnd = CreateWindowExW(moonui_native_dock_hidden ? WS_EX_TOOLWINDOW : 0,
+                         moonui_native_wnd_class_name, t,
                          moonui_native_window_style(), CW_USEDEFAULT,
                          CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, 0, 0,
                          GetModuleHandleW(0), 0);
@@ -10294,6 +10303,51 @@ int moonui_native_set_app_name(const char *name, int name_len) {
   return 0;
 }
 
+/* Dock / 任务栏图标（`T466`）。Windows 的对应物是窗口扩展样式
+ * `WS_EX_TOOLWINDOW`：任务栏不列，Alt-Tab 也不列（这正是"辅助应用"要的——
+ * 截图覆盖窗不该在 Alt-Tab 里留一格）。它是**逐窗口**的，所以记一位全局开关：
+ * 建窗时按它加样式，改开关时把已经开着的窗逐个补/摘。
+ *
+ * 与浮层窗的关系：`create_popup_window` 本来就带 WS_EX_TOOLWINDOW，这里改
+ * 开关不影响它们（它们永远不列）。 */
+static void moonui_native_dock_apply(HWND hwnd) {
+  LONG_PTR ex;
+  if (hwnd == 0) {
+    return;
+  }
+  ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+  if (moonui_native_dock_hidden) {
+    ex |= WS_EX_TOOLWINDOW;
+  } else {
+    ex &= ~WS_EX_TOOLWINDOW;
+  }
+  SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
+  /* 扩展样式要 SWP_FRAMECHANGED 才让系统重算非客户区（任务栏按它记账）。 */
+  SetWindowPos(hwnd, 0, 0, 0, 0, 0,
+               SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
+                   SWP_FRAMECHANGED);
+}
+
+int moonui_native_app_activation_policy(void) {
+  /* 探针（`T466`）：activation policy 是 mac 的概念，Windows 没有。 */
+  return -3;
+}
+
+int moonui_native_set_dock_visible(int on) {
+  int i;
+  TRACE("set_dock_visible");
+  if (!moonui_native_inited) {
+    return -1;
+  }
+  moonui_native_dock_hidden = on ? 0 : 1;
+  for (i = 0; i < MOONUI_MENU_WINDOWS; ++i) {
+    if (moonui_native_win_menu[i].hwnd != 0) {
+      moonui_native_dock_apply(moonui_native_win_menu[i].hwnd);
+    }
+  }
+  return 0;
+}
+
 /* 测试探针：按标题找回那只窗口，看它的图标是不是我们装的那只。两份账各一位
  * （`T316`）：
  *   位 0 = 窗口自己的 WM_SETICON 图标（WM_GETICON 读回的就是存进去的 HICON，
@@ -11786,11 +11840,26 @@ static moonui_ptr moonui_native_mouse_owner_of_msg(MSG *m, HWND *win_out) {
   if (win == 0 || moonui_native_owner_of(win) == 0) {
     return 0;
   }
-  for (up = m->hwnd; up != 0 && up != win; up = GetParent(up)) {
+  /* 鼠标穿透层（`T467` ③）：穿透的是一层浮层，指针事件该落到**它下面的
+   * 兄弟**，不是"这一下没有命中"。Windows 的子窗口命中由系统按 z 序定，
+   * 自绘面又没有 WM_NCHITTEST 可改口（钩子是线程级的、消息已经派下来了），
+   * 所以在这里改口径：从消息自己的 hwnd 往上走，遇到穿透面就换到 z 序上
+   * **紧挨着它下面**的那只兄弟（`GW_HWNDPREV`），再从那里继续找 owner。
+   *
+   * 为什么不能只 `continue` 往上找父级：放大镜与根自绘面是同一父窗下的
+   * 兄弟，跳过放大镜后父级就是根窗口自己（`up == win` 循环结束），Core
+   * 收到的是"空白"——框选框选与悬停全哑。 */
+  up = m->hwnd;
+  while (up != 0 && up != win) {
+    if (GetPropW(up, moonui_native_custom_mousetransparent_prop) != 0) {
+      up = GetWindow(up, GW_HWNDPREV);
+      continue;
+    }
     owner = moonui_native_owner_of(up);
     if (owner != 0) {
       return owner;
     }
+    up = GetParent(up);
   }
   return 0;
 }
@@ -17514,6 +17583,28 @@ int moonui_native_custom_on_clicked(moonui_ptr c, moonui_closure_fn fn,
     return -1;
   }
   moonui_native_set_slot_prop(hwnd, moonui_native_slot_customclick_prop, slot);
+  return 0;
+}
+
+/* 鼠标穿透（`T467` ③）：只打属性表上那枚记号，鼠标钩子的 owner 反查
+ * （`moonui_native_mouse_owner_of_msg`）看到它就换到 z 序下面那只兄弟。不
+ * 动 `WS_EX_TRANSPARENT`——那一位在本仓已经被"Panel 有没有底色"占用了
+ * （见 `T117` 段注：它管的是绘制次序，不是命中），两个语义共用一位迟早
+ * 互相踩。只对自绘面（kind 18）生效，别的控件按 Core 契约空操作。 */
+int moonui_native_custom_set_mouse_transparent(moonui_ptr c, int on) {
+  HWND hwnd = moonui_native_hwnd(c);
+  TRACE("custom_set_mouse_transparent");
+  if (hwnd == 0) {
+    return -1;
+  }
+  if (moonui_native_kind_of_hwnd(hwnd) != 18) {
+    return 0;
+  }
+  if (on) {
+    SetPropW(hwnd, moonui_native_custom_mousetransparent_prop, (HANDLE)1);
+  } else {
+    RemovePropW(hwnd, moonui_native_custom_mousetransparent_prop);
+  }
   return 0;
 }
 

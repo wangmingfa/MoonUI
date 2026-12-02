@@ -70,6 +70,9 @@ pub struct MockWidget {
   /// 自绘面的焦点 opt-in（`T102` 第十一刀）。mock 没有原生焦点，只记下
   /// "这块面声明了要键盘"，测试靠它断言"声明真的到了后端"。
   mut focusable : Bool
+  /// 自绘面的鼠标穿透（`T467` ③）：`set_custom_mouse_transparent` 的记账。
+  /// mock 没有原生命中，这条就是"穿透声明到了后端"的全部事实。
+  mut mouse_transparent : Bool
   /// `T102` 第二十五刀 WebView 装载记账：最后一次的源与通道（false = URL、
   /// true = HTML）与累计次数。mock 没有真 WebView，"装了什么"就是全部
   /// 可观察事实。
@@ -224,6 +227,7 @@ fn MockBackend::push_mock_widget(
     webview_loads: 0,
     custom_draw: None,
     focusable: false,
+    mouse_transparent: false,
   })
   let h = self.handles.register(NativePtr((index * 2 + 1).to_int64()))
   // mock 不存范围（没有要夹紧的行为），值从 min 起步只是沿 libui 的
@@ -794,6 +798,20 @@ pub impl Backend for MockBackend with fn set_custom_focusable(self, widget, on) 
   let w = self.widget(widget)
   if w.kind == Custom {
     w.focusable = on
+  }
+}
+
+///|
+/// 自绘面的鼠标穿透（`T467` ③）：mock 只记账，判据断言"声明真的到了后端"。
+/// "不是自定义面就空操作"照守——与 `set_custom_focusable` 同一条契约。
+pub impl Backend for MockBackend with fn set_custom_mouse_transparent(
+  self,
+  widget,
+  on,
+) -> Unit raise UiError {
+  let w = self.widget(widget)
+  if w.kind == Custom {
+    w.mouse_transparent = on
   }
 }
 

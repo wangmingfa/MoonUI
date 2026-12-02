@@ -515,6 +515,20 @@ test "set_name：原样记进后端，init 前后都可调" {
 }
 
 ///|
+/// Dock / 任务栏图标（`T466`）：默认 `true`（普通应用），设成 `false` 原样记进
+/// 后端，可以改回来。真实现分别在 native-macos 真窗口测试（activation policy）
+/// 与 native-windows 的样式位里；这里只钉 Core → Backend 这条转发与默认值。
+test "set_dock_visible：默认 true，转发原样记账" {
+  let b = @moonui.MockBackend()
+  let app = @moonui.App(b)
+  assert_true(b.dock_visible())
+  app.set_dock_visible(false)
+  assert_false(b.dock_visible())
+  app.set_dock_visible(true)
+  assert_true(b.dock_visible())
+}
+
+///|
 /// 重绘信号（`T31`）：自绘后端靠 `request_redraw` 在空闲时续命——请求后下一圈
 /// `poll_event` 要能取到一条 `Frame`，target 是那只窗口的句柄（id + generation
 /// 一起带走，`T49`）。这里钉 MockBackend 的契约：请求前队列是空的（`poll_event`

@@ -3561,6 +3561,12 @@ ABSENT.set("moonui_native_slider_knob_probe", `  return -2147483647 - 1;`);
 ABSENT.set("moonui_native_slider_click_probe", `  return -2147483647 - 1;`);
 ABSENT.set("moonui_native_snapshot_all", `  return -3;`);
 ABSENT.set("moonui_native_window_set_level", ``);
+/* Dock / 任务栏图标（`T466`）：-3 = 本平台形态下不可用。X11 的
+ * _NET_WM_STATE_SKIP_TASKBAR 要引 gdkx.h 并做 X11/Wayland 分叉（Wayland
+ * 协议不提供该提示），这一轮不做；报 -3 而不是收下什么也不发生。 */
+ABSENT.set("moonui_native_set_dock_visible", `  return -3;`);
+/* 探针（`T466`）：activation policy 是 mac 的概念。 */
+ABSENT.set("moonui_native_app_activation_policy", `  return -3;`);
 ABSENT.set("moonui_native_click_tray_item", `  return -3;`);
 ABSENT.set("moonui_native_custom_probe", `  return -1;`);
 

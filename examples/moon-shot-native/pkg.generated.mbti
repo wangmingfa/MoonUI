@@ -76,6 +76,8 @@ pub fn display_px_wide(@native-common.DisplayInfo) -> Int32
 
 pub fn distribute_annots(Array[Annot], Int32) -> Array[Annot]
 
+pub fn draw_main_window(@moonui.DrawList, @moonui.PaintEnv, Theme, String, Int32, Int32, String) -> Unit
+
 pub fn ellipse_ring(Double, Double, Double, Double, Double, Int32) -> Array[(Double, Double)]
 
 pub fn find_overlap(Array[Int32], Array[Int32], Int32, Int32, Int32, Int32) -> Int32?
@@ -106,7 +108,15 @@ pub fn join_pngs(Array[Bytes]) -> Bytes
 
 pub fn key_char(String) -> String?
 
-pub fn magnifier_origin(Double, Double, Double, Double, Double) -> (Double, Double)
+pub fn loupe_pick(Bytes, Int32, Int32, Int32, Int32, Int32) -> Int32
+
+pub fn loupe_sample_box(Double, Double, Int32, Double, Int32, Int32) -> (Int32, Int32, Int32, Int32)
+
+pub fn magnifier_rect_origin(Double, Double, Double, Double, Double, Double) -> (Double, Double)
+
+pub fn main_window_hit(Double, Double, Double, Double) -> MainHit
+
+pub fn main_window_layout(Double, Double) -> MainLayout
 
 pub fn map_points(Array[(Double, Double)], Double, Double, Double) -> Array[(Int32, Int32)]
 
@@ -222,6 +232,8 @@ pub fn spotlight_alpha() -> Int32
 
 pub fn spotlight_bands(Annot, Double, Double, Double, Double) -> Array[(Double, Double, Double, Double)]
 
+pub fn start_mode(Bool, String?) -> UiMode
+
 pub fn stitch_plan(Array[Array[Int32]], Int32, Int32, Int32, Int32, Int32) -> StitchPlan
 
 pub fn stitch_png(Array[Bytes], Array[Int32], Int32) -> Bytes
@@ -252,8 +264,6 @@ pub fn tray_action_of(Int32) -> TrayAction?
 
 pub fn tray_action_of_name(String) -> TrayAction?
 
-pub fn tray_enabled(String?, String?, String?) -> Bool
-
 pub fn tray_item_count() -> Int32
 
 pub fn tray_label(TrayAction) -> String
@@ -262,7 +272,7 @@ pub fn tray_menu_index(TrayAction) -> Int32
 
 pub fn tray_order() -> Array[TrayAction]
 
-pub fn tray_resident(String?, Bool) -> Bool
+pub fn tray_resident(Bool) -> Bool
 
 pub fn use_window_capture(Bool, Bool, Int32) -> Bool
 
@@ -339,6 +349,21 @@ pub enum Hit {
   Miss
   Body
   Edge(Handle)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MainHit {
+  Row(Int32)
+  StartShot
+  Miss
+}
+
+pub(all) struct MainLayout {
+  rows : Array[(Double, Double, Double, Double)]
+  start : (Double, Double, Double, Double)
+  title_x : Double
+  title_y : Double
+  hint_y : Double
 }
 
 pub(all) struct PngDiff {
@@ -452,6 +477,13 @@ pub(all) enum TrayAction {
   Quit
 }
 pub fn TrayAction::name(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum UiMode {
+  MainPage
+  ShotPage
+}
+pub fn UiMode::name(Self) -> String
 
 // Type aliases
 

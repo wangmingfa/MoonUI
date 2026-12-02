@@ -101,6 +101,8 @@ pub fn displays_uniform_scale(Array[DisplayInfo]) -> Bool
 
 pub fn hit_window(Array[WindowInfo], Int32, Int32) -> WindowInfo?
 
+pub fn native_app_activation_policy() -> Int32
+
 pub fn native_audio_duration_ms() -> Int64
 
 pub fn native_audio_eq_band_count() -> Int32
@@ -188,6 +190,8 @@ pub fn native_control_z_index(@moonui.NativeHandle) -> Int32 raise @moonui.UiErr
 pub fn native_custom_on_click(@moonui.NativeHandle, () -> Unit) -> Unit raise @moonui.UiError
 
 pub fn native_custom_set_focusable(@moonui.NativeHandle, Bool) -> Unit raise @moonui.UiError
+
+pub fn native_custom_set_mouse_transparent(@moonui.NativeHandle, Bool) -> Unit raise @moonui.UiError
 
 pub fn native_datepicker_new() -> @moonui.NativeHandle raise @moonui.UiError
 
@@ -362,6 +366,8 @@ pub fn native_set_app_icon(String) -> Unit raise @moonui.UiError
 pub fn native_set_app_name(String) -> Unit raise @moonui.UiError
 
 pub fn native_set_cursor(Int32) -> Unit
+
+pub fn native_set_dock_visible(Bool) -> Unit raise @moonui.UiError
 
 pub fn native_set_focus_chain(@moonui.NativeHandle, Array[@moonui.NativeHandle]) -> Unit raise @moonui.UiError
 
@@ -696,6 +702,8 @@ pub fn NativeBackend::set_app_icon(Self, String) -> Unit raise @moonui.UiError
 pub fn NativeBackend::set_app_name(Self, String) -> Unit raise @moonui.UiError
 pub fn NativeBackend::set_clipboard_text(Self, String) -> Unit raise @moonui.UiError
 pub fn NativeBackend::set_custom_focusable(Self, @moonui.NativeHandle, Bool) -> Unit raise @moonui.UiError
+pub fn NativeBackend::set_custom_mouse_transparent(Self, @moonui.NativeHandle, Bool) -> Unit raise @moonui.UiError
+pub fn NativeBackend::set_dock_visible(Self, Bool) -> Unit raise @moonui.UiError
 pub fn NativeBackend::set_focus_chain(Self, @moonui.NativeHandle, Array[@moonui.NativeHandle]) -> Unit raise @moonui.UiError
 pub fn NativeBackend::set_frame_budget(Self, Bool) -> Unit
 pub fn NativeBackend::set_global_hotkeys(Self, (Int32) -> Unit) -> Unit

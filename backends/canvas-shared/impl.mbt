@@ -510,6 +510,12 @@ pub impl @moonui.Backend for CanvasBackend with fn set_app_name(self, name) -> U
 }
 
 ///|
+/// Dock / 任务栏图标（`T466`）：转发给内层后端（自绘半不另记账）。
+pub impl @moonui.Backend for CanvasBackend with fn set_dock_visible(self, on) -> Unit raise @moonui.UiError {
+  @moonui.Backend::set_dock_visible(self.inner, on)
+}
+
+///|
 pub impl @moonui.Backend for CanvasBackend with fn show_context_menu(self, menu) -> Unit raise @moonui.UiError {
   @moonui.Backend::show_context_menu(self.inner, menu)
 }
@@ -1079,6 +1085,17 @@ pub impl @moonui.Backend for CanvasBackend with fn set_focus_chain(
 }
 
 ///|
+/// 自绘面的鼠标穿透（`T467` ③）：只要记账——命中也走绘制序，
+/// `hit_test` 跳过为真的那条即可，画布后端没有原生对象要另开一次口子。
+pub impl @moonui.Backend for CanvasBackend with fn set_custom_mouse_transparent(
+  self,
+  h,
+  on,
+) -> Unit raise @moonui.UiError {
+  self.rec_of(h).mouse_transparent = on
+}
+
+///|
 /// 自绘面的键盘焦点 opt-in（`T369`）：`Widget::custom(focusable=true)` 落成
 /// `CwRec.focusable`。收回权限时若它正握着焦点，补一条 `Blur` 再清焦点（它已
 /// 经不该收键了，事件让 Core 知道"这块面失焦"）。
@@ -1183,8 +1200,10 @@ pub extend CanvasBackend with @moonui.Backend::{
   set_app_icon,
   set_app_name,
   set_clipboard_text,
+  set_dock_visible,
   set_focus_chain,
   set_custom_focusable,
+  set_custom_mouse_transparent,
   set_live_dispatch,
   set_menu_bar,
   set_menu_item_checked,

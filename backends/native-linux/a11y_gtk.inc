@@ -177,3 +177,18 @@ int moonui_native_custom_set_focusable(moonui_ptr c, int on) {
     gtk_widget_set_focusable(w, on ? TRUE : FALSE);
   return 0;
 }
+
+/* 鼠标穿透（`T467` ③）：`can_target=false` 让 `gtk_widget_pick` 跳过这只
+ * widget，指针事件落到它下面的兄弟。契约同 focusable：只对自绘面（kind 18）
+ * 生效，别的控件空操作返回 0。 */
+int moonui_native_custom_set_mouse_transparent(moonui_ptr c, int on) {
+  GtkWidget *w = (GtkWidget *)(uintptr_t)c;
+  if (w == NULL) return -1;
+  if (moonui_widget_kind_of(w) == 18)
+    gtk_widget_set_can_target(w, on ? FALSE : TRUE);
+  return 0;
+}
+
+/* 任务栏图标（`T466`）：本平台诚实缺席，恒 -3，实现见生成物 ABSENT 表。
+ * 要真做得上 X11 的 `_NET_WM_STATE_SKIP_TASKBAR`（引 gdkx.h + X11/Wayland
+ * 分叉），Wayland 协议不提供该提示；这一轮不做，不在 Wayland 上谎报成功。 */

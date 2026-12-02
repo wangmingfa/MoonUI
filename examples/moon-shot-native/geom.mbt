@@ -193,30 +193,135 @@ pub fn Rect::translated(self : Rect, dx : Double, dy : Double) -> Rect {
 }
 
 ///|
-/// 放大镜方块的落点：默认在光标右下 `pad` 处，要出界就翻到左上。
+/// 放大镜方块（宽 `bw`、高 `bh`）的落点：默认在光标右下 `pad` 处，要出界就
+/// 翻到左上。
 ///
 /// 翻过去仍然出界（光标贴角、或视口比"方块 + 两边留白"还小）时夹回视口内——
 /// 宁可盖住光标，也不要画到屏幕外看不见。
-pub fn magnifier_origin(
+///
+/// 宽高分开（`T467`）：放大镜现在是一只独立的**小块自绘面**，宽是 HEX 条量出来
+/// 的、高是 13 格方块 + 条，两者不等；只按一个边长算会让贴下沿时条伸到屏外
+/// （看不见色值，取色功能等于没了）。
+pub fn magnifier_rect_origin(
   cx : Double,
   cy : Double,
-  box : Double,
-  w : Double,
-  h : Double,
+  bw : Double,
+  bh : Double,
+  vw : Double,
+  vh : Double,
 ) -> (Double, Double) {
   let pad = 20.0
   let mut x = cx + pad
   let mut y = cy + pad
-  if x + box > w {
-    x = cx - pad - box
+  if x + bw > vw {
+    x = cx - pad - bw
   }
-  if y + box > h {
-    y = cy - pad - box
+  if y + bh > vh {
+    y = cy - pad - bh
   }
-  (clampf(x, 0.0, maxf(0.0, w - box)), clampf(y, 0.0, maxf(0.0, h - box)))
+  (clampf(x, 0.0, maxf(0.0, vw - bw)), clampf(y, 0.0, maxf(0.0, vh - bh)))
 }
 
 ///|
+/// 放大镜取样矩形的**纯几何**部分：13×13 个格子的中心逻辑坐标 → 底图像素，
+/// 再给出这几颗像素的包围盒。
+///
+/// 为什么值得单独算：`draw_loupe` 原来每格调一次 `canvas_read_pixel`（169 次
+/// 跨语言调用/帧），现在改成一次 `canvas_read_region` 取包围盒。取整必须与
+/// 旧路径**逐位相同**（`(v * scale).to_int()` 截断），否则放大镜里的格子会
+/// 整体偏半格——而这种差分只能靠人眼比对。包围盒外的点（越界）在返回的
+/// `(w, h)` 里被"排除"，由调用方按 `-1` 处理。
+///
+/// 返回 `(x0, y0, w, h)`：包围盒（物理像素、每个坐标都已夹进图内）。
+/// `w == 0 || h == 0` 表示一颗都不落在图内，调用方整块走占位色。
+pub fn loupe_sample_box(
+  cx : Double,
+  cy : Double,
+  n : Int32,
+  scale : Double,
+  img_w : Int32,
+  img_h : Int32,
+) -> (Int32, Int32, Int32, Int32) {
+  let half = n / 2
+  // 不用 `Int32::max_value()` 当哨兵（MoonBit 的整数没有这个方法），改用
+  // "第一次命中"直接建立 `x0/y0`——语义更直白，也省掉一次哨兵比较。
+  let mut x0 = 0
+  let mut y0 = 0
+  let mut x1 = 0
+  let mut y1 = 0
+  let mut seen = false
+  let mut j = 0
+  while j < n {
+    let mut i = 0
+    while i < n {
+      let px = ((cx + (i - half).to_double()) * scale).to_int()
+      let py = ((cy + (j - half).to_double()) * scale).to_int()
+      if px >= 0 && py >= 0 && px < img_w && py < img_h {
+        if seen {
+          if px < x0 {
+            x0 = px
+          }
+          if py < y0 {
+            y0 = py
+          }
+          if px > x1 {
+            x1 = px
+          }
+          if py > y1 {
+            y1 = py
+          }
+        } else {
+          x0 = px
+          y0 = py
+          x1 = px
+          y1 = py
+          seen = true
+        }
+      }
+      i = i + 1
+    }
+    j = j + 1
+  }
+  if !seen {
+    return (0, 0, 0, 0)
+  }
+  (x0, y0, x1 - x0 + 1, y1 - y0 + 1)
+}
+
+///|
+/// 从一次 `read_region`（block=1，紧排 RGBA）里取第 `(px, py)` 个物理像素的
+/// `0xRRGGBB`；越界或透明（a=0）返回 -1（与 `canvas_read_pixel` 同一条
+/// "没有颜色"的口径）。
+///
+/// `x0/y0` 是读回块左上角、`cw` 是它的宽。单独成函数是为了判据能钉"下标算对
+/// 了没有"——错一格在小图上看着像噪声，在大图上就是整块串行。
+pub fn loupe_pick(
+  bytes : Bytes,
+  x0 : Int32,
+  y0 : Int32,
+  cw : Int32,
+  px : Int32,
+  py : Int32,
+) -> Int32 {
+  let lx = px - x0
+  let ly = py - y0
+  if lx < 0 || ly < 0 || lx >= cw {
+    return -1
+  }
+  let at = (ly * cw + lx) * 4
+  if at + 3 >= bytes.length() {
+    return -1
+  }
+  let a = bytes[at + 3].to_int()
+  if a == 0 {
+    return -1
+  }
+  // 与 `read_region` 的输出同一口径：内部已按 a 归一（非预乘），a 只当
+  // "有没有颜色"的判据；不透明像素逐位精确。
+  (bytes[at].to_int() << 16) |
+  (bytes[at + 1].to_int() << 8) |
+  bytes[at + 2].to_int()
+}
 
 ///|
 /// `Enter` 该存哪一块：**没选区就等于存整屏**。

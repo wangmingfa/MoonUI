@@ -45,7 +45,8 @@ X11 明确不做，诚实缺席）。
 并顺手拼回一张记进历史，零新 ABI）、
 `T461`（贴图窗管理页：`⌘P` 开面板列每张贴图的尺寸与落点，点行提到最前、
 点 × 关闭，零新 ABI）。
-后续条目取新号（下一条 `T462`），别复用。
+后续条目取新号（下一条 `T470`；`T466` 不进 Dock/任务栏、`T467` 放大镜跟随延迟、
+`T469` 主设置页 + 托盘常驻已在主清单「真后端：Demo 覆盖」节收账，别复用这三个号）。
 
 ---
 
@@ -215,7 +216,7 @@ X11 明确不做，诚实缺席）。
   边界，代码注释里写明了）。③带标注 + 窗口选区目前**不**抓窗口（见三个前提）。
 - [x] **放大镜的几何与取色换算（纯计算部分）**
   光标周围 13×13 逻辑点、每点 10pt 的方块（≈13×），中心格红框标出，下方跟 HEX；
-  方块默认落光标右下 20pt、越界翻到左上、翻不过去就夹回视口（`magnifier_origin`）。
+  方块默认落光标右下 20pt、越界翻到左上、翻不过去就夹回视口（`magnifier_rect_origin`）。
   取色换算——逻辑→物理（×scale）——下了判据。**`T430` 起不再翻行**：画布改用
   `canvas_draw_image_upright` 解，`canvas_row_for_png` 与本条那半条判据已删
   （老写法在 Windows/Linux 上读的是镜像位置的像素）。`C` 把中心色以 `#RRGGBB` 写文本剪贴板（`App::set_clipboard_text`）。
@@ -1096,6 +1097,27 @@ X11 明确不做，诚实缺席）。
   本机验不了（辅助功能授权），探针从菜单项回调之后灌；③托盘菜单没有勾选态
   （`set_tray_menu` 的既有限制，整树重设才有新快照）；④`MOON_SHOT_TRAY` 只在
   启动时读一次，运行中改不了。
+- [x] **主设置页 + 托盘常驻**（`T469`，2026-12-02）
+  用户口径：启动给一页应用首页（所有设置项），托盘同时有图标；关掉主窗口只
+  收进托盘（Dock 图标消失），托盘右键「退出」是唯一完全退出。
+  **实现**：`main_window.mbt` 新增 `UiMode`（MainPage/ShotPage）+ 纯函数
+  `main_window_layout` / `main_window_hit` / `start_mode` / `draw_main_window`；
+  一窗两页，`set_mode` 只切窗口形态（frameless/movable/level/尺寸/位置/bg/
+  Dock）再重画。`CloseAction::Hide` + Close 订阅摘 Dock 图标；主页面不放退出
+  按钮，Esc/右键回主页面。托盘 `T469` 起一律装（`scripted` 除外），
+  `MOON_SHOT_TRAY` 退成读数钩子。`MOON_SHOT_START=main|capture` 可显式覆盖
+  启动页（探针链默认 capture）。**零新 ABI。**
+  **补修（2026-12-02，用户报）**：主设置页上鼠标一移就弹出放大镜——`loupe_bolt`
+  的显隐条件只看了 `cursor`/`img`，没看页别；加 `shot.mode is ShotPage` 后主页面
+  不再出放大镜。判据：145/145。
+  **订正**：`T466` 的"mac 必须建窗前调 `set_dock_visible`"被 `dt3` 实测推翻
+  （Regular↔Accessory 往返三次、policy 逐次 0/1/0、窗始终可 key），注释已改。
+  **判据**：`main_window_wbtest.mbt` 4 条 + `tray_wbtest.mbt` 改签名后的分界
+  判据（moon-shot 自身 145/145）；`moon test packages/moonui
+  examples/moon-shot-native` 582/582；
+  `moon check --deny-warn` 全净；detlint 0/0；ABI 284×3。
+  **证据边界**：真机目视（关窗后 Dock 图标消失、托盘「退出」才退出）待机器
+  解锁空闲后补跑。
 - [x] **设置面板**（`T442`，2026-12-01）
   快捷键、保存目录、默认标注样式、主题。
   新文件 `settings.mbt`：`Settings`（save_dir / color / width / theme）+ 纯函数

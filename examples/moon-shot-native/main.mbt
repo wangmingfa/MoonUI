@@ -38,6 +38,9 @@ enum Drag {
 
 ///|
 struct Shot {
+  /// 当前页（`T469`）：`MainPage` = 主设置页（普通窗、Dock 图标在），
+  /// `ShotPage` = 整屏截图覆盖页。两页同一个窗口，只换形态与绘制。
+  mut mode : UiMode
   mut rect : Rect
   mut drag : Drag
   mut has_region : Bool
@@ -236,11 +239,40 @@ fn color_hex(px : Int32) -> String {
 }
 
 ///|
+/// 放大镜的常量口径：13 格、每格 10pt，方块 130；HEX 条 6 间距 + 22 面板。
+///
+/// 抽成常量而不是在画与摆两处各写一份：`loupe_bolt` 要用它算这块自绘面的
+/// 声明尺寸，`draw_loupe` 要用它画格子，两处对不齐就是"面板裁掉一半"。
+fn loupe_cell() -> Double {
+  10.0
+}
+
+///|
+fn loupe_n() -> Int32 {
+  13
+}
+
+///|
+fn loupe_box() -> Double {
+  loupe_n().to_double() * loupe_cell()
+}
+
+///|
+fn loupe_bar_h() -> Double {
+  6.0 + 22.0
+}
+
+///|
 /// 放大镜：光标周围 13×13 逻辑点、每点 10pt 的方块，中心格红框标出，下方
 /// 跟一行 HEX。
 ///
-/// 每帧读 169 个像素（一次 C 调用一个），但只在鼠标移动或有改动的帧跑，且
-/// 不需要重抓屏幕——像素来自启动时那张图，所以"取色"是零副作用的。
+/// 画在**自己的小面**里（`T467` ③）：`(0, 0)` 就是这块面的左上角，落点由
+/// `loupe_bolt` 用 `set_display_offset` 摆。这样鼠标每移一步只重画 130×158
+/// 这一小块，不再牵动整张全屏面（底图暗化 + 全部标注）。
+///
+/// 每帧只做**一次** `canvas_read_region` 取回 13×13 个取样点的包围盒——原来是
+/// 逐格 `canvas_read_pixel`，169 次跨语言调用（`T467` ②）。像素来自启动时
+/// 那张图，不需要重抓屏幕，所以"取色"是零副作用的。
 fn draw_loupe(
   dl : @moonui.DrawList,
   env : @moonui.PaintEnv,
@@ -249,59 +281,80 @@ fn draw_loupe(
   cx : Double,
   cy : Double,
 ) -> Unit {
-  let n = 13
+  let n = loupe_n()
   let half = n / 2
-  let cell = 10.0
-  let box = n.to_double() * cell
-  let (ox, oy) = magnifier_origin(cx, cy, box, env.size.width, env.size.height)
+  let cell = loupe_cell()
+  let box = loupe_box()
+  let (x0, y0, rw, rh) = loupe_sample_box(cx, cy, n, st.scale, st.iw, st.ih)
+  // 取整口径与旧的 `sample_color` 逐位相同（`(v * scale).to_int()` 截断），
+  // 否则放大镜里的格子会整体偏半格——这种差分只能靠人眼比对。
+  let bytes = if rw > 0 && rh > 0 {
+    @native-common.canvas_read_region(img, x0, y0, rw, rh, 1)
+  } else {
+    b""
+  }
   let mut j = 0
   while j < n {
     let mut i = 0
     while i < n {
-      let c = sample_color(
-        img,
-        st.iw,
-        st.ih,
-        cx + (i - half).to_double(),
-        cy + (j - half).to_double(),
-        st.scale,
-      )
+      let px = ((cx + (i - half).to_double()) * st.scale).to_int()
+      let py = ((cy + (j - half).to_double()) * st.scale).to_int()
+      let c = loupe_pick(bytes, x0, y0, rw, px, py)
       // 取样失败画成底色而不是跳过：跳一格会留下洞，看起来像绘制 bug。
       let rgb = if c < 0 { 0x203040 } else { c }
-      dl.fill_rect(
-        ox + i.to_double() * cell,
-        oy + j.to_double() * cell,
-        cell,
-        cell,
-        rgb~,
-      )
+      dl.fill_rect(i.to_double() * cell, j.to_double() * cell, cell, cell, rgb~)
       i = i + 1
     }
     j = j + 1
   }
-  dl.stroke_rect(ox, oy, box, box, width=1.5, rgb=0x4C9AFF)
+  dl.stroke_rect(0.0, 0.0, box, box, width=1.5, rgb=0x4C9AFF)
   dl.stroke_rect(
-    ox + half.to_double() * cell,
-    oy + half.to_double() * cell,
+    half.to_double() * cell,
+    half.to_double() * cell,
     cell,
     cell,
     width=1.5,
     rgb=0xFF3B30,
   )
-  let center = sample_color(img, st.iw, st.ih, cx, cy, st.scale)
+  // 中心点就是 `i == j == half` 那一格，直接从同一块读回里取，不再单独读一次。
+  let center = loupe_pick(
+    bytes,
+    x0,
+    y0,
+    rw,
+    (cx * st.scale).to_int(),
+    (cy * st.scale).to_int(),
+  )
   let hex = if center < 0 { "#??????" } else { color_hex(center) }
   let label = "\{hex}    C 复制"
   let (tw, _) = env.measure_text(label, 12.0, true)
   dl.fill_rect(
-    ox,
-    oy + box + 6.0,
+    0.0,
+    box + 6.0,
     maxf(tw + 14.0, box),
     22.0,
     radius=4.0,
     rgb=0x1B2431,
     alpha=235,
   )
-  dl.text(label, ox + 7.0, oy + box + 10.0, size=12.0, bold=true, rgb=0xE8F0FC)
+  dl.text(label, 7.0, box + 10.0, size=12.0, bold=true, rgb=0xE8F0FC)
+}
+
+///|
+/// 放大镜小面的**尺寸**：宽随 HEX 文案，高 = 方块 + 条。`loupe_bolt` 用它
+/// 定 `set_custom_size`，`draw_loupe` 画的矩形不得超过它（否则被面板裁掉）。
+fn loupe_face_size(
+  st : Shot,
+  measure : (String, Double, Bool) -> (Double, Double),
+) -> @moonui.LogicalSize {
+  // 文案宽度按图里的真实色值量，量与画用同一份 metrics（`env.measure_text`）。
+  let sample = if st.iw > 0 && st.ih > 0 {
+    "#FFFFFF    C 复制"
+  } else {
+    "#??????    C 复制"
+  }
+  let (tw, _) = measure(sample, 12.0, true)
+  @moonui.LogicalSize(maxf(tw + 14.0, loupe_box()), loupe_box() + loupe_bar_h())
 }
 
 ///|
@@ -965,7 +1018,7 @@ fn draw_capture_error(dl : @moonui.DrawList, env : @moonui.PaintEnv) -> Unit {
     "不重开不生效：授权结论在进程启动那一刻就缓存了。",
   ]
   let title = "抓屏失败：没有拿到屏幕画面"
-  let foot = "按 Esc 退出；授权并重开后再跑一次。"
+  let foot = "按 Esc 回主页面；授权并重开后再跑一次。"
   let note = "若确认已授权，则是区域无效（多显示器 / 负坐标），同样拿不到图。"
   let (tw, _) = env.measure_text(title, 18.0, true)
   let mut inner = 0.0
@@ -991,7 +1044,7 @@ fn draw_capture_error(dl : @moonui.DrawList, env : @moonui.PaintEnv) -> Unit {
   dl.fill_rect(0.0, 0.0, w, h, rgb=0x14181F, alpha=255)
   dl.fill_rect(0.0, 0.0, w, 40.0, rgb=0x11161F, alpha=255)
   dl.text(
-    "Moon Shot · MoonUI    抓屏失败（原因见画面中间）    Esc 退出",
+    "Moon Shot · MoonUI    抓屏失败（原因见画面中间）    Esc 回主页面",
     16.0,
     12.0,
     size=13.0,
@@ -1026,6 +1079,20 @@ fn draw_capture_error(dl : @moonui.DrawList, env : @moonui.PaintEnv) -> Unit {
 fn paint(dl : @moonui.DrawList, env : @moonui.PaintEnv, st : Shot) -> Unit {
   let w = env.size.width
   let h = env.size.height
+  // 主设置页（`T469`）：与截图覆盖页同一只面，只按当前页换绘制。截图页那些
+  // 暗化/选区/工具条在这一页全不参与——窗口也不是整屏的。
+  if st.mode is MainPage {
+    draw_main_window(
+      dl,
+      env,
+      st.theme,
+      save_dir(),
+      st.style_color,
+      st.style_width,
+      st.status,
+    )
+    return
+  }
   // 没有底图（抓屏失败）：只画说明卡。别继续画暗化层/选区/工具条——那些控件
   // 看着能点、其实底下什么也没有，用户只会看到"一片灰"（`T431`）。
   if st.image.length() == 0 {
@@ -1162,18 +1229,8 @@ fn paint(dl : @moonui.DrawList, env : @moonui.PaintEnv, st : Shot) -> Unit {
     Some(e) => draw_text_edit(dl, env, e)
     None => ()
   }
-  // 放大镜：拖拽中不画（正忙着框选，盖住光标反而碍事）；像素来自启动时
-  // 那张图，不需要重抓屏幕。
-  if !dragging(st.drag) {
-    match st.cursor {
-      Some((cx, cy)) =>
-        match st.img {
-          Some(img) => draw_loupe(dl, env, st, img, cx, cy)
-          None => ()
-        }
-      None => ()
-    }
-  }
+  // 放大镜不在这里画（`T467` ③）：它是根之上的那只小自绘面（`loupe`），
+  // 鼠标每移一步只重画那一小块，不再牵动这张全屏面。
   let bar_h = 40.0
   let ui = chrome(st.theme)
   dl.fill_rect(0.0, 0.0, w, bar_h, rgb=ui.bar_bg, alpha=235)
@@ -1190,7 +1247,7 @@ fn paint(dl : @moonui.DrawList, env : @moonui.PaintEnv, st : Shot) -> Unit {
   } else if st.has_region {
     "Moon Shot · MoonUI    拖角/边调整 · 拖内部平移    R/E/A/L/P/H/M/K/N/T/S/D/B/G/W 画标注    ⌘Z 撤销    Enter 保存    , 设置"
   } else {
-    "Moon Shot · MoonUI    拖拽框选    Enter 保存整屏（或双击选整屏）    Esc 退出"
+    "Moon Shot · MoonUI    拖拽框选    Enter 保存整屏（或双击选整屏）    Esc 回主页面"
   }
   dl.text(hint, 16.0, 12.0, size=13.0, bold=true, rgb=ui.bar_text)
   if st.status.length() > 0 {
@@ -2141,7 +2198,32 @@ fn main raise {
   // 不再回写——面板里每改一项当场写一次（见 `persist_settings`），这样设置
   // 一致地"改了就算数"，也不会把启动后没动过的默认值覆盖用户手改的文件。
   let settings = load_settings()
+  // 启动页（`T469`）：取证/脚本链默认进截图层（那些无人值守的探针不用先点
+  // 一下「开始截图」），正常启动进主设置页。`MOON_SHOT_START` 显式覆盖。
+  let probe = @env.get_env_var("MOON_SHOT_AUTOSAVE_MS") is Some(_) ||
+    @env.get_env_var("MOON_SHOT_SMOKE_MS") is Some(_) ||
+    @env.get_env_var("MOON_SHOT_SNAP_DIR") is Some(_) ||
+    @env.get_env_var("MOON_SHOT_DEMO_PIN") is Some(_) ||
+    @env.get_env_var("MOON_SHOT_DEMO_PINMGR") is Some(_) ||
+    @env.get_env_var("MOON_SHOT_HOTKEY_PROBE") is Some(_) ||
+    @env.get_env_var("MOON_SHOT_TRAY_CLICK") is Some(_) ||
+    @env.get_env_var("MOON_SHOT_RECORD_OUT") is Some(_) ||
+    @env.get_env_var("MOON_SHOT_DEMO_OPEN") is Some(_) ||
+    @env.get_env_var("MOON_SHOT_DEMO_REGION") is Some(_) ||
+    @env.get_env_var("MOON_SHOT_DEMO_CURSOR") is Some(_) ||
+    @env.get_env_var("MOON_SHOT_DEMO_BG") is Some(_) ||
+    @env.get_env_var("MOON_SHOT_DEMO_TOOL") is Some(_) ||
+    @env.get_env_var("MOON_SHOT_DEMO_TEXT") is Some(_) ||
+    @env.get_env_var("MOON_SHOT_DEMO_SPLIT") is Some(_) ||
+    @env.get_env_var("MOON_SHOT_DEMO_SETTINGS") is Some(_) ||
+    @env.get_env_var("MOON_SHOT_DEMO_SETTINGS_CLICK") is Some(_) ||
+    @env.get_env_var("MOON_SHOT_DEMO_RECENT_CLICK") is Some(_) ||
+    @env.get_env_var("MOON_SHOT_DEMO_COPY_COLOR") is Some(_) ||
+    @env.get_env_var("MOON_SHOT_TRAY_SAVE_MS") is Some(_) ||
+    @env.get_env_var("MOON_SHOT_FORCE_NO_CAPTURE") is Some(_)
+  let mode0 = start_mode(probe, @env.get_env_var("MOON_SHOT_START"))
   let shot = Shot::{
+    mode: mode0,
     rect: Rect::new(0.0, 0.0, 0.0, 0.0),
     windows: @native-common.relocate_window_list(
       @native-common.native_window_list(),
@@ -2218,6 +2300,33 @@ fn main raise {
   face.set_expand(true) catch {
     _ => ()
   }
+  // 放大镜小面（`T467` ③）：画在根面之上、**鼠标穿透**——只看不抓，指针
+  // 事件仍归根面（框选/平移/悬停一行不用改）。鼠标每移一步只重画这一小块，
+  // 不再整屏重画；跟随延迟主要就出在"每移一步重画整张全屏面"上。
+  //
+  // 初始尺寸按当前底图量一次；`loupe_bolt` 每次摆位时按同一把尺重设，
+  // 所以后换底图（`load_image`）不会让条宽停在旧图的色值上。
+  let loupe = @moonui.Widget::custom(
+    b,
+    loupe_face_size(shot, fn(t, s, bold) {
+      @moonui.Backend::measure_text(b, t, s, bold) catch {
+        _ => (0.0, 0.0)
+      }
+    }),
+    fn(dl, env) {
+      match (shot.img, shot.cursor) {
+        (Some(img), Some((cx, cy))) => draw_loupe(dl, env, shot, img, cx, cy)
+        _ => ()
+      }
+    },
+    focusable=false,
+  )
+  loupe.set_mouse_transparent(true) catch {
+    _ => ()
+  }
+  loupe.set_visible(false) catch {
+    _ => ()
+  }
   // 「对已有图再裁」（`T432` 阶段 3）：把一份 PNG 整份换成底图。
   //
   // 为什么不做"在已烧好的图上再裁一刀"的独立模式：底图在绘制、取色、烧入三条
@@ -2273,21 +2382,65 @@ fn main raise {
       }
     None => ()
   }
-  let win = app.create_window("Moon Shot", @moonui.LogicalSize(lw, lh))
+  // Dock 图标（`T469`）：主设置页是**普通应用**（Dock 里要有图标、⌘Tab 能切
+  // 回来），截图覆盖页是辅助形态（不占 Dock / 任务栏，见 `T466`）。建窗之前先
+  // 按启动页定一次；之后切页时再改——`T466` 的探针（`/tmp/docktest/dt3`）实测
+  // 已上屏的窗切形态也会摘/补图标，adapter 里那条"必须建窗之前调"的注释是
+  // 旧假设，见 `TODO.md` `T469`。
+  // Linux 半诚实缺席（-3），吞掉不报——截图工具照常能用，只是任务栏那格摘不掉。
+  app.set_dock_visible(mode0 is MainPage) catch {
+    _ => ()
+  }
+  // 主设置页的窗尺寸：居中的 440×520（可缩放），截图页是整屏。两页同一个窗，
+  // 切页只改尺寸/位置/形态。
+  let main_w = clampf(lw - 200.0, 360.0, 460.0)
+  let main_h = clampf(lh - 200.0, 420.0, 560.0)
+  let win = app.create_window(
+    "Moon Shot",
+    @moonui.LogicalSize(
+      if mode0 is MainPage {
+        main_w
+      } else {
+        lw
+      },
+      if mode0 is MainPage {
+        main_h
+      } else {
+        lh
+      },
+    ),
+  )
   win.set_title("Moon Shot")
   // 无边框（`T435`）：**先**换风格，再摆尺寸与位置——换风格之前，任何"整屏"
   // 请求都会被 AppKit 压回工作区（见上面那段注）。mac 侧顺带放开
   // `canBecomeKeyWindow`：无边框窗默认接不住键盘，Enter 保存 / Esc 退出 /
   // 文字工具的输入法会全哑。
-  @native-common.native_window_set_frameless(win.handle(), true) catch {
+  //
+  // 主设置页要**有标题栏**：关闭钮是进托盘的唯一手势（`CloseAction::Hide`），
+  // 无边框页上没地方放它。所以 frameless 只给截图页。
+  @native-common.native_window_set_frameless(win.handle(), mode0 is ShotPage) catch {
     _ => ()
   }
   // 用户拖不动档（`T437`）：系统手势（15+ 平铺 / ⌃⌘ 随处拖）抓得住满屏无边框
   // 窗，实测能把覆盖窗整只拖走拖小。isMovable=NO 时程序化 set_position 不受影响。
-  @native-common.native_window_set_movable(win.handle(), false) catch {
+  // 主设置页相反：普通窗要能拖。切页时一并改（`set_mode`）。
+  @native-common.native_window_set_movable(win.handle(), mode0 is MainPage) catch {
     _ => ()
   }
-  win.set_size(@moonui.LogicalSize(lw, lh))
+  win.set_size(
+    @moonui.LogicalSize(
+      if mode0 is MainPage {
+        main_w
+      } else {
+        lw
+      },
+      if mode0 is MainPage {
+        main_h
+      } else {
+        lh
+      },
+    ),
+  )
   // 整屏覆盖：`(disp_x, disp_y)` 就是所选屏在**全局刻度**（主屏物理顶边为
   // 原点、y 向下，`display_list` 同一套）里的左上角——`set_position` /
   // `window_position` 在 `T440` 已统一成这套量尺（`apply_origin` 用主屏 frame
@@ -2306,17 +2459,105 @@ fn main raise {
   } else {
     -off_y.to_double() / sys_scale
   }
-  win.set_position(@moonui.LogicalPoint(cover_x, cover_y))
-  let root = @moonui.Widget::stack(b, [bg, face])
+  if mode0 is ShotPage {
+    win.set_position(@moonui.LogicalPoint(cover_x, cover_y))
+  } else {
+    win.center() catch {
+      _ => ()
+    }
+  }
+  let root = @moonui.Widget::stack(b, [bg, face, loupe])
   root.set_expand(true) catch {
     _ => ()
   }
   win.set_content(root)
+  // 主设置页底下是 `face` 自己铺的实色：底图 Image 控件得先撤，否则整屏截图
+  // 会盖住设置卡片（`set_mode` 里每次切页也做同一件事）。
+  if mode0 is MainPage {
+    bg.set_visible(false) catch {
+      _ => ()
+    }
+  }
+  // 放大镜摆位（`T467` ③）：把"光标处的放大镜该在哪、多大、露不露"算成一次
+  // 三件事——尺寸（`set_custom_size`，HEX 文案宽度决定）、落点
+  // （`set_display_offset`，越界翻边与夹取都在这）、可见性（拖拽中/没光标时
+  // 藏起来，正忙着框选时盖住光标反而碍事）。
+  //
+  // **不**跟着每次 `face.repaint()` 走——主题、工具、状态文案那些改动与光标
+  // 无关，放大镜内容来自启动那张图，没必要重画。
+  //
+  // 每次鼠标事件收尾都调一次（拖拽起止也在里面：`shot.drag` 变了它自己藏，
+  // 回 `Drag::Idle` 它自己露），所以事件处理里不必逐条插"显隐切换"。已经在
+  // 藏的状态下不再下发 `set_visible(false)`——后端每次 set 都要走一趟原生
+  // 调用，藏着的那些帧白付这份钱。
+  let mut loupe_shown = false
+  let loupe_bolt = fn() -> Unit raise @moonui.UiError {
+    // 主设置页（`T469`）不画放大镜：它只用截图页的整屏量尺与底图，主页面
+    // 上鼠标划过设置卡片时弹出来既没有取样对象也挡视线。
+    let show = shot.mode is ShotPage &&
+      !dragging(shot.drag) &&
+      shot.cursor is Some(_) &&
+      shot.img is Some(_)
+    if !show {
+      if loupe_shown {
+        loupe_shown = false
+        loupe.set_visible(false)
+      }
+      return
+    }
+    let size = loupe_face_size(shot, fn(t, s, bold) {
+      @moonui.Backend::measure_text(b, t, s, bold) catch {
+        _ => (0.0, 0.0)
+      }
+    })
+    loupe.set_custom_size(size) catch {
+      _ => ()
+    }
+    match shot.cursor {
+      Some((cx, cy)) => {
+        let (ox, oy) = magnifier_rect_origin(
+          cx,
+          cy,
+          size.width,
+          size.height,
+          lw,
+          lh,
+        )
+        loupe.set_display_offset(ox, oy)
+      }
+      None => ()
+    }
+    if !loupe_shown {
+      loupe_shown = true
+      loupe.set_visible(true)
+    }
+    loupe.repaint()
+  }
   // 屏保级：压住普通窗口。Linux Wayland 缺席（compositor 决定层级），新窗
   // 通常已在栈顶，够第一期用；稳定置顶要另立 layer-surface，见 TODO。
-  @native-common.native_window_set_level(win.handle(), 2) catch {
+  // 主设置页是普通窗（0 = normal），切页时一并改（`set_mode`）。
+  @native-common.native_window_set_level(
+    win.handle(),
+    if mode0 is ShotPage {
+      2
+    } else {
+      0
+    },
+  ) catch {
     _ => ()
   }
+  // 关闭钮 = 收进托盘（`T469`）：`CloseAction::Hide` 让关闭只 `hide()`，内容
+  // 树与句柄都留着，托盘「设置」能原样叫回来。同时摘 Dock 图标——用户看到的
+  // "关掉主窗口"就是这个：窗口没了、Dock 里那个图标也没了，托盘还在。
+  win.set_close_action(@moonui.CloseAction::Hide)
+  let _ = app.on(win.target(), fn(ev) { ev is @moonui.Close(_) }, fn(_) {
+    if shot.mode is MainPage {
+      app.set_dock_visible(false) catch {
+        _ => ()
+      }
+      println("MAIN_HIDDEN dock=hidden")
+    }
+  })
   let ticker = @moonui.Ticker()
   // 演示 / 取证开关：设 `MOON_SHOT_DEMO_REGION=1` 时启动就摆一个居中选区，
   // 不用人手拖也能看到暗化层、八个手柄与尺寸角标（真跑截图取证用；正常启动
@@ -2770,14 +3011,14 @@ fn main raise {
     Some(_) => true
     None => false
   }
-  // 托盘常驻（`T443`）：`MOON_SHOT_TRAY=1` 时进程留在后台，托盘菜单是唯一
-  // 入口（截取 / 设置 / 退出）。**脚本链不算常驻**——自动保存、快照、冒烟、
-  // 贴图、热键探针、托盘点击探针这些开关一旦设了，跑完必须退出，否则
-  // `moon run` 永远不返回（`tray_resident` 的判据钉着这条分界）。
+  // 托盘常驻（`T443` → `T469`）：主窗口关掉之后托盘是**唯一**入口，所以托盘
+  // 一律装（脚本链除外）。**脚本链不算常驻**——自动保存、快照、冒烟、贴图、
+  // 热键探针、托盘点击探针这些开关一旦设了，跑完必须退出，否则 `moon run`
+  // 永远不返回（`tray_resident` 的判据钉着这条分界）。
+  //
+  // `MOON_SHOT_TRAY` 只剩取证读数用（托盘行里那个 `resident=`），不再决定
+  // 装不装。
   let tray_opt = @env.get_env_var("MOON_SHOT_TRAY")
-  // `MOON_SHOT_TRAY_SAVE_MS` 是**常驻链**的取证开关（见下面的探针），它故意
-  // 不算进 `scripted`：那一条要证的正是"常驻态下保存只藏窗、不退出"，把
-  // 它算成脚本链就永远走不到那条分支。探针自己负责最后退出。
   let tray_save_ms = match @env.get_env_var("MOON_SHOT_TRAY_SAVE_MS") {
     Some(v) => (@string.from_str(v[:]) : Int32) catch { _ => 0 }
     None => 0
@@ -2789,23 +3030,35 @@ fn main raise {
     @env.get_env_var("MOON_SHOT_DEMO_PINMGR") is Some(_) ||
     @env.get_env_var("MOON_SHOT_HOTKEY_PROBE") is Some(_) ||
     @env.get_env_var("MOON_SHOT_TRAY_CLICK") is Some(_)
-  let resident = tray_resident(tray_opt, scripted) ||
-    (tray_opt is Some(_) && tray_save_ms > 0)
-  // 保存收尾：把覆盖窗放回去、重画一次，再等 900ms 让提示条被看见后退出。
-  // 烧入与回落两条路共用这一段（两条各写一份的话，退出与画布销毁迟早只在
-  // 一条上改）。
+  let resident = tray_resident(scripted)
+  // 切页闭包先占位（`T469`）：保存收尾要回主页面，而真正的 `set_mode` 依赖
+  // 建好窗之后才有的形态量（`cover_x/cover_y`、`main_w/main_h`），定义只能
+  // 靠后。占位在所有调用点（事件 / 动画回调）真正跑到之前就会被赋值。
+  let mut set_mode_slot : (UiMode) -> Unit raise @moonui.UiError = fn(_m) { () }
+  // 保存收尾：烧入与回落两条路共用这一段。
   //
-  // 常驻（`T443`）：存完不退出，只把覆盖层藏起来回到托盘待命——再点托盘
-  // 「截取」就是同一个 `recapture()` 重抓一帧。画布不销毁：它还要给下一次
-  // 框选/标注当底图。
+  // 常驻（`T469` 起是默认态）：存完不退出，也不藏窗——回到**主设置页**，
+  // 用户看到的是"这次存完了，设置还在眼前"。真退出只有托盘「退出」。
+  // 画布不销毁：它还要给下一次框选/标注当底图。
+  //
+  // 脚本链（`scripted`）：保持老行为，900ms 收尾退出——CI 的 `moon run` 必须
+  // 返回。
   let finish = fn() -> Unit raise @moonui.UiError {
+    shot.saved = false
     if resident {
-      win.hide()
-      shot.saved = false
-      println("TRAY_RESIDENT hidden annots=\{shot.hist.count()}")
+      set_mode_slot(MainPage)
+      win.show()
+      loupe_bolt() catch {
+        _ => ()
+      }
+      face.repaint()
+      println("RESIDENT back-to-main annots=\{shot.hist.count()}")
       return
     }
     win.show()
+    loupe_bolt() catch {
+      _ => ()
+    }
     face.repaint()
     let _ = app.post_animation(ticker, 900, fn(_f) {
       match shot.img {
@@ -3441,12 +3694,178 @@ fn main raise {
     }
     face.repaint()
   }
+  // ---- 切页（`T469`）----
+  //
+  // 两页共用一只窗、一棵内容树、一份 `face`。切页只改窗口形态再重画，内容树
+  // 不销毁。`bg`（底图 Image 控件）只在截图页露面——主设置页底下是 `face`
+  // 自己铺的实色背景，底图盖上去会露出整屏截图。
+  //
+  // 形态账（每一条都有它对应的一页）：
+  //   frameless   截图页开（整屏覆盖）/ 主页面关（要标题栏，关闭钮就是"收进
+  //               托盘"的手势）
+  //   movable     截图页关（`T437` 系统手势能把覆盖窗拖走）/ 主页面开
+  //   level       截图页 2（screenSaver 级）/ 主页面 0（normal）
+  //   size/pos    截图页整屏 / 主页面 440×520 居中
+  //   dock        `T466`/`T469` Dock 图标：截图页摘、主页面挂
+  //   bg visible  截图页显示 / 主页面隐藏
+  //
+  // 两个闭包必须定义在 `face.on_any` 之前：主页面点「开始截图」/右键回主页
+  // 都要切页；托盘「截取」与全局热键都走 `recapture()`，它内部也要
+  // `loupe_bolt`（已在上文）。
+  let recapture_ticker = @moonui.Ticker()
+  let mut recapturing = false
+  let recapture = fn() -> Unit raise @moonui.UiError {
+    if recapturing {
+      return
+    }
+    recapturing = true
+    shot.status = "重抓中…"
+    face.repaint()
+    win.hide()
+    let start = @native-common.native_time_ms()
+    let _ = app.post_animation(recapture_ticker, 60, fn(
+      _f,
+    ) -> Bool raise @moonui.UiError {
+      if @native-common.native_time_ms() - start < 180 {
+        return true
+      }
+      let bytes = if display_index >= 0 {
+        @native-common.native_screen_capture_display(
+          display_index, 0, 0, pw, ph,
+        )
+      } else {
+        @native-common.native_screen_capture(0, 0, pw, ph)
+      }
+      win.show()
+      recapturing = false
+      if bytes.length() == 0 {
+        shot.status = "重抓失败（授权 / 区域无效；仍是旧图）"
+      } else {
+        shot.image = bytes
+        shot.full = bytes
+        shot.from_capture = true
+        shot.img = decode_png(bytes)
+        shot.iw = if bytes.length() >= 24 { be32(bytes, 16) } else { 0 }
+        shot.ih = if bytes.length() >= 24 { be32(bytes, 20) } else { 0 }
+        shot.status = "热键重抓：\{shot.iw}×\{shot.ih}（\{bytes.length()}B）"
+        println(
+          "HOTKEY_RECAPTURE bytes=\{bytes.length()} img=\{shot.iw}x\{shot.ih} disp=\{display_index}",
+        )
+      }
+      // 底图换了：放大镜的取样源与条宽都跟着换，重摆一次再整面重画。
+      loupe_bolt() catch {
+        _ => ()
+      }
+      face.repaint()
+      false
+    })
+  }
+  let set_mode = fn(m : UiMode) -> Unit raise @moonui.UiError {
+    if shot.mode == m {
+      return
+    }
+    shot.mode = m
+    let h = win.handle()
+    match m {
+      ShotPage => {
+        @native-common.native_window_set_frameless(h, true) catch {
+          _ => ()
+        }
+        @native-common.native_window_set_movable(h, false) catch {
+          _ => ()
+        }
+        @native-common.native_window_set_level(h, 2) catch {
+          _ => ()
+        }
+        win.set_size(@moonui.LogicalSize(lw, lh))
+        win.set_position(@moonui.LogicalPoint(cover_x, cover_y))
+        bg.set_visible(true) catch {
+          _ => ()
+        }
+        app.set_dock_visible(false) catch {
+          _ => ()
+        }
+      }
+      MainPage => {
+        @native-common.native_window_set_frameless(h, false) catch {
+          _ => ()
+        }
+        @native-common.native_window_set_movable(h, true) catch {
+          _ => ()
+        }
+        @native-common.native_window_set_level(h, 0) catch {
+          _ => ()
+        }
+        win.set_size(@moonui.LogicalSize(main_w, main_h))
+        win.center() catch {
+          _ => ()
+        }
+        // 底图先撤：主设置页底下是实色，整屏截图透出来会盖掉设置卡片。
+        bg.set_visible(false) catch {
+          _ => ()
+        }
+        app.set_dock_visible(true) catch {
+          _ => ()
+        }
+      }
+    }
+    loupe_bolt() catch {
+      _ => ()
+    }
+    face.repaint()
+    println("MODE \{m.name()}")
+  }
+  // 实现就位：保存收尾（`finish`，定义在形态量之前）走占位槽。其余调用点
+  // 直接调上面的 `set_mode`。
+  set_mode_slot = set_mode
   let _ = face.on_any(fn(ev) -> Unit raise @moonui.UiError {
     match ev {
       @moonui.MouseDown(_, @moonui.Left, p, mods) => {
         // 点任何地方都先给正在编辑的文字收尾：点空白 = 确认、点工具条 = 确认
         // 之后切工具。不先收尾的话那段字会跟着会话一起消失（用户已经看见它了）。
         text_commit()
+        // 主设置页（`T469`）：点行轮换设置、点「开始截图」切页、其余不吃。
+        // 这一页没有任何画布手势——不能落进下面的框选/工具逻辑（那时窗口还是
+        // 普通尺寸，`lw/lh` 却是整屏的量尺，命中会全偏）。
+        if shot.mode is MainPage {
+          // 命中口径是**当前视口**，不是整屏：主页面是 440×520 的普通窗，
+          // `lw/lh` 仍是整屏的量尺（截图页用的），拿它判会整块偏出画面。
+          let vp = win.size() catch { _ => @moonui.LogicalSize(lw, lh) }
+          match main_window_hit(vp.width, vp.height, p.x, p.y) {
+            Row(row) =>
+              match
+                settings_cycle(
+                  settings,
+                  row,
+                  style_colors().length(),
+                  style_widths().length(),
+                ) {
+                Some((c, wd, th)) => {
+                  settings.color = c
+                  settings.width = wd
+                  settings.theme = th
+                  shot.style_color = c
+                  shot.style_width = wd
+                  shot.theme = th
+                  persist_settings(settings)
+                  shot.status = "已保存：\{settings_path()}"
+                }
+                None =>
+                  // 保存目录行：纯回显，末行脚注说了改法（环境变量 /
+                  // 设置文件）。这里不弹目录框——三端各一条 ABI，留作后续。
+                  shot.status = "保存目录改法：\{settings_path()} 的 save_dir"
+              }
+            StartShot => {
+              set_mode(ShotPage)
+              recapture() catch {
+                _ => ()
+              }
+            }
+            Miss => ()
+          }
+          face.repaint()
+          return
+        }
         // 贴图窗管理页（`T461`）：与设置/历史/分割同级模态。点右侧 × 关掉
         // 那张贴图，点其它部位把它提到最前（重设位置 + 置顶层级），点面板外关页。
         if shot.pinmgr_open {
@@ -3864,6 +4283,7 @@ fn main raise {
                   shot.has_region = true
                   shot.auto = true
                   shot.status = "窗口：\{wi.title}（Enter 保存 / 拖动手柄微调）"
+                  face.repaint()
                 }
                 None =>
                   if shot.auto {
@@ -3871,15 +4291,19 @@ fn main raise {
                     shot.has_region = false
                     shot.auto = false
                     shot.status = ""
+                    face.repaint()
                   }
               }
             }
-            face.repaint()
+            // 放大镜跟手只重画它那一小块（`T467` ③）；根面只在上面那条
+            // 自动框选真的改了选区时才重画——每移一步就整屏重画的代价正是
+            // 跟随延迟的来源。
+            loupe_bolt()
           }
         }
       @moonui.MouseLeave(_) => {
         shot.cursor = None
-        face.repaint()
+        loupe_bolt()
       }
       @moonui.MouseUp(_, @moonui.Left, p, _) =>
         match shot.drag {
@@ -4019,6 +4443,18 @@ fn main raise {
         // ⌘ / Ctrl 都认：mac 用 ⌘Z，Windows/Linux 用 Ctrl+Z；截图上没人愿意
         // 为这个记两套。
         let mod = kp.meta || kp.ctrl
+        // 主设置页（`T469`）：Enter 开始截图，Esc 什么都不做——**不退出**。
+        // 这一页上"退一层"的最直觉落点就是关窗/收进托盘，而真退出只留给托盘
+        // 「退出」，Esc 退进程会让用户在一次误按里丢掉整个托盘常驻。
+        if shot.mode is MainPage {
+          if k == "Enter" || k == "Return" {
+            set_mode(ShotPage)
+            recapture() catch {
+              _ => ()
+            }
+          }
+          return
+        }
         // 分割/拼合面板（`T460`）开着时整段键位归它：`+`/`-` 调段数、
         // Enter 落盘、Esc 关。不能落进下面的工具键——面板是模态的。
         if shot.split.open {
@@ -4392,11 +4828,11 @@ fn main raise {
             shot.status = "回到选择工具"
             face.repaint()
           } else if resident {
-            // 常驻（`T443`）：Esc 只是把覆盖层收起来回托盘，进程不退出——
-            // 托盘「退出」才是真退出。
-            win.hide()
+            // 常驻（`T469`）：Esc 只回主设置页，进程不退出——托盘「退出」
+            // 才是唯一真退出。主页面不是"收进托盘"：那一步是关窗（标题栏 ×）。
+            set_mode(MainPage)
             shot.status = ""
-            println("TRAY_RESIDENT hidden (esc)")
+            println("ESC back-to-main")
           } else {
             app.quit()
           }
@@ -4445,63 +4881,22 @@ fn main raise {
           face.repaint()
         }
       }
-      @moonui.MouseDown(_, @moonui.Right, _, _) => app.quit()
+      // 右键不再退进程（`T469`）：托盘「退出」是唯一出口。截图页上的右键
+      // 回到主设置页（等于"取消这次截图"）；主设置页上右键什么都不做。
+      @moonui.MouseDown(_, @moonui.Right, _, _) =>
+        if shot.mode is ShotPage {
+          set_mode(MainPage)
+          shot.status = ""
+          win.show()
+        }
       _ => ()
     }
+    // 每个事件收尾再摆一次放大镜：拖拽起止、双击整屏、工具键回 Idle 这些
+    // "显隐该变"的点都在上面各分支里，逐条插调用既啰嗦又容易漏；`loupe_bolt`
+    // 自己对显隐去重，藏着的帧不重复下发。
+    loupe_bolt()
   })
   win.show()
-  // 全局热键重抓（`T441`）：⌘⌥Space / ⌘⌥← / ⌘⌥→（键位 C 半写死，mac 走
-  // Carbon，Windows 空桩、Wayland portal 不可用时静默不触发）在窗口不在前台
-  // 时也能叫醒覆盖层——重抓一帧新桌面，框选/标注/保存的链路一行不改。三个
-  // 命令码全映射到同一个动作；这张码表是媒体键与热键共用的，左右键不加区分。
-  //
-  // 覆盖窗一直开着，所以**不重抓时**按 Enter 存的仍是启动那张旧桌面；重抓
-  // 期间藏窗 180ms 再抓（与 `save_now` 回落同一条纪律），否则工具栏和暗化层
-  // 会被当成"新桌面"抓进来。
-  let hotkey_ticker = @moonui.Ticker()
-  let mut recapturing = false
-  let recapture = fn() -> Unit raise @moonui.UiError {
-    if recapturing {
-      return
-    }
-    recapturing = true
-    shot.status = "重抓中…"
-    face.repaint()
-    win.hide()
-    let start = @native-common.native_time_ms()
-    let _ = app.post_animation(hotkey_ticker, 60, fn(
-      _f,
-    ) -> Bool raise @moonui.UiError {
-      if @native-common.native_time_ms() - start < 180 {
-        return true
-      }
-      let bytes = if display_index >= 0 {
-        @native-common.native_screen_capture_display(
-          display_index, 0, 0, pw, ph,
-        )
-      } else {
-        @native-common.native_screen_capture(0, 0, pw, ph)
-      }
-      win.show()
-      recapturing = false
-      if bytes.length() == 0 {
-        shot.status = "重抓失败（授权 / 区域无效；仍是旧图）"
-      } else {
-        shot.image = bytes
-        shot.full = bytes
-        shot.from_capture = true
-        shot.img = decode_png(bytes)
-        shot.iw = if bytes.length() >= 24 { be32(bytes, 16) } else { 0 }
-        shot.ih = if bytes.length() >= 24 { be32(bytes, 20) } else { 0 }
-        shot.status = "热键重抓：\{shot.iw}×\{shot.ih}（\{bytes.length()}B）"
-        println(
-          "HOTKEY_RECAPTURE bytes=\{bytes.length()} img=\{shot.iw}x\{shot.ih} disp=\{display_index}",
-        )
-      }
-      face.repaint()
-      false
-    })
-  }
   let hb = app.backend()
   hb.set_global_hotkeys(fn(code) {
     println("HOTKEY code=\{code}")
@@ -4520,22 +4915,40 @@ fn main raise {
   //
   // 图标 stem：`assets/logo/moonui`（mac 补 `.png`、Windows 补 `.ico`，两份资产
   // 都在仓里）。cwd 是仓库根（`moon run` 的约定，见 moon.pkg 末尾）。
-  let tray_on = @env.get_env_var("MOON_SHOT_TRAY") is Some(_) ||
-    @env.get_env_var("MOON_SHOT_TRAY_CLICK") is Some(_)
+  // `T469`：托盘常驻**不再需要环境变量**——主窗口关进托盘之后，托盘就是唯一
+  // 入口，没有它用户就再也叫不回来。只有脚本链（`scripted`）不装：那些探针
+  // 跑完必须退出，托盘留着反而多一个悬空入口。
+  let tray_on = !scripted
   let m_capture = @moonui.MenuItem(tray_label(Capture))
   let m_settings = @moonui.MenuItem(tray_label(Settings))
   let m_quit = @moonui.MenuItem(tray_label(Quit))
   let tray_action = fn(action : TrayAction) -> Unit raise @moonui.UiError {
     println("TRAY_ACTION action=\{action.name()}")
     match action {
-      Capture => recapture()
-      Settings => {
+      Capture => {
+        // 截取：切回截图页 + 重抓一帧。先把窗叫回来再重抓——重抓链自己会
+        // 藏窗等 180ms，藏着的窗不该是"从托盘看不见的"。
+        set_mode(ShotPage)
         win.show()
-        shot.settings_open = true
-        shot.status = "设置：点一行切换，Esc / 点面板外关闭"
-        face.repaint()
+        recapture()
       }
-      Quit => app.quit()
+      Settings => {
+        // 设置：切回主设置页并把 Dock 图标补回来（从托盘叫回的窗是普通窗）。
+        // `set_mode` 在同页时会早退——关窗收托盘之后 `mode` 本来就是
+        // `MainPage`，Dock 图标是关窗那一刻摘的，这里必须无条件补。
+        set_mode(MainPage)
+        app.set_dock_visible(true) catch {
+          _ => ()
+        }
+        win.show()
+        shot.status = ""
+        face.repaint()
+        println("TRAY_SETTINGS mode=main dock=visible")
+      }
+      Quit => {
+        println("TRAY_QUIT")
+        app.quit()
+      }
     }
   }
   if tray_on {
@@ -5093,9 +5506,15 @@ fn main raise {
     None => ()
   }
   if png.length() > 0 {
-    println(
-      "Moon Shot 已开窗：拖拽框选（松手后可拖手柄调整/拖内部平移），Enter 保存，Esc 退出（\{pw}×\{ph} 物理像素）",
-    )
+    if mode0 is MainPage {
+      println(
+        "Moon Shot 已开窗：主设置页（关闭即收托盘；托盘「退出」才完全退出）",
+      )
+    } else {
+      println(
+        "Moon Shot 已开窗：截图页（拖拽框选，Enter 保存，Esc 回主页面；完全退出用托盘「退出」）（\{pw}×\{ph} 物理像素）",
+      )
+    }
   }
   app.run()
 }

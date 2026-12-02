@@ -1,0 +1,298 @@
+///|
+/// 主设置页（`T469`）：启动先给一页"应用首页"，所有设置项在这里，截图才切成
+/// 整屏覆盖页。两页共用一个窗口——切页只重设窗口形态（边框 / 层级 / 大小 /
+/// 位置 / Dock 图标）再重画，内容树不销毁。
+///
+/// 这一页要的账很具体：
+/// ①启动就能看到设置（不是空白覆盖层）；
+/// ②点「开始截图」或托盘「截取」才进截图层；
+/// ③关掉这一页只是收进托盘（`CloseAction::Hide` + `set_dock_visible(false)`），
+///   真退出只有托盘「退出」——所以这一页**不放**退出按钮；
+/// ④布局与命中用**同一份坐标**（同 `toolbar_layout` / `settings_layout` 的
+///   纪律），纯函数，判据在 `main_window_wbtest.mbt`。
+
+///|
+/// 当前页。`MainPage` = 主设置页（普通窗、Dock 图标在），`ShotPage` = 整屏
+/// 截图覆盖页（无边框置顶、摘 Dock 图标）。
+#derive(Debug, Eq)
+pub(all) enum UiMode {
+  MainPage
+  ShotPage
+}
+
+///|
+pub fn UiMode::name(self : UiMode) -> String {
+  match self {
+    MainPage => "main"
+    ShotPage => "capture"
+  }
+}
+
+///|
+/// 主设置页上点到了什么。`Row(i)` 是设置行（0 保存目录 / 1 默认颜色 /
+/// 2 默认线宽 / 3 主题），`StartShot` 是开始截图；`Miss` = 空白处。
+#derive(Debug, Eq)
+pub(all) enum MainHit {
+  Row(Int32)
+  StartShot
+  Miss
+}
+
+///|
+/// 主设置页的几何：4 行设置 + 「开始截图」。标题与脚注只给绘制用（不参与
+/// 命中）。
+pub(all) struct MainLayout {
+  rows : Array[(Double, Double, Double, Double)]
+  start : (Double, Double, Double, Double)
+  title_x : Double
+  title_y : Double
+  hint_y : Double
+}
+
+///|
+/// 布局：一块卡片居中，行序与截图页的设置面板一致（0 目录 / 1 颜色 / 2 线宽 /
+/// 3 主题）。窗口可缩放，整块内容随高度居中，但顶部至少留 96pt 给标题。
+pub fn main_window_layout(vw : Double, vh : Double) -> MainLayout {
+  let card_w = clampf(vw - 64.0, 280.0, 440.0)
+  let x0 = (vw - card_w) / 2.0
+  let row_h = 46.0
+  let block_h = row_h * 4.0 + 18.0 + 46.0
+  let top = maxf(96.0, (vh - block_h) / 2.0 + 24.0)
+  let rows : Array[(Double, Double, Double, Double)] = []
+  let mut i = 0
+  while i < 4 {
+    rows.push((x0, top + i.to_double() * row_h, card_w, row_h))
+    i = i + 1
+  }
+  let by = top + row_h * 4.0 + 18.0
+  let start = (x0, by, card_w, 46.0)
+  MainLayout::{
+    rows,
+    start,
+    title_x: x0,
+    title_y: top - 56.0,
+    hint_y: by + 46.0 + 28.0,
+  }
+}
+
+///|
+fn main_inside(
+  c : (Double, Double, Double, Double),
+  x : Double,
+  y : Double,
+) -> Bool {
+  let (cx, cy, cw, ch) = c
+  x >= cx && x < cx + cw && y >= cy && y < cy + ch
+}
+
+///|
+/// 命中：按钮优先于行（它们不重叠，但顺序写死更不容易被后改的布局咬到）。
+pub fn main_window_hit(
+  vw : Double,
+  vh : Double,
+  x : Double,
+  y : Double,
+) -> MainHit {
+  let l = main_window_layout(vw, vh)
+  if main_inside(l.start, x, y) {
+    return StartShot
+  }
+  let mut i = 0
+  while i < l.rows.length() {
+    if main_inside(l.rows[i], x, y) {
+      return Row(i)
+    }
+    i = i + 1
+  }
+  Miss
+}
+
+///|
+/// 启动页判定（`T469`）：默认主设置页；取证 / 脚本链（`probe`）直接进截图层，
+/// 否则那些无人值守的探针全得先"点一下开始截图"。`MOON_SHOT_START=capture|
+/// main` 显式覆盖两边。
+pub fn start_mode(probe : Bool, explicit : String?) -> UiMode {
+  match explicit {
+    Some(v) =>
+      if v == "main" {
+        MainPage
+      } else if v == "capture" {
+        ShotPage
+      } else if probe {
+        ShotPage
+      } else {
+        MainPage
+      }
+    None => if probe { ShotPage } else { MainPage }
+  }
+}
+
+///|
+/// 目录回显：左侧超宽时留尾部（`…/last/seg`）——用户认的是末尾那两级，截头
+/// 比截尾有用。
+fn main_elide_left(
+  env : @moonui.PaintEnv,
+  text : String,
+  size : Double,
+  maxw : Double,
+) -> String {
+  let (tw, _) = env.measure_text(text, size, false)
+  if tw <= maxw || text.length() <= 3 {
+    return text
+  }
+  let mut cut = text.length() - 3
+  while cut < text.length() {
+    let out = "…" + text[cut:].to_owned()
+    let (w, _) = env.measure_text(out, size, false)
+    if w <= maxw {
+      return out
+    }
+    cut = cut + 1
+  }
+  text
+}
+
+///|
+/// 主设置页绘制。值那一列与截图页的设置面板同一套口径（颜色块 / 线宽条 /
+/// 主题名），所以两页看到的当前值不会打架。
+pub fn draw_main_window(
+  dl : @moonui.DrawList,
+  env : @moonui.PaintEnv,
+  theme : Theme,
+  save_dir_text : String,
+  color_idx : Int32,
+  width_idx : Int32,
+  status : String,
+) -> Unit {
+  let w = env.size.width
+  let h = env.size.height
+  let ui = chrome(theme)
+  let l = main_window_layout(w, h)
+  dl.fill_rect(0.0, 0.0, w, h, rgb=ui.bar_bg, alpha=255)
+  dl.text(
+    "Moon Shot",
+    l.title_x,
+    l.title_y,
+    size=22.0,
+    bold=true,
+    rgb=ui.bar_text,
+  )
+  dl.text(
+    "截图 · 标注 · 贴图 —— 设置",
+    l.title_x,
+    l.title_y + 32.0,
+    size=12.0,
+    rgb=ui.dim_text,
+  )
+  let labels : Array[String] = [
+    "保存目录", "默认颜色", "默认线宽", "主题",
+  ]
+  let (cx0, cy0, cw0, _) = l.rows[0]
+  let (_, cy1, _, ch1) = l.rows[l.rows.length() - 1]
+  dl.fill_rect(
+    cx0 - 10.0,
+    cy0 - 8.0,
+    cw0 + 20.0,
+    cy1 + ch1 - cy0 + 16.0,
+    radius=12.0,
+    rgb=ui.panel_bg,
+    alpha=252,
+  )
+  dl.stroke_rect(
+    cx0 - 10.0,
+    cy0 - 8.0,
+    cw0 + 20.0,
+    cy1 + ch1 - cy0 + 16.0,
+    radius=12.0,
+    width=1.0,
+    rgb=ui.panel_row,
+  )
+  let mut i = 0
+  while i < l.rows.length() {
+    let (cx, cy, cw, ch) = l.rows[i]
+    if i > 0 {
+      dl.fill_rect(cx, cy - 1.0, cw, 1.0, rgb=ui.panel_row)
+    }
+    dl.text(
+      labels[i],
+      cx + 12.0,
+      cy + ch / 2.0 - 8.0,
+      size=13.0,
+      rgb=ui.bar_text,
+    )
+    if i == 0 {
+      let shown = main_elide_left(env, save_dir_text, 11.0, cw - 120.0)
+      let (tw, _) = env.measure_text(shown, 11.0, false)
+      dl.text(
+        shown,
+        cx + cw - 12.0 - tw,
+        cy + ch / 2.0 - 7.0,
+        size=11.0,
+        rgb=ui.dim_text,
+      )
+    } else if i == 1 {
+      let rgb = style_colors()[clamp_i32(
+          color_idx,
+          0,
+          style_colors().length() - 1,
+        )]
+      dl.fill_rect(
+        cx + cw - 38.0,
+        cy + ch / 2.0 - 10.0,
+        26.0,
+        20.0,
+        radius=4.0,
+        rgb~,
+      )
+    } else if i == 2 {
+      let wd = style_widths()[clamp_i32(
+          width_idx,
+          0,
+          style_widths().length() - 1,
+        )]
+      let bar = minf(wd, 12.0)
+      dl.fill_rect(
+        cx + cw - 38.0,
+        cy + ch / 2.0 - bar / 2.0,
+        26.0,
+        bar,
+        radius=minf(2.0, bar / 2.0),
+        rgb=ui.bar_text,
+      )
+    } else {
+      let name = theme.name()
+      let (tw, _) = env.measure_text(name, 12.0, true)
+      dl.text(
+        name,
+        cx + cw - 12.0 - tw,
+        cy + ch / 2.0 - 8.0,
+        size=12.0,
+        bold=true,
+        rgb=ui.dim_text,
+      )
+    }
+    i = i + 1
+  }
+  let (sx, sy, sw, sh) = l.start
+  dl.fill_rect(sx, sy, sw, sh, radius=10.0, rgb=ui.accent)
+  let start_label = "开始截图"
+  let (slw, slh) = env.measure_text(start_label, 14.0, true)
+  dl.text(
+    start_label,
+    sx + (sw - slw) / 2.0,
+    sy + (sh - slh) / 2.0 + 1.0,
+    size=14.0,
+    bold=true,
+    rgb=0xFFFFFF,
+  )
+  dl.text(
+    "关闭本窗口后仍在托盘运行；完全退出请用托盘菜单「退出」",
+    l.title_x,
+    l.hint_y,
+    size=11.0,
+    rgb=ui.dim_text,
+  )
+  if status.length() > 0 {
+    dl.text(status, l.title_x, h - 30.0, size=11.0, rgb=ui.ok_text)
+  }
+}

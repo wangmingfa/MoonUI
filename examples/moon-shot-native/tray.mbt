@@ -100,17 +100,10 @@ pub fn tray_item_count() -> Int32 {
 }
 
 ///|
-/// 托盘要不要装：`MOON_SHOT_TRAY`（常驻）或两个取证开关任一存在即装。
-/// 值本身不参与判断——`MOON_SHOT_TRAY=0` 也算"设了"，与仓内其它取证开关
-/// 的口径一致（存在即开）。
-pub fn tray_enabled(tray : String?, demo : String?, click : String?) -> Bool {
-  tray is Some(_) || demo is Some(_) || click is Some(_)
-}
-
-///|
-/// "常驻"与"脚本跑"的分界：取证/CI 的那几条链（自动保存、快照、冒烟、
-/// 贴图、热键探针、托盘点击探针）跑完必须退出，否则 `moon run` 永远不返回；
-/// 只有真·常驻（`MOON_SHOT_TRAY` 且没有这些开关）才在保存/Esc 之后藏窗待命。
-pub fn tray_resident(tray : String?, scripted : Bool) -> Bool {
-  tray is Some(_) && !scripted
+/// "常驻"与"脚本跑"的分界（`T469` 起常驻是默认形态）：取证/CI 的那几条链
+/// （自动保存、快照、冒烟、贴图、热键探针、托盘点击探针）跑完必须退出，
+/// 否则 `moon run` 永远不返回。托盘**一律装**（关窗之后它是唯一入口），
+/// `MOON_SHOT_TRAY` 不再参与装不装，只剩取证读数用。
+pub fn tray_resident(scripted : Bool) -> Bool {
+  !scripted
 }

@@ -3424,11 +3424,15 @@ int moonui_native_quit_requested(void) {
 /* 键盘焦点的 opt-in（`T102` 第十一刀）：默认 NO，由
  * moonui_native_custom_set_focusable 打开。 */
 - (void)setFocusable:(BOOL)on;
+/* 鼠标穿透（`T467` ③）：默认 NO，由
+ * moonui_native_custom_set_mouse_transparent 打开。 */
+- (void)setMouseTransparent:(BOOL)on;
 @end
 
 @implementation MoonuiCustomView {
   BOOL pressed;
   BOOL focusable;
+  BOOL mouseTransparent;
 }
 
 - (instancetype)init {
@@ -3437,6 +3441,7 @@ int moonui_native_quit_requested(void) {
     [self setWantsLayer:YES];
     pressed = NO;
     focusable = NO;
+    mouseTransparent = NO;
   }
   return self;
 }
@@ -3447,6 +3452,21 @@ int moonui_native_quit_requested(void) {
 
 - (void)setFocusable:(BOOL)on {
   focusable = on;
+}
+
+- (void)setMouseTransparent:(BOOL)on {
+  mouseTransparent = on;
+}
+
+/* 鼠标穿透（`T467` ③）：恒 nil 让 AppKit 的命中直接穿过这块面，指针事件
+ * 落到下面的视图（与 `MoonuiImeProxy` 的同一招，见其段注）。只在开关打开
+ * 时走这条，关掉时交回 super 的默认命中——不能恒 nil，否则自绘面自己的
+ * `mouseDown:` 永远收不到，点击全部失效。 */
+- (NSView *)hitTest:(NSPoint)point {
+  if (mouseTransparent) {
+    return nil;
+  }
+  return [super hitTest:point];
 }
 
 /* 默认不抢焦点：自绘面还没有键盘语义时恒 YES 会把每块面塞进 Tab 链、还会在
@@ -5454,6 +5474,22 @@ int moonui_native_custom_on_clicked(moonui_ptr c, moonui_closure_fn fn, void *cl
 /* 自绘面的焦点 opt-in（`T102` 第十一刀）：只对 MoonuiCustomView 生效——别的
  * 控件走自己的原生焦点语义，不归这条管，按 Core 的契约**空操作**（返回 0，
  * 不报错）。句柄为空是调用方的错，报 -1。 */
+/* 自绘面的鼠标穿透（`T467` ③）：只对 MoonuiCustomView 生效，别的控件按
+ * Core 的契约空操作（返回 0）。句柄为空是调用方的错，报 -1。 */
+int moonui_native_custom_set_mouse_transparent(moonui_ptr c, int on) {
+  MoonuiCustomView *v;
+  TRACE("custom_set_mouse_transparent");
+  v = (MoonuiCustomView *)(uintptr_t)c;
+  if (v == nil) {
+    return -1;
+  }
+  if (![v isKindOfClass:[MoonuiCustomView class]]) {
+    return 0;
+  }
+  [v setMouseTransparent:(on != 0)];
+  return 0;
+}
+
 int moonui_native_custom_set_focusable(moonui_ptr c, int on) {
   MoonuiCustomView *v;
   TRACE("custom_set_focusable");
@@ -7540,6 +7576,44 @@ int moonui_native_app_icon_present(void) {
  * 三个时点都要能落：默认菜单已装（init 装的）→ 拆下按新名重装；默认菜单没装
  * （还没 init / 已 terminate）→ 只存值，install 时自然用上。渲染名那一下由
  * moonui_native_app_name_apply 统一刷。 */
+int moonui_native_set_dock_visible(int on) {
+  TRACE("set_dock_visible");
+  if (!moonui_native_inited) {
+    return -1;
+  }
+  /* `T466`：`Accessory` 是"不上 Dock、不进 ⌘Tab、不占菜单栏"的辅助应用形态；
+   * 窗口照样能成为 keyWindow、收键盘（截图覆盖窗与悬浮面板要的正是这个）。
+   * 不选 `Prohibited`——那个连窗口都拿不到焦点。
+   *
+   * 调用时机（`T469` 订正）：建窗前后都可以调。旧注说"已 orderFront 的窗切
+   * Accessory 不会补做摘图标"，`/tmp/docktest/dt3` 实测推翻——已上屏的窗
+   * Regular → Accessory → Regular 往返三次，policy 逐次读回 0/1/0、窗始终可
+   * key。动态摘/补图标正是 moon-shot 主设置页 ↔ 截图页切换依赖的行为。 */
+  [NSApp setActivationPolicy:on ? NSApplicationActivationPolicyRegular
+                                : NSApplicationActivationPolicyAccessory];
+  return 0;
+}
+
+/* 测试探针：activation policy 类别（口径见 adapter.h）。 */
+int moonui_native_app_activation_policy(void) {
+  NSApplicationActivationPolicy p;
+  TRACE("app_activation_policy");
+  if (!moonui_native_inited) {
+    return -1;
+  }
+  p = [NSApp activationPolicy];
+  if (p == NSApplicationActivationPolicyRegular) {
+    return 0;
+  }
+  if (p == NSApplicationActivationPolicyAccessory) {
+    return 1;
+  }
+  if (p == NSApplicationActivationPolicyProhibited) {
+    return 2;
+  }
+  return -1;
+}
+
 int moonui_native_set_app_name(const char *name, int name_len) {
   TRACE("set_app_name");
   if (name == 0 || name_len < 0) {
@@ -17102,11 +17176,25 @@ int moonui_native_focus_widget_in_window(const char *title, int title_len, int x
     return -4;
   }
   /* 与 send_key 同一前提：真实场景用户正用着这个窗口。激活有异步延迟，
-   * 在这里（改焦点时）就摆到位，send_key 那一侧多半已是 no-op（`T103`）。 */
+   * 在这里（改焦点时）就摆到位，send_key 那一侧多半已是 no-op（`T103`）。
+   *
+   * **等到真 key 为止（至多 300ms，`T466` 补）**：只发请求就往下走，
+   * `isKeyWindow` 还是 0——普通应用下这一拍常常刚好赶上，Accessory 形态的
+   * 进程（不上 Dock 的辅助应用）激活链路更长，判据当场读到 `0 != 1`。
+   * 与 `send_mouse_in_window` / `send_key_in_window` 同一套等待，不另立规矩。 */
   if (![win isKeyWindow]) {
+    NSDate *key_deadline;
     [NSApp activateIgnoringOtherApps:YES];
     [win makeKeyAndOrderFront:nil];
     [win makeKeyWindow];
+    key_deadline = [NSDate dateWithTimeIntervalSinceNow:0.3];
+    while (![win isKeyWindow] && [key_deadline timeIntervalSinceNow] > 0.0) {
+      @autoreleasepool {
+        [[NSRunLoop currentRunLoop]
+            runMode:NSDefaultRunLoopMode
+            beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.005]];
+      }
+    }
   }
   if (![win makeFirstResponder:owner]) {
     return -4;

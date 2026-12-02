@@ -783,6 +783,51 @@ test "原生后端：应用名与应用菜单的位次（T205）" {
 }
 
 ///|
+/// `T466`：不上 Dock 的辅助应用形态。钉三件事：
+/// ①init 的默认形态是 Regular（Dock 里有图标）；
+/// ②`set_dock_visible(false)` 真落到 `NSApplication` 上是 Accessory（不是只在
+///   MoonBit 侧记账）；
+/// ③**辅助形态下窗口照样能成为 keyWindow、收键盘**——这是选 Accessory 而不是
+///   Prohibited 的判据，也是截图覆盖窗能用的前提（Enter 保存 / Esc 退出全走
+///   键盘）。真点一下可聚焦的自绘面，读 `isKeyWindow`，不靠截屏猜。
+///
+/// 收尾必须把形态改回 Regular：activation policy 是**进程级**的，漏改会把同
+/// 进程后面每条真窗口测试一起拖成"没有 Dock 图标的辅助应用"。
+test "原生后端：不上 Dock 的辅助形态下窗口仍能成为 key（T466）" {
+  let b = open_backend_for_testing(200)
+  b.init()
+  assert_eq(@native-common.native_app_activation_policy(), 0)
+  b.set_dock_visible(false)
+  assert_eq(@native-common.native_app_activation_policy(), 1)
+  let app = @moonui.App(b)
+  let title = "MoonUI 原生 辅助形态 key"
+  let win = app.create_window(title, @moonui.LogicalSize(320.0, 200.0))
+  let face = @moonui.Widget::custom(
+    b,
+    @moonui.LogicalSize(120.0, 24.0),
+    fn(_dl, _env) {  },
+    focusable=true,
+  )
+  win.set_content(face)
+  win.show()
+  let _ = app.step()
+  let dpi = @native-common.native_window_dpi(win.handle())
+  let (tx, ty) = scaffold_center(face.frame(), dpi)
+  assert_eq(@native-macos.focus_widget_in_window(title, tx, ty), 0)
+  let _ = app.step()
+  // 先读数、再复原、最后断言：断言失败会把测试打断，复原排在前头才保证
+  // "形态是进程级"这条收尾永远跑到（见上面"收尾必须"那段）。
+  let is_key = @native-common.native_window_is_key(win.handle())
+  b.set_dock_visible(true)
+  assert_eq(@native-common.native_app_activation_policy(), 0)
+  assert_eq(is_key, 1)
+  win.close()
+  let _ = app.step()
+  b.terminate()
+  assert_eq(@native-common.native_live_handles(), 0)
+}
+
+///|
 test "原生后端：菜单栏整棵装进原生主菜单，快照逐字符对得上" {
   let b = open_backend()
   b.init()

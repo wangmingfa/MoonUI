@@ -347,7 +347,9 @@ fn CanvasBackend::hit_test(
           ),
           r.bounds.size,
         )
-        if r.visible && abs.contains(point) {
+        // 鼠标穿透层（`T467` ③）：照着画在最上层、但"只看不抓"——
+        // 不跳过它，下面那层（框选面）一个事件都收不到。
+        if r.visible && !r.mouse_transparent && abs.contains(point) {
           return Some(h)
         }
       }

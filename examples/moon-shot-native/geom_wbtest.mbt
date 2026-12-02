@@ -291,27 +291,99 @@ test "moon-shot 几何：换底图后系数跟图走，不是屏幕倍率" {
 /// 放大镜落点：右下为常态，贴上/贴右要翻到左上，翻不过去就夹回视口。
 /// 咬的是"只判断了一次越界"（右翻之后没再判下）与"翻到负坐标"（画到看不见
 /// 的地方，用户以为取色坏了）。
-test "moon-shot 几何：放大镜方块贴着光标走，越界就翻边" {
+test "moon-shot 几何：放大镜整块（含 HEX 条）贴着光标走，越界就翻边" {
   let box = 130.0
-  let (x1, y1) = magnifier_origin(400.0, 300.0, box, 2560.0, 1400.0)
+  let bar = 28.0
+  let bh = box + bar
+  // 常态：光标右下 pad = 20。
+  let (x1, y1) = magnifier_rect_origin(400.0, 300.0, box, bh, 2560.0, 1400.0)
   assert_true(near(x1, 420.0))
   assert_true(near(y1, 320.0))
   // 贴右边：翻到光标左侧。
-  let (x2, _) = magnifier_origin(2500.0, 300.0, box, 2560.0, 1400.0)
+  let (x2, _) = magnifier_rect_origin(2500.0, 300.0, box, bh, 2560.0, 1400.0)
   assert_true(x2 + box <= 2560.0)
   assert_true(x2 < 2500.0)
-  // 贴下边：翻到光标上方。
-  let (_, y3) = magnifier_origin(400.0, 1350.0, box, 2560.0, 1400.0)
-  assert_true(y3 + box <= 1400.0)
-  assert_true(y3 < 1350.0)
+  // 贴下沿：整块（方块 + 条）翻到光标上方并留在视口内——只按方块算的旧
+  // 口径会让条伸出屏外，看不见色值。
+  let (_, y3) = magnifier_rect_origin(400.0, 1330.0, box, bh, 2560.0, 1400.0)
+  assert_true(y3 + bh <= 1400.0)
+  assert_true(y3 < 1330.0)
   // 右下角同时越界：两轴都翻。
-  let (x4, y4) = magnifier_origin(2550.0, 1390.0, box, 2560.0, 1400.0)
+  let (x4, y4) = magnifier_rect_origin(2550.0, 1390.0, box, bh, 2560.0, 1400.0)
   assert_true(x4 + box <= 2560.0)
-  assert_true(y4 + box <= 1400.0)
-  // 视口比方块还小：夹回 (0, 0)，不能是负坐标。
-  let (x5, y5) = magnifier_origin(50.0, 40.0, box, 100.0, 90.0)
-  assert_true(near(x5, 0.0))
-  assert_true(near(y5, 0.0))
+  assert_true(y4 + bh <= 1400.0)
+  // 宽高不等也要各自罩住：条宽于方块时右沿按条宽夹。
+  let (x5, _) = magnifier_rect_origin(
+    2500.0,
+    300.0,
+    box + 60.0,
+    bh,
+    2560.0,
+    1400.0,
+  )
+  assert_true(x5 + box + 60.0 <= 2560.0)
+  // 视口比整块还小：夹回 (0, 0)，不能是负坐标。
+  let (x6, y6) = magnifier_rect_origin(50.0, 40.0, box, bh, 100.0, 90.0)
+  assert_true(near(x6, 0.0))
+  assert_true(near(y6, 0.0))
+}
+
+///|
+/// 取样包围盒：13×13 个格子中心落进图内才计入；全部越界返回零矩形。
+test "moon-shot 几何：放大镜取样包围盒按格子中心算，越界点排除" {
+  // 2x 缩放的屏幕中心：光标 (1280, 700)，格距 1 逻辑点 = 2 物理像素。
+  // half = 6 → 格子中心在 -6..+6 逻辑点，物理像素 -12..+12（相对中心 2560）。
+  let (x0, y0, w, h) = loupe_sample_box(1280.0, 700.0, 13, 2.0, 5120, 2880)
+  assert_eq(x0, 2548)
+  assert_eq(y0, 1388)
+  // 13 格、格距 2 像素 → 包围盒正好 25 像素宽（两端各 12）。
+  assert_eq(w, 25)
+  assert_eq(h, 25)
+  // 光标贴左上角：左/上越界的格子被排除，包围盒从 (0,0) 起，缩到 7×7。
+  let (x1, y1, w1, h1) = loupe_sample_box(0.0, 0.0, 13, 1.0, 100, 100)
+  assert_eq(x1, 0)
+  assert_eq(y1, 0)
+  assert_eq(w1, 7)
+  assert_eq(h1, 7)
+  // 光标整块在图外：一颗都不在 → 零矩形。
+  let (_, _, w2, h2) = loupe_sample_box(-1000.0, -1000.0, 13, 1.0, 100, 100)
+  assert_eq(w2, 0)
+  assert_eq(h2, 0)
+  // 1x 缩放、格距 1 像素：13 格 → 13 像素宽。
+  let (_, _, w3, _) = loupe_sample_box(50.0, 50.0, 13, 1.0, 200, 200)
+  assert_eq(w3, 13)
+}
+
+///|
+/// 从读回块里取色：下标算对、越界 -1、透明 -1、不透明逐位精确。
+test "moon-shot 几何：放大镜取色下标与越界/透明口径" {
+  // 3×2 块，紧排 RGBA；左上 (10,20) 起。
+  let b : Bytes = Bytes::from_array([
+    0x11, 0x22, 0x33, 0xFF, // (10,20)
+     0x44, 0x55, 0x66, 0xFF, // (11,20)
+     0x00, 0x00, 0x00, 0x00, // (12,20) 透明
+     0xAA, 0xBB, 0xCC, 0xFF, // (10,21)
+     0x01, 0x02, 0x03, 0x80, // (11,21) 半透明
+     0x00, 0x00, 0x00, 0xFF, // (12,21)
+  ])
+  // `Bytes` 元素是 `Byte`，`loupe_pick` 返回 `Int32`——两边都显式收口，
+  // 免得判据本身被类型推断悄悄换掉口径。
+  assert_eq(loupe_pick(b, 10, 20, 3, 10, 20), (0x112233 : Int32))
+  assert_eq(loupe_pick(b, 10, 20, 3, 11, 20), (0x445566 : Int32))
+  // 透明格 → -1（与旧的 `canvas_read_pixel` 同一条"没有颜色"的口径）
+  assert_eq(loupe_pick(b, 10, 20, 3, 12, 20), (-1 : Int32))
+  // 第二行下标不能串到第一行
+  assert_eq(loupe_pick(b, 10, 20, 3, 10, 21), (0xAABBCC : Int32))
+  // 半透明：非预乘，取原色
+  assert_eq(loupe_pick(b, 10, 20, 3, 11, 21), (0x010203 : Int32))
+  // 越界（块外 / 行末之外）→ -1
+  assert_eq(loupe_pick(b, 10, 20, 3, 9, 20), (-1 : Int32))
+  assert_eq(loupe_pick(b, 10, 20, 3, 13, 20), (-1 : Int32))
+  assert_eq(loupe_pick(b, 10, 20, 3, 10, 19), (-1 : Int32))
+  // 短字节（截断的最后一行）不能越界读
+  let short : Bytes = Bytes::from_array([0x11, 0x22, 0x33, 0xFF])
+  assert_eq(loupe_pick(short, 0, 0, 3, 1, 0), (-1 : Int32))
+  assert_eq(loupe_pick(b"", 0, 0, 0, 0, 0), (-1 : Int32))
 }
 
 ///|
