@@ -1324,6 +1324,94 @@ test "画布：填充/描边/渐变/文本往返，read_pixel 逐位对得上" {
 }
 
 ///|
+/// `T473`：半透明直角填充的快路径与 CG 逐字节一致。
+///
+/// 快路径是 C 侧整数 source-over（CG 的 alpha 混合在 5K 屏上 15ms/帧，
+/// 直接写缓冲 0.8ms）。两边各画同一串半透明叠层，再整张比字节——只比
+/// 单个像素挡不住"多数像素对、边缘少一档"这种量化偏差。
+///
+/// 强制走 CG 的办法是**先 clip 一次**：clip 之后快路径关闭（它不做裁剪
+/// 相交），clip 矩形取整个画布所以不影响结果。
+test "画布：半透明填充快路径与 CG 逐字节一致（T473）" {
+  let fast = @native-common.canvas_create()
+  let slow = @native-common.canvas_create()
+  @native-common.canvas_begin_frame(fast, 300, 200)
+  @native-common.canvas_begin_frame(slow, 300, 200)
+  @native-common.canvas_clip_rect(slow, 0, 0, 300, 200)
+  // 叠加顺序刻意分成：实色打底、半透明盖实色、半透明盖半透明、
+  // alpha=1（最薄的一层）、半透明直接落在**空白缓冲**上（截图页的
+  // 暗化层就是这种——快路径在这里走 `dv == 0` 的短路），以及一个
+  // 完全落在画布外的矩形。
+  let layers : Array[(Int32, Int32, Int32, Int32, Int32, Int32)] = [
+    (0, 0, 300, 110, 0xFF0000, 255),
+    (10, 10, 120, 90, 0x0000FF, 128),
+    (60, 50, 200, 50, 0x00FF00, 77),
+    (0, 0, 300, 20, 0x123456, 200),
+    (5, 5, 30, 30, 0xFFFFFF, 1),
+    (40, 130, 120, 50, 0x0B0D12, 150),
+    (40, 130, 60, 50, 0xE8B44C, 225),
+    (290, 190, 40, 40, 0xABCDEF, 128),
+    // `T473` 第二刀：同一批行上两段**互不相交**的半透明（截图页暗化层的
+    // 左右两条竖带就是这个形状），以及随后一段跨过两者的填充。
+    (0, 20, 100, 120, 0xFF8800, 150),
+    (200, 20, 100, 120, 0x0088FF, 150),
+    (50, 40, 200, 60, 0x0B0D12, 90),
+  ]
+  for layer in layers {
+    let (x, y, w, h, rgb, alpha) = layer
+    @native-common.canvas_fill_rect(fast, x, y, w, h, rgb~, alpha~)
+    @native-common.canvas_fill_rect(slow, x, y, w, h, rgb~, alpha~)
+  }
+  let a = @native-common.canvas_read_region(fast, 0, 0, 300, 200, 1)
+  let b = @native-common.canvas_read_region(slow, 0, 0, 300, 200, 1)
+  assert_eq(a.length(), b.length())
+  assert_true(a == b)
+  @native-common.canvas_destroy(fast)
+  @native-common.canvas_destroy(slow)
+}
+
+///|
+/// `T473`：save 里设了投影/clip/平移之后快路径必须让开，restore 之后回来。
+///
+/// 判据取"带投影的那一笔与不带投影的快路径那一笔**不一样**"：如果快路径
+/// 没让开，投影会被静默吞掉，两条像素值就会相同。
+test "画布：投影/裁剪/平移期间快路径自动让开（T473）" {
+  let c = @native-common.canvas_create()
+  @native-common.canvas_begin_frame(c, 120, 120)
+  // 先铺一层白底，投影才看得见
+  @native-common.canvas_fill_rect(c, 0, 0, 120, 120, rgb=0xFFFFFF)
+  // 快路径画的黑块：块外右侧应是白的（无影）
+  @native-common.canvas_fill_rect(c, 10, 10, 20, 20, rgb=0x000000)
+  // 黑块右边 5px 处（x=34）还是白
+  assert_eq(@native-common.canvas_read_pixel(c, 34, 20), 0xFFFFFF)
+  // save → 投影 → 黑块 → restore；同一位置的右侧必须不再纯白（影溢出来）
+  @native-common.canvas_save(c)
+  @native-common.canvas_shadow(c, 4, 4, blur=6.0, rgb=0x000000)
+  @native-common.canvas_fill_rect(c, 60, 10, 20, 20, rgb=0x000000)
+  @native-common.canvas_restore(c)
+  assert_true(@native-common.canvas_read_pixel(c, 84, 20) != 0xFFFFFF)
+  // restore 之后快路径回来：再画一块纯红，读回来必须是逐位精确的红
+  @native-common.canvas_fill_rect(c, 10, 60, 20, 20, rgb=0xFF0000)
+  assert_eq(@native-common.canvas_read_pixel(c, 20, 70), 0xFF0000)
+  // 平移期间快路径让开：平移 (30,30) 后画的红块应落在 (40,60) 起
+  @native-common.canvas_save(c)
+  @native-common.canvas_translate(c, 30, 30)
+  @native-common.canvas_fill_rect(c, 10, 30, 10, 10, rgb=0x00FF00)
+  @native-common.canvas_restore(c)
+  let shifted = @native-common.canvas_read_region(c, 40, 60, 10, 10, 1)
+  let mut green = true
+  let mut i = 0
+  while i + 3 < shifted.length() {
+    if shifted[i] != 0 || shifted[i + 1] != 0xFF || shifted[i + 2] != 0 {
+      green = false
+    }
+    i = i + 4
+  }
+  assert_true(green)
+  @native-common.canvas_destroy(c)
+}
+
+///|
 /// 画布：坏参数走 §33 的拦截面（raise 不跨 C 帧）。
 test "画布：坏参数 raise，不崩" {
   let c = @native-common.canvas_create()

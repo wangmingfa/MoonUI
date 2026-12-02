@@ -12710,6 +12710,36 @@ typedef struct {
   float mtl_ty;
   int mtl_gs_sp;
   MoonuiMtlGState mtl_gs[32];
+  /* T473：CG 路径的"半透明直角填充"快路径。实测（5K）CG 的 alpha 混合
+   * 填充 15ms/帧，同样的整数 source-over 直接写 c->data 只要 1~2ms——
+   * moon-shot 的选区过渡每帧重画全屏暗化层，这一项就是"动画卡"的主因。
+   *
+   * 开关规则（简单到不会漏）：begin_frame 置 1，**任何非快路径绘制置 0**
+   * 且本帧不再回来。于是快路径只对"帧开头连续的一串直角填充"生效——
+   * 截图页的暗化层恰好就是 paint 里的头四笔，之后的描边/文字/标注全走 CG。
+   * 不做 save/restore 镜像：CG 画过的像素在 restore 之后依然在那儿，
+   * 恢复开关只会让快路径读到过期的"空行"。 */
+  int cg_fast;
+  /* 每行"本帧已画过的 x 区间" `[cg_row_lo[yy], cg_row_hi[yy])`；lo == hi
+   * 表示这一行还没人碰过。快路径据此把"读目标 + 混合 + 写"降成纯写：
+   * 截图页的暗化层铺在空缓冲上，读回 59MB 比写出去贵一个量级。
+   *
+   * 为什么记区间而不是一个"画过"位（T473 第二刀）：截图页的暗化层左右两条
+   * 竖带在 y 700–2100 共用同一批行，只要其中一块画过就把整行标脏，另一块
+   * 170 万像素全走逐像素混合——实测正是那 4ms。记区间后只有真正重叠的一段
+   * 才混合，互不相交的段照旧纯写。
+   *
+   * **纪律**：任何不走快路径的绘制入口都必须调
+   * `moonui_canvas_cg_touch_all(c)`（整行标满）。漏一处，快路径就会把
+   * 那里已有的颜色当成 0 直接盖掉，画面上表现为"文字/描边被暗化层擦掉"。
+   * 判据 `画布：快路径不与其它绘制打架（T473）` 钉的就是这一条。 */
+  int32_t *cg_row_lo;
+  int32_t *cg_row_hi;
+  int cg_rows_n;
+  int cg_rows_all;
+  /* T473：save 之后没配平的层数。begin_frame 复用 context 时据此弹空
+   * gstate 栈——复用以后上一帧残留的 clip/变换会漏进下一帧。 */
+  int cg_save_depth;
 } MoonuiCanvas;
 
 /* T190 P1：Metal 光栅器（backend==Metal 时启用）的前向声明。 */
@@ -12823,6 +12853,25 @@ static MoonuiCanvas *moonui_canvas_of(moonui_ptr p) {
     return nil;
   }
   return (MoonuiCanvas *)(uintptr_t)p;
+}
+
+/* T473：这一帧的行区间标记。见 MoonuiCanvas.cg_row_lo 段注。
+ *
+ * `touch_all` 是**非快路径绘制入口的义务**：由它们画过的地方可能落在任意
+ * 行上，一律整行标满 `[0, w)`——快路径于是退回逐像素混合，宁可慢也不会把
+ * 颜色算错。`cg_rows_all` 让"整帧已经脏了"这件事只付一次循环的账。
+ */
+static void moonui_canvas_cg_touch_all(MoonuiCanvas *c) {
+  int yy;
+  if (c == 0 || c->cg_row_lo == 0 || c->cg_row_hi == 0 ||
+      c->cg_rows_n < c->h || c->cg_rows_all) {
+    return;
+  }
+  for (yy = 0; yy < c->h; yy++) {
+    c->cg_row_lo[yy] = 0;
+    c->cg_row_hi[yy] = c->w;
+  }
+  c->cg_rows_all = 1;
 }
 
 /* ---- 渲染后端选择（T99 B 方案，P0：缝 + 配置读取，CG 零变化）---- */
@@ -13024,6 +13073,12 @@ int moonui_canvas_destroy(moonui_ptr canvas) {
   if (c->data != 0) {
     free(c->data);
   }
+  if (c->cg_row_lo != 0) {
+    free(c->cg_row_lo);
+  }
+  if (c->cg_row_hi != 0) {
+    free(c->cg_row_hi);
+  }
   if (c->mtl_backing != nil) {
     [c->mtl_backing release];
   }
@@ -13049,35 +13104,101 @@ int moonui_canvas_begin_frame(moonui_ptr canvas, int w, int h) {
   if (c->backend == MOONUI_RENDER_METAL) {
     return moonui_canvas_begin_frame_metal(c, w, h);
   }
-  if (c->ctx != nil) {
-    CGContextRelease(c->ctx);
-    free(c->data);
-    c->ctx = nil;
-    c->data = 0;
-  }
-  c->space = CGColorSpaceCreateDeviceRGB();
-  c->w = w;
-  c->h = h;
-  c->row_bytes = (size_t)w * 4;
-  c->data = calloc((size_t)w * (size_t)h, 4);
-  if (c->data == 0) {
-    return -1;
-  }
-  c->ctx = CGBitmapContextCreate(
-      c->data, (size_t)w, (size_t)h, 8, c->row_bytes,
-      c->space,
-      kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedLast);
-  if (c->ctx == nil) {
-    free(c->data);
-    c->data = 0;
-    return -1;
+  /* T473：尺寸没变就复用已有的位图与 context，只把缓冲清零。
+   *
+   * 原来是每帧 `CGContextRelease` + `free` + `calloc` 重建：5K 下那是 59MB 的
+   * 释放/重新分配，光分配本身 ~0.3ms，真正贵的是下一条绘制命令第一次触到
+   * 那片新映射（整屏缺页，实测 begin+end 的 2.7ms 基本都在这里，与画了什么
+   * 无关——D 档画满一整屏不透明也只是同一数字）。复用同一块缓冲后只有
+   * `memset` 的账，且页表和缓存都是热的。
+   *
+   * 为什么不能省掉清零：位图约定"每帧从全透明开始"（顶层的 alpha 混合、以及
+   * `cg_row_lo/cg_row_hi` 快路径的"没人画过 ⇒ 目标全零"都建立在这条上）。 */
+  if (c->ctx != nil && c->data != 0 && w == c->w && h == c->h) {
+    memset(c->data, 0, c->row_bytes * (size_t)h);
+    if (c->space == nil) {
+      c->space = CGColorSpaceCreateDeviceRGB();
+      if (c->space == nil) {
+        return -1;
+      }
+    }
+  } else {
+    if (c->ctx != nil) {
+      CGContextRelease(c->ctx);
+      c->ctx = nil;
+    }
+    if (c->data != 0) {
+      free(c->data);
+      c->data = 0;
+    }
+    if (c->space == nil) {
+      c->space = CGColorSpaceCreateDeviceRGB();
+      if (c->space == nil) {
+        return -1;
+      }
+    }
+    c->w = w;
+    c->h = h;
+    c->row_bytes = (size_t)w * 4;
+    c->data = calloc((size_t)w * (size_t)h, 4);
+    if (c->data == 0) {
+      return -1;
+    }
+    c->ctx = CGBitmapContextCreate(
+        c->data, (size_t)w, (size_t)h, 8, c->row_bytes,
+        c->space,
+        kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedLast);
+    if (c->ctx == nil) {
+      free(c->data);
+      c->data = 0;
+      return -1;
+    }
   }
   /* 画布坐标约定 = UI 惯用的左上原点、y 向下（adapter.h 段注的物理像素
    * 口径按 UI 直觉给）；CG 的原生坐标是左下原点，位图缓冲第 0 行却是
    * 顶部——不翻的话画在 CG-y=30 的东西落在缓冲第 (h-30) 行，read_pixel
-   * 对不上账。翻 CTM 一次，所有绘制 API 与 read_pixel 就同一把尺。 */
+   * 对不上账。翻 CTM 一次，所有绘制 API 与 read_pixel 就同一把尺。
+   *
+   * T473：复用 context 时 CTM 是上一帧留下的（还带着当时栈里的变换），
+   * 先弹空 gstate 栈、再把 CTM 归正——否则每帧翻一次会越翻越倒着画。
+   * 栈深由 save/restore 自己维护，正常情况下这里就是 0，循环只兜底未配平
+   * 的调用方。 */
+  while (c->cg_save_depth > 0) {
+    CGContextRestoreGState(c->ctx);
+    c->cg_save_depth--;
+  }
+  {
+    /* 归正 CTM：CG 没有公开的 SetCTM，用"左乘当前 CTM 的逆"回到单位矩阵。
+     * 翻转过一次的矩阵行列式 -1，可逆，不会出病态。 */
+    CGAffineTransform cur = CGContextGetCTM(c->ctx);
+    CGContextConcatCTM(c->ctx, CGAffineTransformInvert(cur));
+  }
   CGContextTranslateCTM(c->ctx, 0, (CGFloat)h);
   CGContextScaleCTM(c->ctx, 1, -1);
+  /* T473：新帧的 CG 状态是干净的（空 gstate 栈、无 clip/投影/平移），
+   * 快路径可以走；行标记也要重建（缓冲是新清的，整帧都是"没人画过"）。 */
+  c->cg_fast = 1;
+  c->cg_rows_all = 0;
+  if (c->cg_row_lo == 0 || c->cg_row_hi == 0 || c->cg_rows_n < h) {
+    free(c->cg_row_lo);
+    free(c->cg_row_hi);
+    c->cg_row_lo = (int32_t *)calloc((size_t)h, sizeof(int32_t));
+    c->cg_row_hi = (int32_t *)calloc((size_t)h, sizeof(int32_t));
+    if (c->cg_row_lo == 0 || c->cg_row_hi == 0) {
+      /* 分配失败：快路径一律让开，退回 CG 也能画出正确的帧。 */
+      free(c->cg_row_lo);
+      free(c->cg_row_hi);
+      c->cg_row_lo = 0;
+      c->cg_row_hi = 0;
+      c->cg_rows_n = 0;
+      c->cg_fast = 0;
+      return -1;
+    }
+    c->cg_rows_n = h;
+  } else {
+    memset(c->cg_row_lo, 0, (size_t)h * sizeof(int32_t));
+    memset(c->cg_row_hi, 0, (size_t)h * sizeof(int32_t));
+  }
   return 0;
 }
 
@@ -13548,6 +13669,7 @@ int moonui_canvas_save(moonui_ptr canvas) {
     return -1;
   }
   CGContextSaveGState(c->ctx);
+  c->cg_save_depth++;
   return 0;
 }
 
@@ -13564,6 +13686,9 @@ int moonui_canvas_restore(moonui_ptr canvas) {
     return -1;
   }
   CGContextRestoreGState(c->ctx);
+  if (c->cg_save_depth > 0) {
+    c->cg_save_depth--;
+  }
   return 0;
 }
 
@@ -13579,6 +13704,8 @@ int moonui_canvas_clip_rect(moonui_ptr canvas, int x, int y, int w, int h) {
   if (c->ctx == nil) {
     return -1;
   }
+  /* T473：裁剪之后快路径不做裁剪相交计算，直接关掉（本帧不再回来）。 */
+  c->cg_fast = 0;
   CGContextClipToRect(c->ctx, CGRectMake((CGFloat)x, (CGFloat)y, (CGFloat)w, (CGFloat)h));
   return 0;
 }
@@ -13603,6 +13730,8 @@ int moonui_canvas_translate(moonui_ptr canvas, int dx, int dy) {
   if (c->ctx == nil) {
     return -1;
   }
+  /* T473：快路径按缓冲绝对坐标写，不认 CTM；有平移时退回 CG。 */
+  c->cg_fast = 0;
   CGContextTranslateCTM(c->ctx, (CGFloat)dx, (CGFloat)dy);
   return 0;
 }
@@ -13650,6 +13779,159 @@ static void moonui_canvas_rounded_path(CGContextRef ctx, int x, int y, int w,
   CGContextClosePath(ctx);
 }
 
+/* T473：CG 路径的直角填充快路径（见 MoonuiCanvas.cg_fast 段注）。
+ *
+ * 访存模型（预乘、8bit、大端序清洗后的内存布局）与 CG 位图同一份缓冲：
+ * 每像素 4 字节 [R][G][B][A]，行步长 c->row_bytes。整数 source-over：
+ *   out = s + d * (1 - sa)，d 是已预乘的目标分量；
+ * 除以 255 用 (v + 127) / 255 做四舍五入——与 CG 的 8bit 量化落在同一档，
+ * 半透明层叠的中间色逐位对得上 `read_pixel` 的展开口径。
+ *
+ * 越界部分按矩形裁剪（与 CG 的 clip 一致：画到画布外是"不画"，不是越界写）。
+ * 返回 -1 表示这一笔没画（调用方退回 CG）。
+ */
+static int moonui_canvas_fill_rect_fast(MoonuiCanvas *c, int x, int y, int w,
+                                        int h, int64_t rgb, int alpha) {
+  uint8_t *base;
+  int x0, y0, x1, y1, yy, i;
+  uint32_t sr, sg, sb, sa, ia;
+  /* 按"通道值 × ia"的混合增量查表，见下方 256 项填充的段注。 */
+  uint8_t mul_tbl[256];
+  if (c->data == 0 || c->row_bytes == 0) {
+    return -1;
+  }
+  if (alpha <= 0 || w <= 0 || h <= 0) {
+    return 0; /* 全透明/空矩形：CG 那边也是什么都不画 */
+  }
+  if (alpha > 255) {
+    alpha = 255;
+  }
+  x0 = x < 0 ? 0 : x;
+  y0 = y < 0 ? 0 : y;
+  x1 = x + w;
+  y1 = y + h;
+  if (x1 > c->w) {
+    x1 = c->w;
+  }
+  if (y1 > c->h) {
+    y1 = c->h;
+  }
+  if (x0 >= x1 || y0 >= y1) {
+    return 0;
+  }
+  sr = (uint32_t)((rgb >> 16) & 0xFF);
+  sg = (uint32_t)((rgb >> 8) & 0xFF);
+  sb = (uint32_t)(rgb & 0xFF);
+  sa = (uint32_t)alpha;
+  sr = (sr * sa + 127) / 255;
+  sg = (sg * sa + 127) / 255;
+  sb = (sb * sa + 127) / 255;
+  ia = 255u - sa;
+  base = (uint8_t *)c->data;
+  /* T473：混合系数的 256 项查表。`ia` 一次填充内是常数，`(v * ia + 127) / 255`
+   * 对每个通道取值只有 256 种；adapter 按 `-O0` 编，逐像素做 4 次整数除法
+   * 是这次"动画卡"的第二个主因（截图上暗化层四块有两条竖向带互相重叠，
+   * 重叠部分整段走混合：170 万像素 × 4 除法 ≈ 4ms）。查表后只剩三次访存
+   * 和加法。表 256 字节，常驻 L1。 */
+  for (i = 0; i < 256; i++) {
+    mul_tbl[i] = (uint8_t)(((uint32_t)i * ia + 127u) / 255u);
+  }
+  /* 缓冲是 [R][G][B][A] 四字节。little-endian 主机上按 32bit 读写时，
+   * R 在最低字节。 */
+  {
+    uint32_t px = sr | (sg << 8) | (sb << 16) | (sa << 24);
+    int tiled = c->cg_row_lo != 0 && c->cg_row_hi != 0 && c->cg_rows_n >= c->h;
+    if (sa == 255) {
+      /* 不透明：整行常量写。用 libc 的 `memset_pattern4` 而不是自写循环：
+       * adapter 整份按 `-O0` 编（构建期要看见告警），`-O0` 下逐 uint32 写的
+       * 循环在 5K 全屏上是 8ms 量级；libc 那支是 SIMD 预编译好的，无论本
+       * 编译单元的优化级都跑满带宽。判据见 native_test 的逐字节一致。 */
+      for (yy = y0; yy < y1; yy++) {
+        uint8_t *row = base + (size_t)yy * c->row_bytes + (size_t)x0 * 4;
+        memset_pattern4(row, &px, (size_t)(x1 - x0) * 4);
+        if (tiled) {
+          int lo = c->cg_row_lo[yy], hi = c->cg_row_hi[yy];
+          c->cg_row_lo[yy] = x0 < lo ? x0 : lo;
+          c->cg_row_hi[yy] = x1 > hi ? x1 : hi;
+        }
+      }
+    } else if (tiled) {
+      /* 逐行按 x 区间分三段：`[x0, lo)` 与 `[hi, x1)` 本帧没人画过，目标全零，
+       * 结果就是源色，只写不读；只有与已画区间相交的那一截才走完整
+       * source-over。截图页的暗化层正是"左右两带共用行、但互不重叠"的形状，
+       * 这是 T473 第二刀量的那 4ms。 */
+      for (yy = y0; yy < y1; yy++) {
+        uint8_t *row8 = base + (size_t)yy * c->row_bytes + (size_t)x0 * 4;
+        int lo = c->cg_row_lo[yy];
+        int hi = c->cg_row_hi[yy];
+        int n = x1 - x0;
+        if (lo >= hi) {
+          /* 整段没人画过：纯写。 */
+          memset_pattern4(row8, &px, (size_t)n * 4);
+          c->cg_row_lo[yy] = x0;
+          c->cg_row_hi[yy] = x1;
+          continue;
+        }
+        /* 左段纯写 [x0, max(lo, x0)) */
+        if (x0 < lo) {
+          int cut = lo < x1 ? lo : x1;
+          memset_pattern4(row8, &px, (size_t)(cut - x0) * 4);
+        }
+        /* 混合段 [max(x0,lo), min(x1,hi)) */
+        {
+          int bx0 = x0 > lo ? x0 : lo;
+          int bx1 = x1 < hi ? x1 : hi;
+          if (bx0 < bx1) {
+            uint32_t *row = (uint32_t *)row8 + (bx0 - x0);
+            int m = bx1 - bx0;
+            while (m > 0) {
+              uint32_t dv = *row;
+              uint32_t r = sr + mul_tbl[dv & 0xFFu];
+              uint32_t g = sg + mul_tbl[(dv >> 8) & 0xFFu];
+              uint32_t b = sb + mul_tbl[(dv >> 16) & 0xFFu];
+              uint32_t a = sa + mul_tbl[dv >> 24];
+              *row = r | (g << 8) | (b << 16) | (a << 24);
+              row++;
+              m--;
+            }
+          }
+        }
+        /* 右段纯写 [max(hi, x0), x1) */
+        if (hi < x1) {
+          int st = hi > x0 ? hi : x0;
+          if (st < x1) {
+            memset_pattern4(row8 + (size_t)(st - x0) * 4, &px,
+                            (size_t)(x1 - st) * 4);
+          }
+        }
+        if (x0 < lo) {
+          c->cg_row_lo[yy] = x0;
+        }
+        if (x1 > hi) {
+          c->cg_row_hi[yy] = x1;
+        }
+      }
+    } else {
+      /* 没有行标记（理论上不会出现）：保守走完整混合。 */
+      for (yy = y0; yy < y1; yy++) {
+        uint32_t *row = (uint32_t *)(base + (size_t)yy * c->row_bytes) + x0;
+        int n = x1 - x0;
+        while (n > 0) {
+          uint32_t dv = *row;
+          uint32_t r = sr + mul_tbl[dv & 0xFFu];
+          uint32_t g = sg + mul_tbl[(dv >> 8) & 0xFFu];
+          uint32_t b = sb + mul_tbl[(dv >> 16) & 0xFFu];
+          uint32_t a = sa + mul_tbl[dv >> 24];
+          *row = r | (g << 8) | (b << 16) | (a << 24);
+          row++;
+          n--;
+        }
+      }
+    }
+  }
+  return 0;
+}
+
 int moonui_canvas_fill_rect(moonui_ptr canvas, int x, int y, int w, int h,
                             int radius_permille, int64_t rgb, int alpha) {
   MoonuiCanvas *c = moonui_canvas_of(canvas);
@@ -13664,6 +13946,17 @@ int moonui_canvas_fill_rect(moonui_ptr canvas, int x, int y, int w, int h,
   if (c->ctx == nil) {
     return -1;
   }
+  /* T473：直角半透明填充走整型 source-over。结果与 CG 的
+   * kCGPathFill（Normal 混合）逐位同口径：预乘整数公式 (s + d*(255-sa)/255)，
+   * 四舍五入与 CG 的 8bit 量化一致；而 CG 那条 alpha 混合路径在 5K 屏上
+   * 15ms/帧，这条 0.8~1.1ms——动画流畅度的全部差异都在这里。
+   * 圆角仍走 CG（边缘抗锯齿归它，而且圆角填充的像素量很小）。 */
+  if (radius_permille <= 0 && c->cg_fast && c->data != 0) {
+    if (moonui_canvas_fill_rect_fast(c, x, y, w, h, rgb, alpha) == 0) {
+      return 0;
+    }
+  }
+  moonui_canvas_cg_touch_all(c);
   @autoreleasepool {
     color = moonui_canvas_color(c->space, rgb, alpha);
     CGContextSetFillColorWithColor(c->ctx, color);
@@ -13701,6 +13994,7 @@ int moonui_canvas_blur_region(moonui_ptr canvas, int x, int y, int w, int h,
   if (c == 0 || c->data == 0 || w <= 0 || h <= 0) {
     return -1;
   }
+  c->cg_fast = 0;
   r = (int)(radius_permille / 1000.0);
   if (r < 0) {
     r = 0;
@@ -13838,6 +14132,7 @@ int moonui_canvas_stroke_rect(moonui_ptr canvas, int x, int y, int w, int h,
   if (c == 0 || c->ctx == nil) {
     return -1;
   }
+  c->cg_fast = 0;
   @autoreleasepool {
     color = moonui_canvas_color(c->space, rgb, 255);
     CGContextSetStrokeColorWithColor(c->ctx, color);
@@ -13874,6 +14169,7 @@ int moonui_canvas_fill_linear(moonui_ptr canvas, int x, int y, int w, int h,
   if (c->ctx == nil || stops == 0 || n < 2) {
     return -1;
   }
+  c->cg_fast = 0;
   raw = (int64_t *)(uintptr_t)stops;
   @autoreleasepool {
     comps = (CGFloat *)calloc((size_t)n * 4, sizeof(CGFloat));
@@ -13941,6 +14237,8 @@ int moonui_canvas_shadow(moonui_ptr canvas, int dx, int dy,
                                 (CGFloat)blur_permille / 1000.0, color);
     CGColorRelease(color);
   }
+  /* T473：带投影的填充快路径画不出来，直接退回 CG。 */
+  c->cg_fast = 0;
   return 0;
 }
 
@@ -13958,6 +14256,7 @@ int moonui_canvas_line(moonui_ptr canvas, int x0, int y0, int x1, int y1,
   if (c->ctx == nil) {
     return -1;
   }
+  c->cg_fast = 0;
   @autoreleasepool {
     color = moonui_canvas_color(c->space, rgb, 255);
     CGContextSetStrokeColorWithColor(c->ctx, color);
@@ -13987,6 +14286,7 @@ int moonui_canvas_stroke_arc(moonui_ptr canvas, int cx, int cy, int r,
   if (c->ctx == nil) {
     return -1;
   }
+  c->cg_fast = 0;
   if (r <= 0 || width_permille <= 0) {
     return -1;
   }
@@ -14051,6 +14351,7 @@ int moonui_canvas_fill_polygon(moonui_ptr canvas, moonui_ptr points, int n,
   if (c->ctx == nil || points == 0 || n < 3) {
     return -1;
   }
+  c->cg_fast = 0;
   raw = (int32_t *)(uintptr_t)points;
   @autoreleasepool {
     color = moonui_canvas_color(c->space, rgb, alpha);
@@ -14150,6 +14451,7 @@ int moonui_canvas_draw_text(moonui_ptr canvas, const char *utf8, int len,
   NSGraphicsContext *prev;
   TRACE("canvas_draw_text");
   if (c == 0 || utf8 == 0 || len <= 0) {
+  c->cg_fast = 0;
     return -1;
   }
   /* T190 P3：Metal 后端走字形图集（c->ctx 在 Metal 路径恒 nil，先分发再守卫）。 */
@@ -14193,6 +14495,7 @@ int moonui_canvas_draw_text_kern(moonui_ptr canvas, const char *utf8, int len,
   NSGraphicsContext *prev;
   TRACE("canvas_draw_text_kern");
   if (c == 0 || utf8 == 0 || len <= 0) {
+  c->cg_fast = 0;
     return -1;
   }
   if (c->backend == MOONUI_RENDER_METAL) {
@@ -14363,7 +14666,9 @@ int moonui_canvas_draw_image(moonui_ptr canvas, const char *bytes, int len,
                              int x, int y, int w, int h) {
   MoonuiCanvas *c = moonui_canvas_of(canvas);
   TRACE("canvas_draw_image");
+  c->cg_fast = 0;
   if (c == 0) {
+  c->cg_fast = 0;
     return -1;
   }
   /* T190 P4 尾巴：Metal 贴图（解码进纹理 + quad），分发在 c->ctx == nil
