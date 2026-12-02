@@ -1408,6 +1408,34 @@ test "画布：投影/裁剪/平移期间快路径自动让开（T473）" {
     i = i + 4
   }
   assert_true(green)
+  // 贴图之后快路径必须让开（`T473` 的回归点）：底图由 CG 画上之后，凡是被
+  // 它覆盖的像素都不能再被快路径当成"空白"纯写。moon-shot 的聚光灯烧入就是
+  // "先贴底图、再压四块半透明暗带"，漏关会让底图整段被擦成只剩下的暗带。
+  //
+  // 这里走真路径：导出一张 PNG 再 `draw_image_upright` 贴回来，与 moon-shot
+  // 烧入完全同一条（`bake.mbt` 也是 `draw_image_upright` + 半透明暗带）。
+  // 造一张真 PNG：0x102030 的 40×20 图（r=16，压暗 176/255 后约 5，
+  // 正落在"大于 0、小于 0x10"这条区间里）。
+  {
+    let src = @native-common.canvas_create()
+    @native-common.canvas_begin_frame(src, 40, 20)
+    @native-common.canvas_fill_rect(src, 0, 0, 40, 20, rgb=0x102030)
+    @native-common.canvas_end_frame(src)
+    let png = @native-common.canvas_export_png(src, 0, 0, 40, 20)
+    assert_true(png.length() > 0)
+    let d = @native-common.canvas_create()
+    @native-common.canvas_begin_frame(d, 40, 20)
+    // 底图由 CG 贴上（这是 `draw_image_upright` 的真实路径，与烧入同一条）。
+    @native-common.canvas_draw_image_upright(d, png, 0, 0, 40, 20)
+    // 聚光灯暗带：alpha=176 的黑压上去，结果必须"变暗但不是纯黑"。
+    // 漏掉 `cg_fast = 0` 时快路径把贴过的像素当空白纯写，读回就是纯黑。
+    @native-common.canvas_fill_rect(d, 0, 10, 40, 10, rgb=0x000000, alpha=176)
+    let dark = @native-common.canvas_read_pixel(d, 20, 15)
+    assert_true(((dark >> 16) & 0xFF) > 0x00)
+    assert_true(((dark >> 16) & 0xFF) < 0x10)
+    @native-common.canvas_destroy(src)
+    @native-common.canvas_destroy(d)
+  }
   @native-common.canvas_destroy(c)
 }
 

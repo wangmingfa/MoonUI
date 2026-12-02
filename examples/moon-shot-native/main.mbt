@@ -2607,10 +2607,10 @@ fn main raise {
   })
   let ticker = @moonui.Ticker()
   // 选区过渡的独立节拍（`T472`）：`post_animation` 在同一只 ticker 上只认
-  // 一条链，跟自动保存/贴图那些共用会把它们挤掉。150ms / 15ms 一拍 ≈ 10 帧，
+  // 一条链，跟自动保存/贴图那些共用会把它们挤掉。100ms / 15ms 一拍 ≈ 7 帧，
   // 缓出下前几帧就走掉大半，看起来是一次"跳过去"而不是匀速滑行。
   let anim_ticker = @moonui.Ticker()
-  let anim_dur_ms = 150
+  let anim_dur_ms = 100
   // 起一段过渡：`from` 取"此刻画在屏幕上的那个框"，而不是 `shot.rect`——
   // 上一段过渡还没走完就换窗时，从幻影位置接着走不会倒回旧窗。
   let start_rect_anim = fn(to : Rect) -> Unit {

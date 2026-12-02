@@ -14666,11 +14666,10 @@ int moonui_canvas_draw_image(moonui_ptr canvas, const char *bytes, int len,
                              int x, int y, int w, int h) {
   MoonuiCanvas *c = moonui_canvas_of(canvas);
   TRACE("canvas_draw_image");
-  c->cg_fast = 0;
   if (c == 0) {
-  c->cg_fast = 0;
     return -1;
   }
+  c->cg_fast = 0;
   /* T190 P4 尾巴：Metal 贴图（解码进纹理 + quad），分发在 c->ctx == nil
    * 守卫之前（与 draw_text / fill_linear 同一落法）。 */
   if (c->backend == MOONUI_RENDER_METAL) {
@@ -14689,6 +14688,11 @@ int moonui_canvas_draw_image_upright(moonui_ptr canvas, const char *bytes,
   if (c == 0) {
     return -1;
   }
+  /* T473：贴图走 CG，必须关掉快路径——否则它画过的像素在行标记上仍算
+   * "没人画过"，随后一段半透明填充会以纯写把底图整段擦掉（moon-shot 烧入
+   * 的聚光灯判据就是这样咬出来的）。`draw_image` 在 Metal 分发之前就置 0，
+   * 这条同口径。 */
+  c->cg_fast = 0;
   if (c->backend == MOONUI_RENDER_METAL) {
     if (bytes == 0 || len <= 0 || w <= 0 || h <= 0) {
       return -1;
