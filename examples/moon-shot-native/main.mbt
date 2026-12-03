@@ -2196,7 +2196,7 @@ fn main raise {
         frames.push(jpeg_encode_rgba(w, h, Bytes::from_array(rgba)))
         f = f + 1
       }
-      let mp4 = mp4_encode_mjpeg(w, h, frames, 250)
+      let mp4 = mp4_encode_mjpeg(w, h, frames, Array::make(8, 250))
       if mp4.length() > 0 {
         @moonui.Fs::write_bytes_atomic(path, mp4) catch {
           _ => println("MP4 写盘失败：\{path}")
@@ -4099,6 +4099,12 @@ fn main raise {
   // 录屏降采样倍数：Retina 整屏（宽 ≥1920 物理像素）按逻辑分辨率落盘，
   // 体积约 1/4、编码快约 4 倍；小区块保持原分辨率。
   let mut enc_ds = 1
+  // 帧去重（`T464`）：与上一拍逐字节相同的画面并进上一帧时长，不重复编码。
+  // 屏幕录制里静态画面很常见（实测一段 11 帧的录屏只有 4 帧不同），
+  // 这一步同时省体积和编码时间。
+  let mut enc_last : Bytes = b""
+  let enc_durs : Array[Int32] = []
+  let mut enc_done = 0
   let _ = app.post_animation(rec_ticker, 50, fn(
     _f,
   ) -> Bool raise @moonui.UiError {
@@ -4150,26 +4156,36 @@ fn main raise {
           if r.length() == enc_w * enc_h * 4 {
             let c = crop_rgba(r, enc_w, enc_h, enc_x, enc_y, enc_cw, enc_ch)
             if c.length() == enc_cw * enc_ch * 4 {
-              // GIF 攒紧打包 RGBA（最后一起 LZW）；MP4 攒逐帧 JPEG 码流
-              // （容器只负责封装）。
-              let payload = if shot.rec_format == "gif" {
-                c
-              } else if enc_ds > 1 {
-                let d = downscale_rgba2x(c, enc_cw, enc_ch)
-                jpeg_encode_rgba(
-                  (enc_cw + 1) / enc_ds,
-                  (enc_ch + 1) / enc_ds,
-                  d,
-                )
+              enc_done = enc_done + 1
+              if shot.rec_format == "gif" {
+                enc_rgba.push(c)
+              } else if enc_done > 1 && rgba_equal(c, enc_last) {
+                // 与上一拍完全相同：延长上一帧时长即可，不重复压 JPEG。
+                let last = enc_durs.length() - 1
+                if last >= 0 {
+                  enc_durs[last] = enc_durs[last] + enc_delay * 10
+                }
               } else {
-                jpeg_encode_rgba(enc_cw, enc_ch, c)
-              }
-              if payload.length() > 0 {
-                enc_rgba.push(payload)
+                // MP4 攒逐帧 JPEG 码流（容器只负责封装）；GIF 攒紧打包 RGBA。
+                let payload = if enc_ds > 1 {
+                  let d = downscale_rgba2x(c, enc_cw, enc_ch)
+                  jpeg_encode_rgba(
+                    (enc_cw + 1) / enc_ds,
+                    (enc_ch + 1) / enc_ds,
+                    d,
+                  )
+                } else {
+                  jpeg_encode_rgba(enc_cw, enc_ch, c)
+                }
+                if payload.length() > 0 {
+                  enc_rgba.push(payload)
+                  enc_durs.push(enc_delay * 10)
+                  enc_last = c
+                }
               }
             }
           }
-          shot.status = "编码中 \{enc_rgba.length()}/\{s.frames.length() + enc_rgba.length()} 帧…"
+          shot.status = "编码中 \{enc_done}/\{s.frames.length() + enc_done} 帧…"
           face.repaint()
           return true
         }
@@ -4185,7 +4201,7 @@ fn main raise {
         } else {
           let ow = (enc_cw + enc_ds - 1) / enc_ds
           let oh = (enc_ch + enc_ds - 1) / enc_ds
-          mp4_encode_mjpeg(ow, oh, enc_rgba, enc_delay * 10)
+          mp4_encode_mjpeg(ow, oh, enc_rgba, enc_durs)
         }
         let ext = if shot.rec_format == "gif" { "gif" } else { "mp4" }
         let out_w = if ext == "mp4" {
@@ -4267,6 +4283,9 @@ fn main raise {
     enc_delay = if s.interval / 10 < 1 { 1 } else { s.interval / 10 }
     enc_ds = if shot.scale >= 1.5 && cw >= 1920 { 2 } else { 1 }
     enc_rgba.clear()
+    enc_durs.clear()
+    enc_last = b""
+    enc_done = 0
     rec_enc = Some(s)
     shot.status = "编码中 0/\{s.frames.length()} 帧…"
     face.repaint()

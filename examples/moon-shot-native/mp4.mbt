@@ -9,8 +9,10 @@
 /// 的启用标志、`vmhd` 的 12 字节载荷、`dinf → dref → url` 三层嵌套，
 /// 缺一项 Apple 侧就整条 trak 拒绝，2026-12-03 真机回归）。
 ///
-/// 结构：`ftyp + mdat + moov`。样本表一条等差（stts 一项、stsc 一项
-/// "一个 chunk 装全部样本"、stco 一条指向 mdat 载荷起点），全部大端。
+/// 结构：`ftyp + mdat + moov`。样本表一条 stsc（"一个 chunk 装全部样本"）、
+/// 一条 stco（指向 mdat 载荷起点）；stts 由每帧实际时长 RLE 生成——录屏侧
+/// 会把与上一帧逐字节相同的画面并进上一帧的时长（静态画面不重复编码），
+/// 所以这里不能写死"每帧 interval"。全部大端。
 
 ///|
 /// 大端 32 位。
@@ -72,13 +74,19 @@ pub fn mp4_encode_mjpeg(
   w : Int32,
   h : Int32,
   frames : Array[Bytes],
-  interval_ms : Int32,
+  durations : Array[Int32],
 ) -> Bytes {
   let n = frames.length()
-  if w <= 0 || h <= 0 || n == 0 || interval_ms <= 0 {
+  if w <= 0 || h <= 0 || n == 0 || durations.length() != n {
     return b""
   }
-  let dur = n * interval_ms
+  let mut dur = 0
+  for d in durations {
+    if d <= 0 {
+      return b""
+    }
+    dur = dur + d
+  }
   let out : Array[Byte] = []
   // ---- ftyp：major isom，兼容 isom/iso2/jpeg/mp41。 ----
   let ftyp : Array[Byte] = []
@@ -140,9 +148,31 @@ pub fn mp4_encode_mjpeg(
   mp4_u16(stsd, 0xFFFF) // pre_defined -1
   let stts : Array[Byte] = []
   mp4_u32(stts, 0)
-  mp4_u32(stts, 1) // entry_count
-  mp4_u32(stts, n) // 样本数
-  mp4_u32(stts, interval_ms) // 每帧 delta
+  // 时长 RLE：相邻相同 delta 合并成一条记录。录屏按帧去重后，一帧可能代表
+  // 好几拍（静态画面），必须用变长 duration 才能既省体积又不改变播放时长。
+  let mut run_n = 0
+  let mut k = 0
+  while k < n {
+    let d = durations[k]
+    run_n = run_n + 1
+    k = k + 1
+    while k < n && durations[k] == d {
+      k = k + 1
+    }
+  }
+  mp4_u32(stts, run_n) // entry_count
+  k = 0
+  while k < n {
+    let d = durations[k]
+    let mut cnt = 1
+    k = k + 1
+    while k < n && durations[k] == d {
+      cnt = cnt + 1
+      k = k + 1
+    }
+    mp4_u32(stts, cnt) // sample_count
+    mp4_u32(stts, d) // sample_delta
+  }
   let stsc : Array[Byte] = []
   mp4_u32(stsc, 0)
   mp4_u32(stsc, 1) // entry_count

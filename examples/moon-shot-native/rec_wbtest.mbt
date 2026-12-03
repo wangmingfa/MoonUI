@@ -3,6 +3,18 @@
 /// 这里只验"整屏 RGBA → 选区 RGBA"这一段。
 
 ///|
+test "T464 rec: rgba_equal 逐字节判重" {
+  let a = Bytes::from_array([1, 2, 3, 4])
+  let b = Bytes::from_array([1, 2, 3, 4])
+  let c = Bytes::from_array([1, 2, 3, 5])
+  let d = Bytes::from_array([1, 2, 3])
+  assert_true(rgba_equal(a, b))
+  assert_false(rgba_equal(a, c))
+  assert_false(rgba_equal(a, d))
+  assert_true(rgba_equal(b"", b""))
+}
+
+///|
 test "T464 rec: downscale_rgba2x 2×2 盒式平均与奇数边补齐" {
   // 4×4，每像素 (r,g,b,a)：用坐标编码，便于核对 2×2 平均。
   let src : Array[Byte] = []

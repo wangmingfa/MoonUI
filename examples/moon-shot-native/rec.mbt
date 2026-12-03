@@ -127,6 +127,23 @@ pub fn downscale_rgba2x(rgba : Bytes, w : Int32, h : Int32) -> Bytes {
 }
 
 ///|
+/// 逐字节相等。录屏去重靠它判断"这一拍画面与上一帧完全相同"（静态画面
+/// 不重复编码，省体积也省编码时间）。
+pub fn rgba_equal(a : Bytes, b : Bytes) -> Bool {
+  if a.length() != b.length() {
+    return false
+  }
+  let mut i = 0
+  while i < a.length() {
+    if a[i] != b[i] {
+      return false
+    }
+    i = i + 1
+  }
+  true
+}
+
+///|
 /// 状态栏的录制计时文案：秒 → `m:ss`。上限只有显示层面的——录到 999 分钟
 /// 也只是字符串长一点，不截断。负值（时钟回拨）按 0 计。
 pub fn rec_label(elapsed_ms : Int32) -> String {

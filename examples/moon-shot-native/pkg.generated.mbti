@@ -160,7 +160,7 @@ pub fn mosaic_cell_rgb(@native-common.Canvas, Int32, Int32, Int32, Int32) -> Int
 
 pub fn mosaic_cells(Int32, Int32, Int32, Int32, Int32) -> Array[(Int32, Int32, Int32, Int32)]
 
-pub fn mp4_encode_mjpeg(Int32, Int32, Array[Bytes], Int32) -> Bytes
+pub fn mp4_encode_mjpeg(Int32, Int32, Array[Bytes], Array[Int32]) -> Bytes
 
 pub fn paint_pin(@moonui.DrawList, @moonui.PaintEnv) -> Unit
 
@@ -215,6 +215,8 @@ pub fn region_display_px(Rect, Double, Int32, Int32) -> (Int32, Int32, Int32, In
 pub fn region_informative(Array[Int32], Int32, Int32, Int32, Int32) -> Bool
 
 pub fn region_px(Rect, Double, Int32, Int32) -> (Int32, Int32, Int32, Int32)
+
+pub fn rgba_equal(Bytes, Bytes) -> Bool
 
 pub fn ribbon(Array[(Double, Double)], Double) -> Array[(Double, Double)]
 

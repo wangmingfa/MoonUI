@@ -37,7 +37,7 @@ test "moon-shot MP4：顶层结构、mdat 载荷与样本表" {
   let f0 : Array[Byte] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
   let f1 : Array[Byte] = [11, 12, 13, 14]
   let frames : Array[Bytes] = [Bytes::from_array(f0), Bytes::from_array(f1)]
-  let mp4 = mp4_encode_mjpeg(64, 32, frames, 250)
+  let mp4 = mp4_encode_mjpeg(64, 32, frames, [250, 500])
   assert_true(mp4.length() > 0)
   let total = mp4.length()
   // 顶层三个 box：ftyp、mdat、moov，依次相接直到结尾。
@@ -77,7 +77,7 @@ test "moon-shot MP4：tkhd 启用标志、vmhd 尺寸、dinf/dref/url 嵌套" {
   // ①tkhd flags=0（轨道禁用）→ 7；②vmhd 多写 2 字节（22 字节 box）→ 20；
   // ③dinf 里缺 dref 层、url 的 version/flags 写成独立字段。
   let f : Array[Byte] = [1, 2, 3]
-  let mp4 = mp4_encode_mjpeg(8, 8, [Bytes::from_array(f)], 250)
+  let mp4 = mp4_encode_mjpeg(8, 8, [Bytes::from_array(f)], [250])
   let total = mp4.length()
   let tkhd_at = mp4_test_find(mp4, "tkhd", 0, total)
   assert_true(tkhd_at >= 0)
@@ -100,10 +100,44 @@ test "moon-shot MP4：tkhd 启用标志、vmhd 尺寸、dinf/dref/url 嵌套" {
 }
 
 ///|
+test "moon-shot MP4：变长帧时长按 RLE 写 stts" {
+  // 帧去重后一帧可能代表多拍（静态画面），stts 必须写变长 delta，且相邻
+  // 相同 delta 合并成一条记录。3 帧 [250,500,500] → 2 条记录 +
+  // mdhd duration = 1250。
+  let f : Array[Byte] = [1, 2, 3]
+  let frames : Array[Bytes] = [
+    Bytes::from_array(f),
+    Bytes::from_array(f),
+    Bytes::from_array(f),
+  ]
+  let mp4 = mp4_encode_mjpeg(8, 8, frames, [250, 500, 500])
+  let total = mp4.length()
+  let stts_at = mp4_test_find(mp4, "stts", 0, total)
+  assert_true(stts_at >= 0)
+  assert_eq(mp4_test_u32(mp4, stts_at + 8), 2) // entry_count
+  // 第一条：count=1, delta=250；第二条：count=2, delta=500。
+  assert_eq(mp4_test_u32(mp4, stts_at + 12), 1)
+  assert_eq(mp4_test_u32(mp4, stts_at + 16), 250)
+  assert_eq(mp4_test_u32(mp4, stts_at + 20), 2)
+  assert_eq(mp4_test_u32(mp4, stts_at + 24), 500)
+  let mdhd_at = mp4_test_find(mp4, "mdhd", 0, total)
+  assert_eq(mp4_test_u32(mp4, mdhd_at + 20), 1250) // duration
+}
+
+///|
 test "moon-shot MP4：坏输入返回空包" {
   let f : Array[Byte] = [1, 2, 3]
-  assert_true(mp4_encode_mjpeg(0, 8, [Bytes::from_array(f)], 250).length() == 0)
-  assert_true(mp4_encode_mjpeg(8, 0, [Bytes::from_array(f)], 250).length() == 0)
-  assert_true(mp4_encode_mjpeg(8, 8, [], 250).length() == 0)
-  assert_true(mp4_encode_mjpeg(8, 8, [Bytes::from_array(f)], 0).length() == 0)
+  assert_true(
+    mp4_encode_mjpeg(0, 8, [Bytes::from_array(f)], [250]).length() == 0,
+  )
+  assert_true(
+    mp4_encode_mjpeg(8, 0, [Bytes::from_array(f)], [250]).length() == 0,
+  )
+  assert_true(mp4_encode_mjpeg(8, 8, [], []).length() == 0)
+  assert_true(mp4_encode_mjpeg(8, 8, [Bytes::from_array(f)], [0]).length() == 0)
+  // 时长条数与帧数不一致也拒绝。
+  assert_true(mp4_encode_mjpeg(8, 8, [Bytes::from_array(f)], []).length() == 0)
+  assert_true(
+    mp4_encode_mjpeg(8, 8, [Bytes::from_array(f)], [250, 250]).length() == 0,
+  )
 }
