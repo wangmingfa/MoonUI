@@ -40,6 +40,7 @@
    rationale lives in fs_native.mbt (header note) and TODO T189. */
 
 #include <stdio.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -100,6 +101,20 @@ FILE *moonui_fs_fopen(const char *path, const char *mode) {
   f = _wfopen(wpath, wmode);
   free(wpath);
   return f;
+}
+
+/* fwrite / fread join the shim for the same reason as fopen (2026-12-03):
+   the MoonBit side declares them as `extern "c"` with an opaque FILE* handle,
+   and the generated C declares the built-in names without <stdio.h>, which
+   trips -Wbuiltin-requires-header. Forwarding keeps the calling convention
+   byte-identical while moving the declaration out of the built-in's name. */
+int64_t moonui_fs_fwrite(const void *buf, long long size, long long nmemb,
+                         FILE *f) {
+  return (int64_t)fwrite(buf, (size_t)size, (size_t)nmemb, f);
+}
+
+int64_t moonui_fs_fread(void *buf, long long size, long long nmemb, FILE *f) {
+  return (int64_t)fread(buf, (size_t)size, (size_t)nmemb, f);
 }
 
 int moonui_fs_remove(const char *path) {
@@ -212,6 +227,15 @@ int moonui_fs_long_path(const char *utf8, char *out, int out_cap) {
 
 FILE *moonui_fs_fopen(const char *path, const char *mode) {
   return fopen(path, mode);
+}
+
+int64_t moonui_fs_fwrite(const void *buf, long long size, long long nmemb,
+                         FILE *f) {
+  return (int64_t)fwrite(buf, (size_t)size, (size_t)nmemb, f);
+}
+
+int64_t moonui_fs_fread(void *buf, long long size, long long nmemb, FILE *f) {
+  return (int64_t)fread(buf, (size_t)size, (size_t)nmemb, f);
 }
 
 int moonui_fs_remove(const char *path) {

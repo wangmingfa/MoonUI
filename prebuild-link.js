@@ -60,6 +60,28 @@ const { spawnSync } = require("child_process")
 // `libgtk-4-dev`——Fedora 上它叫 `gtk4-devel`，照着抄一遍还是装不上。
 const linuxDeps = require("./scripts/linux-deps.js")
 
+// 新版 prebuild 契约（moon 弃用 stdin JSON 输入，2026-12-03 迁移）：构建信息
+// 走环境变量——MOON_MOD（模块配置文件路径）、MOON_BUILD_DIR（本脚本的
+// 可写产物目录）、MOON_BACKEND（native/llvm 时才跑钩子）；stdout JSON 仍是
+// 输出协议，诊断一律走 stderr（文件头注释里那条"往 stdout 吐 JSON"现在只对
+// 最后一行成立）。moon 不驱动时（`--fallback` 直接命令行跑）这些变量缺省，
+// 全部回落旧口径：cwd 即模块根、产物进 `_build`、按 process.platform 判宿主。
+const moonModPath = process.env.MOON_MOD || ""
+const moonBuildDir = process.env.MOON_BUILD_DIR || path.join("_build")
+const moonBackend = process.env.MOON_BACKEND || "native"
+
+// 模块名从 MOON_MOD 指的配置文件现读（`name = "..."` 行），不再硬编码——
+// 包名变了脚本不用跟着改。解析不到返回空串，由调用点显式红（T234 纪律）。
+function moduleName() {
+  try {
+    const text = fs.readFileSync(moonModPath || path.join("moon.mod"), "utf8")
+    const m = text.match(/^\s*name\s*=\s*"([^"]+)"/m)
+    return m ? m[1] : ""
+  } catch (e) {
+    return ""
+  }
+}
+
 /// 原生 Win32 后端（§51 的 Backend #2，Windows 半，T75）的链接参数：同一批
 /// 系统库（comctl32/uxtheme/ole32 是 trackbar/DPI 主题/文件面板那批要的）——
 /// 直写 Win32 的 adapter 只用控件和 GDI 那档。开头那个 `-link` 在 `T71`②
@@ -418,7 +440,7 @@ function windowsToolchain() {
 /// touch `.mbt` 不重编）；`moon clean` 清掉
 /// _build 也无妨，下一次构建自动补。
 function compileAdapter(osName) {
-  const outDir = path.join("_build", "prebuild")
+  const outDir = path.join(moonBuildDir, "prebuild")
   fs.mkdirSync(outDir, { recursive: true })
   const moonInclude = path.join(os.homedir(), ".moon", "include")
   if (osName === "macos") {
@@ -728,10 +750,12 @@ const linkConfigs = []
 const osName = hostOS()
 
 // `T234` 第四刀 · 守卫②：仓库根。路径都相对 cwd，缺件时先点名，别让链接期的
-// "缺符号"成为最终症状（与 test-local.sh 的 REPO 守卫同一口径）。
+// "缺符号"成为最终症状（与 test-local.sh 的 REPO 守卫同一口径）。新版契约下
+// moon 把模块配置路径放进 MOON_MOD——它缺席（--fallback）时回落 cwd 的 moon.mod。
 {
+  const modPath = moonModPath || path.join("moon.mod")
   const needed = [
-    "moon.mod",
+    modPath,
     path.join("backends", "native-common", "adapter.h"),
   ]
   const missing = needed.filter((p) => !fs.existsSync(p))
@@ -742,6 +766,13 @@ const osName = hostOS()
     )
     process.exit(1)
   }
+}
+
+// 新版契约：构建信息带 backend。文档口径是钩子只在 native / llvm 后端跑——
+// 显式跳过其它后端，免得哪天钩子在 wasm/js 构建里也被触发。
+if (moonBackend !== "native" && moonBackend !== "llvm") {
+  console.log(JSON.stringify({ link_configs: [] }))
+  process.exit(0)
 }
 
 // 生成物一致性（2026-11-23，T355 取证续）：`adapter_native_gtk.c` 由
@@ -799,8 +830,17 @@ if (osName === "macos" || osName === "windows" || osName === "linux") {
       // scripts/linux-gc-sections-check.sh）。
       flags = [flags, "-lm", "-Wl,--gc-sections"].filter(Boolean).join(" ")
     }
+    // 包名从 MOON_MOD 指的配置文件现读（新版契约），解析不到显式红——
+    // 静默输出一个错包名的 link_configs，会把"配置没挂上"拖到链接期才现形。
+    const pkgName = moduleName()
+    if (!pkgName) {
+      process.stderr.write(
+        "[prebuild] 从 " + (moonModPath || "moon.mod") + " 解析不出模块名（应为 name = \"...\"）。\n",
+      )
+      process.exit(1)
+    }
     linkConfigs.push({
-      package: "wangmingfa/MoonUI/backends/native-common",
+      package: pkgName + "/backends/native-common",
       // 顺序是**契约**，不是风格：adapter 静态库必须排在它依赖的系统库之前。
       // GNU ld 单遍扫描，`-lgtk-4` 若排在 adapter 前面，扫描到它时还没有任何
       // 未定义符号指向它，它的符号就不进解析表（Ubuntu 默认还带 --as-needed，

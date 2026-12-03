@@ -31,7 +31,7 @@ extern "c" fn c_fwrite(
   size : Int64,
   nmemb : Int64,
   f : Int64,
-) -> Int64 = "fwrite"
+) -> Int64 = "moonui_fs_fwrite"
 
 ///|
 #borrow(buf)
@@ -40,7 +40,7 @@ extern "c" fn c_fread(
   size : Int64,
   nmemb : Int64,
   f : Int64,
-) -> Int64 = "fread"
+) -> Int64 = "moonui_fs_fread"
 
 ///|
 /// whence 的 `SEEK_END`（stdio.h 里就是 2，直接写数值——不为一个常量拉头文件）。
