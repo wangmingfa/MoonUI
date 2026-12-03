@@ -77,8 +77,8 @@ macOS 走 ScreenCaptureKit，Windows 走 BitBlt + GDI+，Linux 只做 Wayland
   校验回环。
 - 录屏：`⌘R` / Ctrl+R 起停（裸 `R` 是矩形工具，故走修饰键）。录制中状态栏
   按秒计时（放大镜自动收起），停止时按当前选区裁剪，默认编码成 **MP4**
-  （`MoonShot_rec_<时间戳>.mp4`，MJPEG：ffmpeg / VLC 可解；QuickTime 兼容
-  待验）；设置面板"录制格式"一行可切成 GIF（`.gif`）。macOS 上覆盖窗从抓
+  （`MoonShot_rec_<时间戳>.mp4`，MJPEG：ffmpeg / VLC 可解，macOS 访达缩略图
+  与空格预览也已验证）；设置面板"录制格式"一行可切成 GIF（`.gif`）。macOS 上覆盖窗从抓
   屏内容里排除；Windows / Linux 的帧里会有覆盖窗自己（抓屏没有"排除自窗"
   这一档）。
 - 设置面板：`,` 开关（保存目录、默认颜色、默认线宽、主题），与主设置页同源，
@@ -112,6 +112,8 @@ macOS 首次抓屏系统会要「屏幕录制」授权，授权记在启动它�
 | `MOON_SHOT_SNAP_DIR=<目录>` | 离屏重绘成 PNG（锁屏也能取证） |
 | `MOON_SHOT_FORCE_NO_CAPTURE=1` | 强制「抓屏失败」态 |
 | `MOON_SHOT_RECORD_OUT=<gif>` | 藏窗后连续帧写 GIF（配合 `MOON_SHOT_RECORD_FRAMES` / `MOON_SHOT_RECORD_INTERVAL`，可再加 `MOON_SHOT_RECORD_APNG`） |
+| `MOON_SHOT_JPEG_OUT=<路径>` | 合成 256×256 图编码成单张 JPEG 落盘（不开窗，ffmpeg 取证） |
+| `MOON_SHOT_MP4_OUT=<路径>` | 合成 8 帧编码成 MP4（MJPEG）落盘（不开窗，ffmpeg / AVFoundation 取证） |
 
 脚本链（上面任一探针、`SNAP_DIR`、`DEMO_PIN*`、`RECORD_OUT`、`TRAY_CLICK` 等）
 会跳过托盘安装并在完成后退回主页面自动退出，方便 CI；正常启动则常驻托盘。

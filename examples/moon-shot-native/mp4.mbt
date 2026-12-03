@@ -4,8 +4,10 @@
 /// 为什么是 MJPEG 而不是 H.264：H.264 编码器超出纯 MoonBit 的量级（与
 /// WebP/VP8 同一条边界），而基线 JPEG 是现成的（`jpeg.mbt`）。MJPEG 体积
 /// 比 H.264 大、帧间不压缩，但远小于 GIF 且不丢色彩。兼容性口径：
-/// ffmpeg / ffprobe / VLC 可解；macOS QuickTime 是否认 MP4 容器里的 MJPEG
-/// 待真机验（如实边界，判据走 ffprobe 结构取证）。
+/// ffmpeg / ffprobe / VLC 可解；macOS 的 AVFoundation（访达缩略图、空格
+/// 预览、QuickTime）也能打开并解码——前提是容器字段按规范写全（`tkhd`
+/// 的启用标志、`vmhd` 的 12 字节载荷、`dinf → dref → url` 三层嵌套，
+/// 缺一项 Apple 侧就整条 trak 拒绝，2026-12-03 真机回归）。
 ///
 /// 结构：`ftyp + mdat + moov`。样本表一条等差（stts 一项、stsc 一项
 /// "一个 chunk 装全部样本"、stco 一条指向 mdat 载荷起点），全部大端。
@@ -175,23 +177,26 @@ pub fn mp4_encode_mjpeg(
     stbl.push(b)
   }
   // ---- minf：vmhd + dinf + stbl。 ----
+  // vmhd 固定 12 字节载荷（version/flags + graphicsmode + opcolor×3）。
+  // 多写两字节会让整个 trak 被 AVFoundation 拒绝（真机访达无缩略图 /
+  // 空格无法预览的根源之一，2026-12-03）。
   let vmhd : Array[Byte] = []
-  mp4_u32(vmhd, 0)
+  mp4_u32(vmhd, 1) // version 0 + flags 1（vmhd 规范要求 flags=1）
   mp4_u16(vmhd, 0) // graphicsmode
-  mp4_u16(vmhd, 0) // opcolor
-  mp4_u16(vmhd, 0)
-  mp4_u16(vmhd, 0)
-  mp4_u16(vmhd, 0)
+  mp4_u16(vmhd, 0) // opcolor[0]
+  mp4_u16(vmhd, 0) // opcolor[1]
+  mp4_u16(vmhd, 0) // opcolor[2]
+  // dinf → dref → url 三层嵌套：url 的 version/flags 单字段写 1（自包含，
+  // 无 location 串）。缺 dref 层或把 flags 写成独立字段都会被 Apple 拒绝。
   let dref : Array[Byte] = []
-  mp4_u32(dref, 0)
+  mp4_u32(dref, 0) // version/flags
   mp4_u32(dref, 1) // entry_count
   let url : Array[Byte] = []
-  mp4_u32(url, 0)
-  mp4_u32(url, 1) // flags = 1（自包含）
+  mp4_u32(url, 1) // version 0 + flags 1（自包含）
   for b in mp4_box("url ", url) {
     dref.push(b)
   }
-  let dinf = mp4_box("dinf", dref)
+  let dinf = mp4_box("dinf", mp4_box("dref", dref))
   let minf : Array[Byte] = []
   for b in mp4_box("vmhd", vmhd) {
     minf.push(b)
@@ -234,7 +239,10 @@ pub fn mp4_encode_mjpeg(
   }
   // ---- trak：tkhd + mdia。 ----
   let tkhd : Array[Byte] = []
-  mp4_u32(tkhd, 0) // version/flags（track_enabled）
+  // version 0 + flags 7：track_enabled | in_movie | in_preview。flags=0 会让
+  // 轨道处于"禁用"态，AVFoundation 打不开整个 trak（访达无缩略图 / 空格
+  // 不预览的直接根源，2026-12-03）。
+  mp4_u32(tkhd, 0x000007)
   mp4_u32(tkhd, 0) // creation
   mp4_u32(tkhd, 0) // modification
   mp4_u32(tkhd, 1) // track_id

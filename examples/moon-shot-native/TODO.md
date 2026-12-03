@@ -1008,6 +1008,24 @@ X11 明确不做，诚实缺席）。
   高频的量化预期）。`moon test examples/moon-shot-native` 170/170。
   **仍待真机复录一次**：用户重录 → `ffprobe -count_frames` +
   `ffmpeg -f null -` 全帧无错。
+  **真机回归：访达无缩略图 / 空格不预览**（2026-12-03）：码流修好后
+  `ffmpeg` 全帧无错，但录出的 MP4 在访达里没有缩略图、空格也不出画面。
+  用 AVFoundation（访达与 Quick Look 的同一套）探针复现：`videoTracks=0`、
+  `Cannot Open`（-11869 / 底层 -12430）——不是编解码边界，是 **MP4 容器
+  字段不合规**，Apple 的解析器整条 trak 拒收（ffmpeg 宽容，故此前判据
+  没暴露）。三处根因（用"把我们的 box 逐个嫁接进 ffmpeg 生成的可用文件"
+  二分定位）：①`tkhd` version/flags 写成 0（轨道禁用态）→ 应为 `7`
+  （track_enabled | in_movie | in_preview），这是"能枚举但 playable=false"
+  的直接原因；②`vmhd` 多写 2 个 u16（box 22 字节，规范是 20：version/flags
+  + graphicsmode + opcolor×3），这一项会让轨道直接消失；③`dinf` 里漏了
+  `dref` 层、`url ` 的 version/flags 被写成两个独立 u32（多 4 字节）。
+  修完后新增 `MOON_SHOT_MP4_OUT` 探针（8 帧合成 → MP4 落盘），**取证**：
+  探针 MP4 → `ffmpeg -v error -i … -f null -` 零错误；AVFoundation
+  `videoTracks=1, playable=true, THUMB_OK 256x256`；`qlmanage -t` 实际
+  产出缩略图（访达/空格同一条链）。`mp4_wbtest.mbt` 新增结构守卫（tkhd
+  标志=7、vmhd size=20 且 flags=1、dinf=36/dref=28/url=12 且 flags=1）。
+  `moon test examples/moon-shot-native` 171/171。**旧文件不回溯**：修复前
+  录出的 MP4 仍是坏容器，需重录。
 - [ ] **快捷键可配置 + 冲突检测**（`T465`，2026-12-01 记）
   设置面板（`T442`）只有颜色/线宽/主题/保存目录；`tool_by_key` 与全局热键
   都是写死的表。补法：把"键 → 动作"抽成 `KeyMap`（默认表 + 存档覆盖），

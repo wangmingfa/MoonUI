@@ -71,6 +71,35 @@ test "moon-shot MP4：顶层结构、mdat 载荷与样本表" {
 }
 
 ///|
+test "moon-shot MP4：tkhd 启用标志、vmhd 尺寸、dinf/dref/url 嵌套" {
+  // 真机回归（2026-12-03）：访达无缩略图、空格不能预览。ffmpeg 能解但
+  // AVFoundation 报 "Cannot Open"（0 条视频轨）。三处修复的守卫：
+  // ①tkhd flags=0（轨道禁用）→ 7；②vmhd 多写 2 字节（22 字节 box）→ 20；
+  // ③dinf 里缺 dref 层、url 的 version/flags 写成独立字段。
+  let f : Array[Byte] = [1, 2, 3]
+  let mp4 = mp4_encode_mjpeg(8, 8, [Bytes::from_array(f)], 250)
+  let total = mp4.length()
+  let tkhd_at = mp4_test_find(mp4, "tkhd", 0, total)
+  assert_true(tkhd_at >= 0)
+  // fourcc 位置 = box 头 + 4；version/flags 在 fourcc 之后 4 字节。
+  assert_eq(mp4_test_u32(mp4, tkhd_at + 4) & 0xFFFFFF, 7)
+  let vmhd_at = mp4_test_find(mp4, "vmhd", 0, total)
+  assert_true(vmhd_at >= 0)
+  assert_eq(mp4_test_u32(mp4, vmhd_at - 4), 20) // box 总长（含 8 字节头）
+  assert_eq(mp4_test_u32(mp4, vmhd_at + 4) & 0xFFFFFF, 1)
+  let dinf_at = mp4_test_find(mp4, "dinf", 0, total)
+  assert_true(dinf_at >= 0)
+  assert_eq(mp4_test_u32(mp4, dinf_at - 4), 36) // 8 + dref(28)
+  let dref_at = mp4_test_find(mp4, "dref", dinf_at, total)
+  assert_true(dref_at > dinf_at)
+  assert_eq(mp4_test_u32(mp4, dref_at - 4), 28) // 8 + 8 + url(12)
+  let url_at = mp4_test_find(mp4, "url ", dref_at, total)
+  assert_true(url_at > dref_at)
+  assert_eq(mp4_test_u32(mp4, url_at - 4), 12)
+  assert_eq(mp4_test_u32(mp4, url_at + 4), 1) // 自包含
+}
+
+///|
 test "moon-shot MP4：坏输入返回空包" {
   let f : Array[Byte] = [1, 2, 3]
   assert_true(mp4_encode_mjpeg(0, 8, [Bytes::from_array(f)], 250).length() == 0)

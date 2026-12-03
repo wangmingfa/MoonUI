@@ -1903,6 +1903,45 @@ fn rec_path(ext : String) -> String {
 }
 
 ///|
+/// 取证用合成图（`T464`）：上 1/3 渐变、中 1/3 竖条纹、下 1/3 伪噪声，分别
+/// 覆盖 EOB 满打满算、高频 AC、随机游程。`phase` 给整图叠一档亮度差，多帧
+/// 取样（MP4 探针）用。
+fn jpeg_probe_rgba(w : Int32, h : Int32, phase : Int32) -> Array[Byte] {
+  let rgba : Array[Byte] = []
+  let mut py = 0
+  while py < h {
+    let mut px = 0
+    while px < w {
+      let v0 = if py < h / 3 {
+        (px + py) % 256
+      } else if py < 2 * h / 3 {
+        if px / 2 % 2 == 0 {
+          30
+        } else {
+          220
+        }
+      } else {
+        (px * 7 + py * 13 + px * py % 31) % 256
+      }
+      let mut v = v0 + phase
+      if v < 0 {
+        v = 0
+      }
+      if v > 255 {
+        v = 255
+      }
+      rgba.push(v.to_byte())
+      rgba.push((v / 2).to_byte())
+      rgba.push((255 - v).to_byte())
+      rgba.push(255)
+      px = px + 1
+    }
+    py = py + 1
+  }
+  rgba
+}
+
+///|
 fn main raise {
   // 进程形态（`T469` 补修⑧）：托盘常驻、两页都不要 Dock 图标，所以"不要
   // Dock"要在 init 之前说——init 一步选 Accessory，不存在"先亮图标、再播
@@ -2128,30 +2167,7 @@ fn main raise {
     Some(path) => {
       let w = 256
       let h = 256
-      let rgba : Array[Byte] = []
-      let mut py = 0
-      while py < h {
-        let mut px = 0
-        while px < w {
-          let v = if py < h / 3 {
-            (px + py) % 256
-          } else if py < 2 * h / 3 {
-            if px / 2 % 2 == 0 {
-              30
-            } else {
-              220
-            }
-          } else {
-            (px * 7 + py * 13 + px * py % 31) % 256
-          }
-          rgba.push(v.to_byte())
-          rgba.push((v / 2).to_byte())
-          rgba.push((255 - v).to_byte())
-          rgba.push(255)
-          px = px + 1
-        }
-        py = py + 1
-      }
+      let rgba = jpeg_probe_rgba(w, h, 0)
       let jpg = jpeg_encode_rgba(w, h, Bytes::from_array(rgba))
       if jpg.length() > 0 {
         @moonui.Fs::write_bytes_atomic(path, jpg) catch {
@@ -2162,6 +2178,34 @@ fn main raise {
         )
       } else {
         println("JPEG 编码失败")
+      }
+    }
+    None => ()
+  }
+  // 取证开关（`T464`）：`MOON_SHOT_MP4_OUT=<path>` 把 8 帧合成图编码成 MP4
+  // （MJPEG）落盘，不开窗。外部取证：ffmpeg 全帧解码零错误 + AVFoundation
+  // （访达缩略图 / 空格预览同一套）能出图——后者是容器字段的严格性判官。
+  match @env.get_env_var("MOON_SHOT_MP4_OUT") {
+    Some(path) => {
+      let w = 256
+      let h = 256
+      let frames : Array[Bytes] = []
+      let mut f = 0
+      while f < 8 {
+        let rgba = jpeg_probe_rgba(w, h, f * 6)
+        frames.push(jpeg_encode_rgba(w, h, Bytes::from_array(rgba)))
+        f = f + 1
+      }
+      let mp4 = mp4_encode_mjpeg(w, h, frames, 250)
+      if mp4.length() > 0 {
+        @moonui.Fs::write_bytes_atomic(path, mp4) catch {
+          _ => println("MP4 写盘失败：\{path}")
+        }
+        println(
+          "MP4 frames=\{frames.length()} size=\{w}x\{h} bytes=\{mp4.length()} path=\{path}",
+        )
+      } else {
+        println("MP4 编码失败")
       }
     }
     None => ()
@@ -2339,6 +2383,7 @@ fn main raise {
     @env.get_env_var("MOON_SHOT_TRAY_CLICK") is Some(_) ||
     @env.get_env_var("MOON_SHOT_RECORD_OUT") is Some(_) ||
     @env.get_env_var("MOON_SHOT_JPEG_OUT") is Some(_) ||
+    @env.get_env_var("MOON_SHOT_MP4_OUT") is Some(_) ||
     @env.get_env_var("MOON_SHOT_DEMO_OPEN") is Some(_) ||
     @env.get_env_var("MOON_SHOT_DEMO_REGION") is Some(_) ||
     @env.get_env_var("MOON_SHOT_DEMO_CURSOR") is Some(_) ||
