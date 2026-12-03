@@ -88,6 +88,45 @@ pub fn crop_rgba(
 }
 
 ///|
+/// 2×2 盒式平均降采样（`T464`）：Retina 上抓到的帧是物理像素，整屏录屏
+/// 按逻辑分辨率落盘——体积约为原来的 1/4，编码也快约 4 倍。奇数边用最后
+/// 一行/列补齐。坏输入返回空包。
+pub fn downscale_rgba2x(rgba : Bytes, w : Int32, h : Int32) -> Bytes {
+  if w <= 0 || h <= 0 || rgba.length() < w * h * 4 {
+    return b""
+  }
+  let ow = (w + 1) / 2
+  let oh = (h + 1) / 2
+  let out : Array[Byte] = []
+  let mut oy = 0
+  while oy < oh {
+    let sy0 = oy * 2
+    let sy1 = if sy0 + 1 < h { sy0 + 1 } else { h - 1 }
+    let mut ox = 0
+    while ox < ow {
+      let sx0 = ox * 2
+      let sx1 = if sx0 + 1 < w { sx0 + 1 } else { w - 1 }
+      let a = (sy0 * w + sx0) * 4
+      let b = (sy0 * w + sx1) * 4
+      let c = (sy1 * w + sx0) * 4
+      let d = (sy1 * w + sx1) * 4
+      let mut k = 0
+      while k < 4 {
+        let sum = rgba[a + k].to_int() +
+          rgba[b + k].to_int() +
+          rgba[c + k].to_int() +
+          rgba[d + k].to_int()
+        out.push((sum / 4).to_byte())
+        k = k + 1
+      }
+      ox = ox + 1
+    }
+    oy = oy + 1
+  }
+  Bytes::from_array(out)
+}
+
+///|
 /// 状态栏的录制计时文案：秒 → `m:ss`。上限只有显示层面的——录到 999 分钟
 /// 也只是字符串长一点，不截断。负值（时钟回拨）按 0 计。
 pub fn rec_label(elapsed_ms : Int32) -> String {

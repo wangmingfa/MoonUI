@@ -4096,6 +4096,9 @@ fn main raise {
   let mut enc_cw = 0
   let mut enc_ch = 0
   let mut enc_delay = 1
+  // 录屏降采样倍数：Retina 整屏（宽 ≥1920 物理像素）按逻辑分辨率落盘，
+  // 体积约 1/4、编码快约 4 倍；小区块保持原分辨率。
+  let mut enc_ds = 1
   let _ = app.post_animation(rec_ticker, 50, fn(
     _f,
   ) -> Bool raise @moonui.UiError {
@@ -4151,6 +4154,13 @@ fn main raise {
               // （容器只负责封装）。
               let payload = if shot.rec_format == "gif" {
                 c
+              } else if enc_ds > 1 {
+                let d = downscale_rgba2x(c, enc_cw, enc_ch)
+                jpeg_encode_rgba(
+                  (enc_cw + 1) / enc_ds,
+                  (enc_ch + 1) / enc_ds,
+                  d,
+                )
               } else {
                 jpeg_encode_rgba(enc_cw, enc_ch, c)
               }
@@ -4173,17 +4183,29 @@ fn main raise {
             b""
           }
         } else {
-          mp4_encode_mjpeg(enc_cw, enc_ch, enc_rgba, enc_delay * 10)
+          let ow = (enc_cw + enc_ds - 1) / enc_ds
+          let oh = (enc_ch + enc_ds - 1) / enc_ds
+          mp4_encode_mjpeg(ow, oh, enc_rgba, enc_delay * 10)
         }
         let ext = if shot.rec_format == "gif" { "gif" } else { "mp4" }
+        let out_w = if ext == "mp4" {
+          (enc_cw + enc_ds - 1) / enc_ds
+        } else {
+          enc_cw
+        }
+        let out_h = if ext == "mp4" {
+          (enc_ch + enc_ds - 1) / enc_ds
+        } else {
+          enc_ch
+        }
         if encoded.length() > 0 {
           let path = rec_path(ext)
           @moonui.Fs::write_bytes_atomic(path, encoded) catch {
             _ => println("REC 写盘失败：\{path}")
           }
-          shot.status = "录制已保存：\{enc_rgba.length()} 帧 \{enc_cw}×\{enc_ch} → \{path}"
+          shot.status = "录制已保存：\{enc_rgba.length()} 帧 \{out_w}×\{out_h} → \{path}"
           println(
-            "REC saved fmt=\{ext} frames=\{enc_rgba.length()} size=\{enc_cw}×\{enc_ch} path=\{path}",
+            "REC saved fmt=\{ext} frames=\{enc_rgba.length()} size=\{out_w}×\{out_h} path=\{path}",
           )
         } else {
           shot.status = "录制失败：没有可编码的帧"
@@ -4243,6 +4265,7 @@ fn main raise {
     enc_cw = cw
     enc_ch = ch
     enc_delay = if s.interval / 10 < 1 { 1 } else { s.interval / 10 }
+    enc_ds = if shot.scale >= 1.5 && cw >= 1920 { 2 } else { 1 }
     enc_rgba.clear()
     rec_enc = Some(s)
     shot.status = "编码中 0/\{s.frames.length()} 帧…"

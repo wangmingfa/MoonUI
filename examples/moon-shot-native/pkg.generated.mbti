@@ -82,6 +82,8 @@ pub fn display_px_wide(@native-common.DisplayInfo) -> Int32
 
 pub fn distribute_annots(Array[Annot], Int32) -> Array[Annot]
 
+pub fn downscale_rgba2x(Bytes, Int32, Int32) -> Bytes
+
 pub fn draw_main_window(@moonui.DrawList, @moonui.PaintEnv, Theme, String, Int32, Int32, String) -> Unit
 
 pub fn ease_out_cubic(Double) -> Double

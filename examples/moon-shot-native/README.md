@@ -80,7 +80,8 @@ macOS 走 ScreenCaptureKit，Windows 走 BitBlt + GDI+，Linux 只做 Wayland
   （`MoonShot_rec_<时间戳>.mp4`，MJPEG：ffmpeg / VLC 可解，macOS 访达缩略图
   与空格预览也已验证）；设置面板"录制格式"一行可切成 GIF（`.gif`）。macOS 上覆盖窗从抓
   屏内容里排除；Windows / Linux 的帧里会有覆盖窗自己（抓屏没有"排除自窗"
-  这一档）。
+  这一档）。Retina 整屏（物理宽 ≥1920）按**逻辑分辨率**落盘，文件约为原来
+  的 1/4，编码也快约 4 倍（小选区保持原分辨率）。
 - 设置面板：`,` 开关（保存目录、默认颜色、默认线宽、主题），与主设置页同源，
   落盘到 `~/.moon-shot.conf`（`MOON_SHOT_SETTINGS` 可换路径）。
 
@@ -90,6 +91,13 @@ macOS 走 ScreenCaptureKit，Windows 走 BitBlt + GDI+，Linux 只做 Wayland
 
 ```sh
 moon run examples/moon-shot-native
+```
+
+**录屏建议用 release 构建**：JPEG 编码是纯 MoonBit 计算，debug 构建单帧
+（整屏）要数秒，release 下同代码快一个数量级：
+
+```sh
+moon run --release examples/moon-shot-native
 ```
 
 macOS 首次抓屏系统会要「屏幕录制」授权，授权记在启动它的 App 上（从终端跑就

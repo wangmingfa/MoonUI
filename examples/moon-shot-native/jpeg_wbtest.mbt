@@ -10,7 +10,9 @@ test "moon-shot JPEG：FDCT 常数块 → 只剩 DC，F00 = 8c" {
     f[i] = 12.0
     i = i + 1
   }
-  let out = jpeg_fdct(f)
+  let tmp : Array[Double] = Array::make(64, 0.0)
+  let out : Array[Double] = Array::make(64, 0.0)
+  jpeg_fdct_into(f, tmp, out)
   // 电平已减 128 的常数块：F(0,0) = 8c，全部 AC = 0（浮点容差）。
   assert_true((out[0] - 96.0).abs() < 0.001)
   i = 1
@@ -119,31 +121,45 @@ test "moon-shot JPEG：ZRL/EOB 按符号值查表 + 长零游程回归" {
   // 标准码字真值（Annex K）：EOB 亮度 = "1010"、ZRL 亮度 = "11111111001"。
   // 修复前 ZRL 被当 vals 下标用（ac_codes[0xF0]，表长 162 → 越界 panic），
   // EOB 取到的是 vals[0]（符号 0x01）的码字——静默写坏码流。
-  let codes = jpeg_codes(jpeg_huff_ac_luma)
-  assert_eq(jpeg_sym_code(jpeg_huff_ac_luma, codes, 0x00), (0b1010, 4))
-  assert_eq(jpeg_sym_code(jpeg_huff_ac_luma, codes, 0xF0), (0b11111111001, 11))
+  let lut = jpeg_ac_lut(jpeg_huff_ac_luma, jpeg_codes(jpeg_huff_ac_luma))
+  assert_eq(lut[0x00], (0b1010, 4))
+  assert_eq(lut[0xF0], (0b11111111001, 11))
   // 色度表 EOB 首码 "00"。
-  assert_eq(
-    jpeg_sym_code(jpeg_huff_ac_chroma, jpeg_codes(jpeg_huff_ac_chroma), 0x00),
-    (0, 2),
-  )
+  let lutc = jpeg_ac_lut(jpeg_huff_ac_chroma, jpeg_codes(jpeg_huff_ac_chroma))
+  assert_eq(lutc[0x00], (0, 2))
   // 长零游程回归：系数除 zigzag 末位外全零 → 62 连零（3 次 ZRL）+ 尾系数
   //（符号 0xE4）。修复前在第一个 ZRL 处越界 panic。
   let bits = JpegBits::{ acc: 0, used: 0, out: [], }
   let coeffs : Array[Double] = Array::make(64, 0.0)
   coeffs[63] = 500.0
+  let zz : Array[Int32] = Array::make(64, 0)
   let pred = jpeg_block(
     bits,
-    jpeg_qtable(75, true),
+    jpeg_qrecip(jpeg_qtable(75, true)),
     jpeg_zigzag(),
     jpeg_codes(jpeg_huff_dc_luma),
-    jpeg_huff_ac_luma,
-    jpeg_codes(jpeg_huff_ac_luma),
+    jpeg_ac_lut(jpeg_huff_ac_luma, jpeg_codes(jpeg_huff_ac_luma)),
     coeffs,
+    zz,
     0,
   )
   assert_eq(pred, 0)
   assert_true(bits.out.length() > 0)
+}
+
+///|
+test "moon-shot JPEG：AC 符号直查表覆盖标准表全部符号" {
+  // 编码热路径用 256 项直查表替代逐符号线性扫描。逐项核对"表里有码"的
+  // 符号确实映射到非零长度码（表建漏会让该符号写成 0 位 → 解码器失步）。
+  for h in [jpeg_huff_ac_luma, jpeg_huff_ac_chroma] {
+    let lut = jpeg_ac_lut(h, jpeg_codes(h))
+    let mut k = 0
+    while k < h.vals.length() {
+      let (_, len) = lut[h.vals[k].to_int()]
+      assert_true(len > 0)
+      k = k + 1
+    }
+  }
 }
 
 ///|

@@ -3,6 +3,37 @@
 /// 这里只验"整屏 RGBA → 选区 RGBA"这一段。
 
 ///|
+test "T464 rec: downscale_rgba2x 2×2 盒式平均与奇数边补齐" {
+  // 4×4，每像素 (r,g,b,a)：用坐标编码，便于核对 2×2 平均。
+  let src : Array[Byte] = []
+  let mut y = 0
+  while y < 4 {
+    let mut x = 0
+    while x < 4 {
+      src.push((x * 40).to_byte())
+      src.push((y * 40).to_byte())
+      src.push(100)
+      src.push(255)
+      x = x + 1
+    }
+    y = y + 1
+  }
+  let got = downscale_rgba2x(Bytes::from_array(src), 4, 4)
+  assert_eq(got.length(), 2 * 2 * 4)
+  // 第一块是 (0,0)(1,0)(0,1)(1,1)：r = (0+40+0+40)/4 = 20，g 同理。
+  assert_eq(got[0].to_int(), 20)
+  assert_eq(got[1].to_int(), 20)
+  assert_eq(got[2].to_int(), 100)
+  assert_eq(got[3].to_int(), 255)
+  // 奇数尺寸：3×3 → 2×2，边缘像素重复采样不越界。
+  let odd : Array[Byte] = Array::make(3 * 3 * 4, 10)
+  let small = downscale_rgba2x(Bytes::from_array(odd), 3, 3)
+  assert_eq(small.length(), 2 * 2 * 4)
+  assert_true(downscale_rgba2x(b"", 3, 3).length() == 0)
+  assert_true(downscale_rgba2x(Bytes::from_array(odd), 0, 3).length() == 0)
+}
+
+///|
 test "T464 rec: crop_rgba 基本裁剪与逐字节读数" {
   // 2×2 红绿蓝黄（每像素 4 字节）：
   let px : Array[Byte] = [
