@@ -4403,31 +4403,56 @@ fn main raise {
               }
               let hpx = (p.x * shot.scale).to_int()
               let hpy = (p.y * shot.scale).to_int()
+              // 过渡进行中时 `shot.rect` 还是旧框（done 才落位），拿它比会
+              // 把"已经动画到新窗"误判成换窗、每 60ms 重启一次过渡。`T474`
+              // 顺手把口径统一成"当前去向"：有过渡看终点，没有看 `rect`。
+              let cur = match shot.anim {
+                Some(a) => a.to
+                None => shot.rect
+              }
+              let held = if shot.has_region && shot.auto {
+                Some(cur)
+              } else {
+                None
+              }
               match @native-common.hit_window(shot.windows, hpx, hpy) {
                 Some(wi) => {
-                  let next = Rect::new(
+                  let cand = Rect::new(
                     wi.x.to_double() / shot.scale,
                     wi.y.to_double() / shot.scale,
                     (wi.x + wi.w).to_double() / shot.scale,
                     (wi.y + wi.h).to_double() / shot.scale,
                   ).clamp_inside(lw, lh)
-                  // 换窗才起过渡（`T472`）：同一只窗每 60ms 重命中一次，重新
-                  // 起过渡会让它永远走不完；`rects_close` 放行亚像素抖动。
-                  // 从"没有选区"到"有选区"也走过渡——框从无到有的那一下同样
-                  // 需要个落点感，起点取零尺寸框会从屏幕左上角飞来，太远，
-                  // 所以这一跳直接就位。
-                  if !shot.has_region {
-                    shot.rect = next
-                  } else if !rects_close(shot.rect, next, 0.5) {
-                    start_rect_anim(next)
+                  // 粘住（`T474`）：光标还在当前框里就不换窗。重枚举的 z 序
+                  // 抖动会每隔几拍把"第一个包含点"翻成背后的大窗，框跟着跳
+                  // 就是用户报的闪烁；用户没把光标移出去，框就不该换。
+                  match hover_stick(held, cand, p.x, p.y) {
+                    Some(next) => {
+                      // 换窗才起过渡（`T472`）：同一只窗每 60ms 重命中一次，
+                      // 重新起过渡会让它永远走不完；`rects_close` 放行亚像素
+                      // 抖动。从"没有选区"到"有选区"直接就位，不从屏幕左上
+                      // 角飞来。
+                      if !shot.has_region {
+                        shot.rect = next
+                      } else if !rects_close(cur, next, 0.5) {
+                        start_rect_anim(next)
+                      }
+                      shot.has_region = true
+                      shot.auto = true
+                      // 状态栏跟着**接受了的**候选走：贴着旧框时不能把它改成
+                      // 背后那只窗的名字，那会让"框住的是设置窗、文案说终端"
+                      // 自相矛盾。
+                      shot.status = "窗口：\{wi.title}（Enter 保存 / 拖动手柄微调）"
+                      face.repaint()
+                    }
+                    None => ()
                   }
-                  shot.has_region = true
-                  shot.auto = true
-                  shot.status = "窗口：\{wi.title}（Enter 保存 / 拖动手柄微调）"
-                  face.repaint()
                 }
                 None =>
-                  if shot.auto {
+                  if shot.auto &&
+                    // 未命中但光标还在框里 = 这一拍枚举掉了这只窗，不是用户
+                    // 移开（`T474`）。不撤，等下一拍重查回来。
+                    hover_release(Some(cur), p.x, p.y) {
                     // 光标移到没有窗口的地方：撤掉自动选区，回到"等待框选"。
                     // 过渡一并作废（`T472`）：留着它，画面会继续画一个已经
                     // 不存在的框。

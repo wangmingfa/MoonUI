@@ -157,6 +157,39 @@ pub fn rects_close(a : Rect, b : Rect, eps : Double) -> Bool {
 }
 
 ///|
+/// 悬停命中要**换不换窗**（`T474`）——便签给"粘住"这一条。
+///
+/// 背景：自动框选（`T436`/`T471`）每 60ms 用光标在 z 序列表里取第一个包含点
+/// 的窗，列表每 250ms 重枚举一次。光标停在一只压在大窗中间的子窗上时（典型：
+/// 自己的主设置窗压在终端窗里），重枚举的 z 序抖动会把"第一个包含点"结果换成
+/// 背后的大窗——录屏 12~15s 那段框每 0.3~0.5s（正是重枚举节奏）翻一次、每次
+/// 重启 100ms 过渡，肉眼就是疯狂闪。
+///
+/// 所以判据不看列表，只看**光标与当前框的关系**：光标还在当前框里就保持，
+/// 光标移出去才允许重新命中。用户没动光标，框就不该换。
+///
+/// `held` 是上一个自动框（`None` = 还没有）；返回该显示哪个框，`None` =
+/// 保持不动（本拍不动作）。
+pub fn hover_stick(held : Rect?, cand : Rect, x : Double, y : Double) -> Rect? {
+  match held {
+    None => Some(cand)
+    Some(h) => if h.contains(x, y) { None } else { Some(cand) }
+  }
+}
+
+///|
+/// 悬停未命中（`T474`）：光标仍在前一个自动框里时**不要**撤销选区。
+///
+/// 与 `hover_stick` 同一条理由（重枚举抖动会让某一拍找不到窗）：光标明明还
+/// 在框里，框却"消失再出现"，看起来同样是闪。返回 `true` = 应该撤掉。
+pub fn hover_release(held : Rect?, x : Double, y : Double) -> Bool {
+  match held {
+    None => true
+    Some(h) => !h.contains(x, y)
+  }
+}
+
+///|
 /// 半开半闭的口径（左边/上边算在内）。判据里别拿"刚好落在右边上"当内部：
 /// 右边同时是调整热区，语义上属于边。
 pub fn Rect::contains(self : Rect, x : Double, y : Double) -> Bool {

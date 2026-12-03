@@ -900,3 +900,46 @@ test "moon-shot 几何：过渡按时间走到终点并精确落位" {
   assert_true(instant.done(0))
   assert_true(rects_close(instant.at(0), to, 0.001))
 }
+
+///|
+/// 悬停粘住（`T474`）：光标还在当前框里就**不许**换窗，移出去才换。
+///
+/// 负控制：把 `hover_stick` 的"在框内"分支改成直接 `Some(cand)`，下面的
+/// `shrink is None` 立刻变红——这正是修闪烁前每 60ms 都换框的行为。
+test "moon-shot 几何：悬停粘住当前框，光标出框才换窗" {
+  let big = Rect::new(0.0, 0.0, 1000.0, 800.0)
+  let small = Rect::new(400.0, 300.0, 600.0, 500.0)
+  // 还没有框：无论候选是什么都接受（第一拍就要出框）。
+  let fresh : Rect? = None
+  assert_true(
+    hover_stick(fresh, small, 500.0, 400.0) is Some(r) &&
+    rects_close(r, small, 0.0),
+  )
+  // 框已经贴着小的，光标在框内、列表却给出背后的大窗：保持，不换。
+  let held : Rect? = Some(small)
+  let stick = hover_stick(held, big, 500.0, 400.0)
+  assert_true(stick is None)
+  // 光标挪出小的，仍在大窗里：这时才允许换。
+  let moved = hover_stick(held, big, 900.0, 700.0)
+  assert_true(moved is Some(r) && rects_close(r, big, 0.0))
+  // 边界口径与 `Rect::contains` 一致：左边/上边算内部，右边算外部。
+  assert_true(hover_stick(held, big, small.x0, small.y0) is None)
+  assert_true(hover_stick(held, big, small.x1, 400.0) is Some(_))
+}
+
+///|
+/// 悬停未命中（`T474`）：光标还在框里时不许撤销，出框才撤。
+///
+/// 负控制：把 `hover_release` 恒返回 `true`，`keep == false` 那条立刻变红——
+/// 那就是"某一拍列表为空，框闪一下没"的旧行为。
+test "moon-shot 几何：悬停未命中时光标在框内不撤选区" {
+  let box = Rect::new(100.0, 100.0, 300.0, 200.0)
+  // 没有自动框：没有可撤的，直接放行。
+  assert_true(hover_release(None, 150.0, 150.0))
+  // 在框内：不撤。
+  assert_true(!hover_release(Some(box), 150.0, 150.0))
+  assert_true(!hover_release(Some(box), 100.0, 100.0))
+  // 出框：撤。
+  assert_true(hover_release(Some(box), 300.0, 150.0))
+  assert_true(hover_release(Some(box), 50.0, 150.0))
+}
