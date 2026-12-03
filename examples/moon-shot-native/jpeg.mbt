@@ -181,13 +181,13 @@ let jpeg_huff_ac_chroma : JpegHuff = JpegHuff::{
     0x34, 0xE1, 0x25, 0xF1, 0x17, 0x18, 0x19, 0x1A, 0x26, 0x27, 0x28, 0x29, 0x2A,
     0x35, 0x36, 0x37, 0x38, 0x39, 0x3A, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49,
     0x4A, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5A, 0x63, 0x64, 0x65, 0x66,
-    0x67, 0x68, 0x69, 0x6A, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7A, 0x83, 0x84,
-    0x85, 0x86, 0x87, 0x88, 0x89, 0x8A, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98,
-    0x99, 0x9A, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7, 0xA8, 0xA9, 0xAA, 0xB2, 0xB3,
-    0xB4, 0xB5, 0xB6, 0xB7, 0xB8, 0xB9, 0xBA, 0xC2, 0xC3, 0xC4, 0xC5, 0xC6, 0xC7,
-    0xC8, 0xC9, 0xCA, 0xD2, 0xD3, 0xD4, 0xD5, 0xD6, 0xD7, 0xD8, 0xD9, 0xDA, 0xE2,
-    0xE3, 0xE4, 0xE5, 0xE6, 0xE7, 0xE8, 0xE9, 0xEA, 0xF2, 0xF3, 0xF4, 0xF5, 0xF6,
-    0xF7, 0xF8, 0xF9, 0xFA,
+    0x67, 0x68, 0x69, 0x6A, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7A, 0x82,
+    0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8A, 0x92, 0x93, 0x94, 0x95, 0x96,
+    0x97, 0x98, 0x99, 0x9A, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7, 0xA8, 0xA9, 0xAA,
+    0xB2, 0xB3, 0xB4, 0xB5, 0xB6, 0xB7, 0xB8, 0xB9, 0xBA, 0xC2, 0xC3, 0xC4, 0xC5,
+    0xC6, 0xC7, 0xC8, 0xC9, 0xCA, 0xD2, 0xD3, 0xD4, 0xD5, 0xD6, 0xD7, 0xD8, 0xD9,
+    0xDA, 0xE2, 0xE3, 0xE4, 0xE5, 0xE6, 0xE7, 0xE8, 0xE9, 0xEA, 0xF2, 0xF3, 0xF4,
+    0xF5, 0xF6, 0xF7, 0xF8, 0xF9, 0xFA,
   ],
 }
 
@@ -200,16 +200,25 @@ struct JpegBits {
 }
 
 ///|
+/// 每发射一个字节后把 acc 掩到只剩 `used` 个有效低位——acc 是 Int32 累加器，
+/// 已发射的旧字节若不清掉，后续移位会把它们重新带回输出（真机录屏整条
+/// 码流 "huffman table decode error" 的根源，2026-12-03）。
+fn JpegBits::emit_byte(self : JpegBits) -> Unit {
+  let b = (self.acc >> (self.used - 8)) & 0xFF
+  self.out.push(b.to_byte())
+  if b == 0xFF {
+    self.out.push(0)
+  }
+  self.used = self.used - 8
+  self.acc = self.acc & ((1 << self.used) - 1)
+}
+
+///|
 fn JpegBits::put(self : JpegBits, code : Int32, len : Int32) -> Unit {
   self.acc = (self.acc << len) | (code & ((1 << len) - 1))
   self.used = self.used + len
   while self.used >= 8 {
-    let b = (self.acc >> (self.used - 8)) & 0xFF
-    self.out.push(b.to_byte())
-    if b == 0xFF {
-      self.out.push(0)
-    }
-    self.used = self.used - 8
+    self.emit_byte()
   }
 }
 
@@ -221,12 +230,7 @@ fn JpegBits::flush(self : JpegBits) -> Unit {
     self.used = self.used + pad
     // 衲齐后按字节出（不会再碰 8 的倍数，直接复用 put 的循环）。
     while self.used >= 8 {
-      let b = (self.acc >> (self.used - 8)) & 0xFF
-      self.out.push(b.to_byte())
-      if b == 0xFF {
-        self.out.push(0)
-      }
-      self.used = self.used - 8
+      self.emit_byte()
     }
   }
 }
@@ -286,7 +290,25 @@ fn jpeg_codes(h : JpegHuff) -> Array[(Int32, Int32)] {
 }
 
 ///|
-/// 编码一个 8×8 块（自然序系数已量化、zigzag 后），`dc_pred` 进出 DC 差值。
+/// 按符号值查规范化码字（ZRL 0xF0 / EOB 0x00 这类"值即语义"的入口）。
+/// 标准表的 vals 里这些符号各只出现一次。
+fn jpeg_sym_code(
+  h : JpegHuff,
+  codes : Array[(Int32, Int32)],
+  sym : Int32,
+) -> (Int32, Int32) {
+  let mut k = 0
+  while k < h.vals.length() {
+    if h.vals[k] == sym {
+      return codes[k]
+    }
+    k = k + 1
+  }
+  (0, 0)
+}
+
+///|
+/// 编码一个 8×8 块（自然序系数已量化、zigzag 后），`pred0` 进出 DC 差值。
 fn jpeg_block(
   bits : JpegBits,
   q : Array[Int32],
@@ -319,7 +341,10 @@ fn jpeg_block(
     let v = if diff < 0 { diff + (1 << nbits) - 1 } else { diff }
     bits.put(v, nbits)
   }
-  // AC：游程 + EOB + ZRL。
+  // AC：游程 + EOB + ZRL。ZRL / EOB 的码字按符号值查（0xF0 是符号值，
+  // 不能当 vals 下标用——那是录制时 OOB panic 的根源，还顺带让 EOB 一直
+  // 在用符号 0x01 的码字写坏码流）；(run, size) 组合同理，标准亮度/色度
+  // 表覆盖 size 1..10 的全部组合，8 位输入量化后不会越出这张表。
   let mut run = 0
   i = 1
   while i < 64 {
@@ -329,25 +354,13 @@ fn jpeg_block(
       i = i + 1
     } else {
       while run >= 16 {
-        let (zc, zl) = ac_codes[0xF0]
+        let (zc, zl) = jpeg_sym_code(ac, ac_codes, 0xF0)
         bits.put(zc, zl)
         run = run - 16
       }
       let nb = jpeg_cat(v)
-      let sym = (run << 4) | nb
-      let mut k = 0
-      let n_vals = ac.vals.length()
-      let mut found = false
-      while k < n_vals {
-        if ac.vals[k] == sym {
-          let (c, l) = ac_codes[k]
-          bits.put(c, l)
-          found = true
-          break
-        }
-        k = k + 1
-      }
-      let _ = found
+      let (c, l) = jpeg_sym_code(ac, ac_codes, (run << 4) | nb)
+      bits.put(c, l)
       let vbits = if v < 0 { v + (1 << nb) - 1 } else { v }
       bits.put(vbits, nb)
       run = 0
@@ -355,7 +368,7 @@ fn jpeg_block(
     }
   }
   if run > 0 {
-    let (ec, el) = ac_codes[0x00]
+    let (ec, el) = jpeg_sym_code(ac, ac_codes, 0x00)
     bits.put(ec, el)
   }
   pred
@@ -500,7 +513,9 @@ pub fn jpeg_encode_rgba(w : Int32, h : Int32, rgba : Bytes) -> Bytes {
       )
       bx = bx + 8
     }
-    by = by + 1
+    // 每块 8 像素：行步进是 +8——写成 +1 会多出 8 倍的块，解码器在真实
+    // 1024 个 MCU 之后失步（ffmpeg "huffman table decode error"）。
+    by = by + 8
   }
   bits.flush()
   // EOI

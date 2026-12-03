@@ -36,6 +36,23 @@ test "moon-shot JPEG：幅值类别与规范化码字" {
 }
 
 ///|
+test "moon-shot JPEG：四张 Huffman 表 bits 求和 = vals 长度" {
+  // 真机录屏整帧 "huffman table decode error" 的根源之一：色度 AC 表抄漏了
+  // 0x73 / 0x82 两个符号（vals 160 项 vs bits 求和 162），DHT 段自述 162
+  // 个符号却只带 160 字节，解码器建表即越界。这里对四张表统一守长度一致。
+  for
+    h in [
+      jpeg_huff_dc_luma, jpeg_huff_dc_chroma, jpeg_huff_ac_luma, jpeg_huff_ac_chroma,
+    ] {
+    let mut sum = 0
+    for b in h.bits {
+      sum = sum + b
+    }
+    assert_eq(sum, h.vals.length())
+  }
+}
+
+///|
 test "moon-shot JPEG：编码结构——SOI/EOI、SOF0 尺寸、四张 DHT" {
   let bff : Byte = 0xFF
   let bd8 : Byte = 0xD8
@@ -95,4 +112,60 @@ test "moon-shot JPEG：坏输入返回空包" {
   }
   assert_true(jpeg_encode_rgba(8, 8, Bytes::from_array(short)).length() == 0)
   assert_true(jpeg_encode_rgba(0, 8, b"").length() == 0)
+}
+
+///|
+test "moon-shot JPEG：ZRL/EOB 按符号值查表 + 长零游程回归" {
+  // 标准码字真值（Annex K）：EOB 亮度 = "1010"、ZRL 亮度 = "11111111001"。
+  // 修复前 ZRL 被当 vals 下标用（ac_codes[0xF0]，表长 162 → 越界 panic），
+  // EOB 取到的是 vals[0]（符号 0x01）的码字——静默写坏码流。
+  let codes = jpeg_codes(jpeg_huff_ac_luma)
+  assert_eq(jpeg_sym_code(jpeg_huff_ac_luma, codes, 0x00), (0b1010, 4))
+  assert_eq(jpeg_sym_code(jpeg_huff_ac_luma, codes, 0xF0), (0b11111111001, 11))
+  // 色度表 EOB 首码 "00"。
+  assert_eq(
+    jpeg_sym_code(jpeg_huff_ac_chroma, jpeg_codes(jpeg_huff_ac_chroma), 0x00),
+    (0, 2),
+  )
+  // 长零游程回归：系数除 zigzag 末位外全零 → 62 连零（3 次 ZRL）+ 尾系数
+  //（符号 0xE4）。修复前在第一个 ZRL 处越界 panic。
+  let bits = JpegBits::{ acc: 0, used: 0, out: [], }
+  let coeffs : Array[Double] = Array::make(64, 0.0)
+  coeffs[63] = 500.0
+  let pred = jpeg_block(
+    bits,
+    jpeg_qtable(75, true),
+    jpeg_zigzag(),
+    jpeg_codes(jpeg_huff_dc_luma),
+    jpeg_huff_ac_luma,
+    jpeg_codes(jpeg_huff_ac_luma),
+    coeffs,
+    0,
+  )
+  assert_eq(pred, 0)
+  assert_true(bits.out.length() > 0)
+}
+
+///|
+test "moon-shot JPEG：位流跨 put 的字节序、0xFF 填充与 flush 衲位" {
+  let ba3 : Byte = 0xA3
+  let bff : Byte = 0xFF
+  let bbf : Byte = 0xBF
+  let bits = JpegBits::{ acc: 0, used: 0, out: [], }
+  bits.put(0b1010, 4)
+  bits.put(0b0011, 4)
+  // 两个 4 位码拼一字节：10100011 = 0xA3。
+  assert_eq(bits.out.length(), 1)
+  assert_eq(bits.out[0], ba3)
+  // 跨 put 的半字节拼接 + 0xFF 后垫 0x00。
+  bits.put(0xFF, 8)
+  assert_eq(bits.out.length(), 3)
+  assert_eq(bits.out[1], bff)
+  let b00 : Byte = 0
+  assert_eq(bits.out[2], b00)
+  // 残余 3 位经 flush 衲位（低位垫 1）：101 + 11111 = 10111111 = 0xBF。
+  bits.put(0b101, 3)
+  bits.flush()
+  assert_eq(bits.out.length(), 4)
+  assert_eq(bits.out[3], bbf)
 }

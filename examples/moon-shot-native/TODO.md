@@ -981,6 +981,33 @@ X11 明确不做，诚实缺席）。
   ffmpeg / ffprobe / VLC 可解 MJPEG-in-MP4（真机 ffprobe 取证待跑一次）；
   macOS QuickTime 兼容性未知；MP4 每帧 JPEG 在逐帧拍里多一道压缩，编码
   中进度比 GIF 慢一点。
+  **真机回归：录屏停止时 panic**（2026-12-03）：`jpeg_block` 的 ZRL/EOB
+  码字按 `ac_codes[0xF0]`/`ac_codes[0x00]` 取——把**符号值**当 vals 下标
+  用，表长 162，0xF0 越界必炸（长零游程 ≥16 后跟非零系数就进这个分支，
+  真实屏幕画面必现）；EOB 的 0x00 下标不越界但取到的是符号 0x01 的码字，
+  静默写坏码流。统一改 `jpeg_sym_code` 按符号值查。**为什么 wbtest 没拦住**：
+  全零 AC 的块走的是"run 累计到 63 → 单个 EOB"分支，不进 ZRL 循环——判据
+  的纯均匀图反而绕开了雷区。补判据 1 条：标准 ZRL/EOB 码字真值
+  （亮度 EOB="1010"、ZRL="11111111001"）+ 62 连零 + 尾系数的回归块。
+  `moon test examples/moon-shot-native` 168/168。
+  **真机回归：MP4 解码失败——两处根因**（2026-12-03）：修完 ZRL/EOB 后
+  `ffmpeg` 依旧每帧报 "huffman table decode error"（探针
+  `MOON_SHOT_JPEG_OUT` 生成的独立 JPEG 同样报错，排除容器因素）。
+  ①`jpeg_encode_rgba` 的块行循环写成 `by = by + 1`（应为 `+ 8`）：整帧
+  多写 8 倍的块（256×256 写 8192 块而非 1024），解码器在真实 1024 个 MCU
+  之后失步——python 独立熵解码器（用文件自带 DHT）正好在 2726 个 MCU
+  处失败（2726 ≈ 8192/3）。②改完仍报错，独立解码器建表阶段就 `IndexError`：
+  `jpeg_huff_ac_chroma.vals` 只有 160 项，而 `bits` 求和是 162——抄表漏了
+  `0x73` / `0x82` 两个符号，DHT 段自述 162 个符号却只带 160 字节。
+  修：补两值 + `jpeg_wbtest.mbt` 新增"四张表 bits 求和 = vals 长度"守卫
+  （这类抄错 `bits` 与 `vals` 能自洽、只有解码器能发现）。**取证**（外部
+  解码器，T445 纪律）：探针 256×256 →
+  `ffmpeg -v error -i /tmp/moonshot_probe.jpg -f null -` **零错误退出**；
+  独立解码器 `MCUs=1024/1024`；ffmpeg 解码回 rgb24 与合成源逐字节比对，
+  平均绝对误差 5.44（最大 112，全部落在下 1/3 伪噪声带，符合 q75 对随机
+  高频的量化预期）。`moon test examples/moon-shot-native` 170/170。
+  **仍待真机复录一次**：用户重录 → `ffprobe -count_frames` +
+  `ffmpeg -f null -` 全帧无错。
 - [ ] **快捷键可配置 + 冲突检测**（`T465`，2026-12-01 记）
   设置面板（`T442`）只有颜色/线宽/主题/保存目录；`tool_by_key` 与全局热键
   都是写死的表。补法：把"键 → 动作"抽成 `KeyMap`（默认表 + 存档覆盖），

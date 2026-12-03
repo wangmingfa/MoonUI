@@ -2121,6 +2121,51 @@ fn main raise {
     }
     None => ()
   }
+  // 取证开关（`T464`）：`MOON_SHOT_JPEG_OUT=<path>` 把一张合成 RGBA 编成
+  // JPEG 落盘（不开窗）。内容故意三段：均匀块（EOB 满打满算）、竖条纹
+  // （高频 AC）、伪噪声（随机游程）——ffmpeg 解码取证走这份文件。
+  match @env.get_env_var("MOON_SHOT_JPEG_OUT") {
+    Some(path) => {
+      let w = 256
+      let h = 256
+      let rgba : Array[Byte] = []
+      let mut py = 0
+      while py < h {
+        let mut px = 0
+        while px < w {
+          let v = if py < h / 3 {
+            (px + py) % 256
+          } else if py < 2 * h / 3 {
+            if px / 2 % 2 == 0 {
+              30
+            } else {
+              220
+            }
+          } else {
+            (px * 7 + py * 13 + px * py % 31) % 256
+          }
+          rgba.push(v.to_byte())
+          rgba.push((v / 2).to_byte())
+          rgba.push((255 - v).to_byte())
+          rgba.push(255)
+          px = px + 1
+        }
+        py = py + 1
+      }
+      let jpg = jpeg_encode_rgba(w, h, Bytes::from_array(rgba))
+      if jpg.length() > 0 {
+        @moonui.Fs::write_bytes_atomic(path, jpg) catch {
+          _ => println("JPEG 写盘失败：\{path}")
+        }
+        println(
+          "JPEG frames=1 size=\{w}x\{h} bytes=\{jpg.length()} path=\{path}",
+        )
+      } else {
+        println("JPEG 编码失败")
+      }
+    }
+    None => ()
+  }
   // 取证开关（`T445`）：`MOON_SHOT_GIF_OUT=<path>` 把这 1..N 帧（同一张底图
   // 按不同亮度做 8 级渐变，模拟"画面在动"）编码成 GIF 落盘，不开窗。
   // `MOON_SHOT_GIF_FRAMES` 帧数（默认 6）、`MOON_SHOT_GIF_DELAY` 每帧百分之一秒
@@ -2293,6 +2338,7 @@ fn main raise {
     @env.get_env_var("MOON_SHOT_HOTKEY_PROBE") is Some(_) ||
     @env.get_env_var("MOON_SHOT_TRAY_CLICK") is Some(_) ||
     @env.get_env_var("MOON_SHOT_RECORD_OUT") is Some(_) ||
+    @env.get_env_var("MOON_SHOT_JPEG_OUT") is Some(_) ||
     @env.get_env_var("MOON_SHOT_DEMO_OPEN") is Some(_) ||
     @env.get_env_var("MOON_SHOT_DEMO_REGION") is Some(_) ||
     @env.get_env_var("MOON_SHOT_DEMO_CURSOR") is Some(_) ||
