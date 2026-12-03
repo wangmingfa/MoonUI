@@ -902,29 +902,58 @@ test "moon-shot 几何：过渡按时间走到终点并精确落位" {
 }
 
 ///|
-/// 悬停粘住（`T474`）：光标还在当前框里就**不许**换窗，移出去才换。
+/// 悬停粘住（`T474` / `T475`）：只在"光标没动 + 候选把当前框整个包住"这一种
+/// 组合下保持，其余方向一律接受。
 ///
-/// 负控制：把 `hover_stick` 的"在框内"分支改成直接 `Some(cand)`，下面的
-/// `shrink is None` 立刻变红——这正是修闪烁前每 60ms 都换框的行为。
-test "moon-shot 几何：悬停粘住当前框，光标出框才换窗" {
+/// 两个方向都是真回归，各钉一条：
+/// - 只判"光标在框内就不换"（`T474` 的第一版）：光标停在铺满屏的大窗上之后，
+///   移进任何内层小窗都还在大框里，候选全被拒 → 自动框选彻底失效（用户
+///   2026-12-03 报的"鼠标移到窗口上根本不框选"，见 `T475`）。
+///   `into_small` 那条钉它。
+/// - 只判"候选包住就拒"（`T475` 修第一版时踩到的第二个坑）：光标从子窗移到
+///   大窗空白处时拒绝真正的大窗，框卡在已经离开的子窗上。`outward` 那条钉它。
+///
+/// 负控制：①`hover_stick` 恒 `Some(cand)` → `outer is None` 变红；
+/// ②回到"光标在框内就 `None`" → `into_inner` / `into_small` 变红；
+/// ③写成"候选包住就 `None`"（不看光标）→ `outward` 变红。
+test "moon-shot 几何：悬停只挡外层窗抖动，其余方向照收" {
   let big = Rect::new(0.0, 0.0, 1000.0, 800.0)
   let small = Rect::new(400.0, 300.0, 600.0, 500.0)
   // 还没有框：无论候选是什么都接受（第一拍就要出框）。
-  let fresh : Rect? = None
   assert_true(
-    hover_stick(fresh, small, 500.0, 400.0) is Some(r) &&
+    hover_stick(None, small, 500.0, 400.0) is Some(r) &&
     rects_close(r, small, 0.0),
   )
-  // 框已经贴着小的，光标在框内、列表却给出背后的大窗：保持，不换。
-  let held : Rect? = Some(small)
-  let stick = hover_stick(held, big, 500.0, 400.0)
-  assert_true(stick is None)
-  // 光标挪出小的，仍在大窗里：这时才允许换。
-  let moved = hover_stick(held, big, 900.0, 700.0)
-  assert_true(moved is Some(r) && rects_close(r, big, 0.0))
-  // 边界口径与 `Rect::contains` 一致：左边/上边算内部，右边算外部。
-  assert_true(hover_stick(held, big, small.x0, small.y0) is None)
-  assert_true(hover_stick(held, big, small.x1, 400.0) is Some(_))
+  // 抖动的形状：光标停在小窗里，列表退回包住它的大窗 → 保持。
+  let outer = hover_stick(Some(small), big, 500.0, 400.0)
+  assert_true(outer is None)
+  // 同一只窗重复命中（抖动也可能只差亚像素）→ 保持。
+  let same = hover_stick(
+    Some(small),
+    Rect::new(400.3, 299.8, 600.2, 500.1),
+    500.0,
+    400.0,
+  )
+  assert_true(same is None)
+  // 光标还在小窗里，列表给出另一只更小的内层窗 → 收（放大镜/嵌套窗常见）。
+  let inner = Rect::new(450.0, 350.0, 550.0, 450.0)
+  let into_inner = hover_stick(Some(small), inner, 500.0, 400.0)
+  assert_true(into_inner is Some(r) && rects_close(r, inner, 0.0))
+  // 反向回归：框贴在大窗上，列表给出内层小窗 → 必须收，否则自动框选失效。
+  let into_small = hover_stick(Some(big), small, 500.0, 400.0)
+  assert_true(into_small is Some(r) && rects_close(r, small, 0.0))
+  // 反向回归：光标已移出子窗、落在大窗空白处，候选正是那只大窗 → 收，
+  // 不能因为"大窗包住子窗"就粘在子窗上。
+  let outward = hover_stick(Some(small), big, 100.0, 100.0)
+  assert_true(outward is Some(r) && rects_close(r, big, 0.0))
+  // 光标完全离开两只窗（候选是别处一块）→ 照收。
+  let partial = Rect::new(900.0, 700.0, 1400.0, 1200.0)
+  let across = hover_stick(Some(small), partial, 1300.0, 1100.0)
+  assert_true(across is Some(r) && rects_close(r, partial, 0.0))
+  // 容差口径：四条边都在 0.5pt 内仍算包住。
+  assert_true(rect_encloses(big, Rect::new(-0.2, 0.2, 999.9, 800.4), 0.5))
+  assert_true(!rect_encloses(big, Rect::new(-1.0, 0.0, 1000.0, 800.0), 0.5))
+  assert_true(!rect_encloses(small, big, 0.5))
 }
 
 ///|

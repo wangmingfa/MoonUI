@@ -190,6 +190,8 @@ pub fn recent_row_label(Int32, RecentEntry, Int32) -> String
 
 pub fn recent_to_text(Array[RecentEntry]) -> String
 
+pub fn rect_encloses(Rect, Rect, Double) -> Bool
+
 pub fn rect_lerp(Rect, Rect, Double) -> Rect
 
 pub fn rects_close(Rect, Rect, Double) -> Bool
