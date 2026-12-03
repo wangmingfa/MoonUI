@@ -3969,45 +3969,100 @@ fn main raise {
   // 用户看着选区、按 ⌘R 停；Windows / Linux 没有排除这一档，抓屏会把覆盖窗
   // 自己拍进去（抓到的帧里有一层界面），这是如实边界，不静默装作没有。
   // 节拍用**另一只** Ticker：`post_animation` 在同一只 ticker 上只认一条链。
+  // 一条链两段——录制中抓帧；停止后每拍解码 + 裁剪**一帧**再报进度。编码
+  // 放节拍链而不是按键回调里：全屏一帧 8M 像素，十几帧挤在一次回调里，
+  // 主线程一卡就是好几秒（真机上按 ⌘R 鼠标转圈）。
   let rec_ticker = @moonui.Ticker()
+  // 编码态：`rec_enc` = 停下来的会话（帧还挂在上面，从尾部弹）；其余是
+  // rec_stop 定下的裁剪参数与攒好的 RGBA 帧。`None` = 没有编码在跑。
+  let mut rec_enc : RecSession? = None
+  let enc_rgba : Array[Bytes] = []
+  let mut enc_w = 0
+  let mut enc_h = 0
+  let mut enc_x = 0
+  let mut enc_y = 0
+  let mut enc_cw = 0
+  let mut enc_ch = 0
+  let mut enc_delay = 1
   let _ = app.post_animation(rec_ticker, 50, fn(
     _f,
   ) -> Bool raise @moonui.UiError {
+    // 第一段：录制中，按节拍抓整屏帧。
     match shot.rec {
-      None => true
       Some(s) => {
         let now = @native-common.native_time_ms()
-        if now - s.last_ms < s.interval {
-          return true
-        }
-        s.last_ms = now
-        let bytes = if display_index >= 0 {
-          if capture_excludes_own {
-            @native-common.native_screen_capture_display_excluding_window(
-              display_index,
-              0,
-              0,
-              pw,
-              ph,
-              win_shot.handle(),
-            ) catch {
-              _ => b""
+        if now - s.last_ms >= s.interval {
+          s.last_ms = now
+          let bytes = if display_index >= 0 {
+            if capture_excludes_own {
+              @native-common.native_screen_capture_display_excluding_window(
+                display_index,
+                0,
+                0,
+                pw,
+                ph,
+                win_shot.handle(),
+              ) catch {
+                _ => b""
+              }
+            } else {
+              @native-common.native_screen_capture_display(
+                display_index, 0, 0, pw, ph,
+              )
             }
           } else {
-            @native-common.native_screen_capture_display(
-              display_index, 0, 0, pw, ph,
-            )
+            @native-common.native_screen_capture(0, 0, pw, ph)
           }
+          if bytes.length() > 0 {
+            s.frames.push(bytes)
+          }
+          shot.status = "录制中 \{rec_label(now - s.start_ms)}（⌘R 停止）"
+          face.repaint()
+        }
+        return true
+      }
+      None => ()
+    }
+    // 第二段：停止后的编码。每拍只解码 + 裁剪一帧，单次阻塞控制在一帧的
+    // 量级，状态栏的进度能真的画出来（`rec_enc` 置 None 才落编码那一步）。
+    match rec_enc {
+      Some(s) => {
+        if s.frames.length() > 0 {
+          let f = s.frames[s.frames.length() - 1]
+          let _ = s.frames.pop()
+          let r = gif_frame_rgba(f)
+          if r.length() == enc_w * enc_h * 4 {
+            let c = crop_rgba(r, enc_w, enc_h, enc_x, enc_y, enc_cw, enc_ch)
+            if c.length() == enc_cw * enc_ch * 4 {
+              enc_rgba.push(c)
+            }
+          }
+          shot.status = "编码中 \{enc_rgba.length()}/\{s.frames.length() + enc_rgba.length()} 帧…"
+          face.repaint()
+          return true
+        }
+        rec_enc = None
+        let gif = if enc_rgba.length() > 0 {
+          gif_encode(enc_cw, enc_ch, enc_rgba, enc_delay)
         } else {
-          @native-common.native_screen_capture(0, 0, pw, ph)
+          b""
         }
-        if bytes.length() > 0 {
-          s.frames.push(bytes)
+        if gif.length() > 0 {
+          let path = rec_path()
+          @moonui.Fs::write_bytes_atomic(path, gif) catch {
+            _ => println("REC 写盘失败：\{path}")
+          }
+          shot.status = "录制已保存：\{enc_rgba.length()} 帧 \{enc_cw}×\{enc_ch} → \{path}"
+          println(
+            "REC saved frames=\{enc_rgba.length()} size=\{enc_cw}×\{enc_ch} path=\{path}",
+          )
+        } else {
+          shot.status = "录制失败：没有可编码的帧"
         }
-        shot.status = "录制中 \{rec_label(now - s.start_ms)}（⌘R 停止）"
         face.repaint()
         true
       }
+      None => true
     }
   })
   let rec_start = fn() -> Unit raise @moonui.UiError {
@@ -4033,9 +4088,10 @@ fn main raise {
       face.repaint()
       return
     }
+    // 停止时才知道裁哪块：有选区按选区（物理像素，夹进帧内），没有就整屏。
+    // 这里只定参数，解码 / 裁剪 / 编码都在 rec_ticker 里一帧一帧走。
     let w0 = png_w(s.frames[0]).to_int()
     let h0 = png_h(s.frames[0]).to_int()
-    // 停止时才知道裁哪块：有选区按选区（物理像素，夹进帧内），没有就整屏。
     let mut cx = 0
     let mut cy = 0
     let mut cw = w0
@@ -4049,34 +4105,16 @@ fn main raise {
         ch = rh
       }
     }
-    let delay = if s.interval / 10 < 1 { 1 } else { s.interval / 10 }
-    let rgba : Array[Bytes] = []
-    for f in s.frames {
-      let r = gif_frame_rgba(f)
-      if r.length() == w0 * h0 * 4 {
-        let c = crop_rgba(r, w0, h0, cx, cy, cw, ch)
-        if c.length() == cw * ch * 4 {
-          rgba.push(c)
-        }
-      }
-    }
-    let gif = if rgba.length() > 0 {
-      gif_encode(cw, ch, rgba, delay)
-    } else {
-      b""
-    }
-    if gif.length() > 0 {
-      let path = rec_path()
-      @moonui.Fs::write_bytes_atomic(path, gif) catch {
-        _ => println("REC 写盘失败：\{path}")
-      }
-      shot.status = "录制已保存：\{rgba.length()} 帧 \{cw}×\{ch} → \{path}"
-      println(
-        "REC saved frames=\{rgba.length()} size=\{cw}×\{ch} path=\{path}",
-      )
-    } else {
-      shot.status = "录制失败：没有可编码的帧"
-    }
+    enc_w = w0
+    enc_h = h0
+    enc_x = cx
+    enc_y = cy
+    enc_cw = cw
+    enc_ch = ch
+    enc_delay = if s.interval / 10 < 1 { 1 } else { s.interval / 10 }
+    enc_rgba.clear()
+    rec_enc = Some(s)
+    shot.status = "编码中 0/\{s.frames.length()} 帧…"
     face.repaint()
   }
   rec_stop_slot = rec_stop
@@ -4534,10 +4572,13 @@ fn main raise {
             // 把选区预填成那个窗口（物理像素 → 逻辑坐标，除 scale）。只在
             // "当前没有选区"或"选区本身就是自动来的"时覆盖——用户手拖的选区
             // 不能被悬停抢走。节流约 60ms，避免每帧枚举窗口。
+            // 录制中（`T464`）整段让路：停止时按 `shot.rect` 裁剪，悬停跟着
+            // 鼠标换框会让"录的就是开始时框住的那块"落空，命中与撤框都停。
             let now = @native-common.native_time_ms()
             let want_hit = now - shot.hover_ms >= 60 &&
               shot.tool == Tool::Select &&
-              (!shot.has_region || shot.auto)
+              (!shot.has_region || shot.auto) &&
+              shot.rec is None
             if want_hit {
               shot.hover_ms = now
               // 列表慢节流重查（`T471`）：用户可能在截图时开合/挪动别的窗口，
