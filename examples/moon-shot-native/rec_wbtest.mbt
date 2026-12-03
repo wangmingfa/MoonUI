@@ -1,0 +1,72 @@
+/// `T464` 录屏的纯计算判据。都是白盒测试（不建窗）：裁剪的夹取纪律、
+/// 计时文案、会话的节拍默认值。编码链（GIF）的判据在 `gif_wbtest.mbt`，
+/// 这里只验"整屏 RGBA → 选区 RGBA"这一段。
+
+///|
+test "T464 rec: crop_rgba 基本裁剪与逐字节读数" {
+  // 2×2 红绿蓝黄（每像素 4 字节）：
+  let px : Array[Byte] = [
+    255, 0, 0, 255, // (0,0) 红
+     0, 255, 0, 255, // (1,0) 绿
+     0, 0, 255, 255, // (0,1) 蓝
+     255, 255, 0, 255, // (1,1) 黄
+  ]
+  let src = Bytes::from_array(px)
+  // 裁右下 1×1：黄。
+  let got = crop_rgba(src, 2, 2, 1, 1, 1, 1)
+  assert_eq(got.length(), 4)
+  let b255 : Byte = 255
+  let b0 : Byte = 0
+  assert_eq(got[0], b255)
+  assert_eq(got[1], b255)
+  assert_eq(got[2], b0)
+  assert_eq(got[3], b255)
+  // 裁左上 2×1：红 + 绿（一行两像素）。
+  let top = crop_rgba(src, 2, 2, 0, 0, 2, 1)
+  assert_eq(top.length(), 8)
+  assert_eq(top[4], b0)
+  assert_eq(top[5], b255)
+}
+
+///|
+test "T464 rec: crop_rgba 夹取纪律与空结果" {
+  let px : Array[Byte] = []
+  let mut i = 0
+  while i < 4 * 4 * 4 {
+    px.push((i % 251).to_byte())
+    i = i + 1
+  }
+  let src = Bytes::from_array(px)
+  // 贴右下边越界：多出的格子被裁掉（(3,3) 起只剩 1×1），不越界读。
+  let got = crop_rgba(src, 4, 4, 3, 3, 5, 5)
+  assert_eq(got.length(), 4)
+  // 完全越界 = 空包，调用方如实跳过。
+  assert_true(crop_rgba(src, 4, 4, 4, 0, 2, 2).length() == 0)
+  assert_true(crop_rgba(src, 4, 4, 0, 9, 2, 2).length() == 0)
+  // 坏输入：零尺寸帧 / 零裁剪宽高。
+  assert_true(crop_rgba(src, 0, 4, 0, 0, 2, 2).length() == 0)
+  assert_true(crop_rgba(src, 4, 4, 0, 0, 0, 2).length() == 0)
+  assert_true(crop_rgba(b"", 4, 4, 0, 0, 2, 2).length() == 0)
+  // 负原点：越出图外的部分直接裁掉，两侧都夹进图内（录屏的选区先经
+  // `region_px` 夹过才进来，这里只是兜底不越界读）。
+  let neg = crop_rgba(src, 4, 4, -3, -3, 4, 4)
+  assert_eq(neg.length(), 4)
+}
+
+///|
+test "T464 rec: 计时文案与会话默认值" {
+  assert_eq(rec_label(0), "0:00")
+  assert_eq(rec_label(59_000), "0:59")
+  assert_eq(rec_label(61_000), "1:01")
+  assert_eq(rec_label(660_000), "11:00")
+  // 时钟回拨按 0 计，不出负号。
+  assert_eq(rec_label(-5), "0:00")
+  // 会话：默认节拍 250ms，起止时间取调用方给的 now。
+  let s = RecSession::new(1000)
+  assert_eq(s.interval, REC_INTERVAL_MS)
+  assert_eq(s.start_ms, 1000)
+  assert_eq(s.last_ms, 1000)
+  assert_eq(s.frames.length(), 0)
+  // 帧间隔换算成 GIF 延时（百分之一秒）与无人值守那条同口径。
+  assert_eq(s.interval / 10, 25)
+}

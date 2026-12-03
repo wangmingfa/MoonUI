@@ -75,6 +75,10 @@ macOS 走 ScreenCaptureKit，Windows 走 BitBlt + GDI+，Linux 只做 Wayland
   历史是保存目录里的一份索引文件，索引坏了最多丢历史，图本身还在。
 - 分割 / 拼合：`⌘S` 打开面板，按条数把当前图横向切开落盘，并顺手拼回一张
   校验回环。
+- 录屏：`⌘R` / Ctrl+R 起停（裸 `R` 是矩形工具，故走修饰键）。录制中状态栏
+  按秒计时，停止时按当前选区裁剪编码成 GIF 落盘（`MoonShot_rec_<时间戳>.gif`）。
+  mac 上覆盖窗从抓屏内容里排除；Windows / Linux 的帧里会有覆盖窗自己（抓屏
+  没有"排除自窗"这一档）。
 - 设置面板：`,` 开关（保存目录、默认颜色、默认线宽、主题），与主设置页同源，
   落盘到 `~/.moon-shot.conf`（`MOON_SHOT_SETTINGS` 可换路径）。
 

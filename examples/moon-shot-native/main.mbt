@@ -147,6 +147,10 @@ struct Shot {
   /// `(w, h, x, y)`（逻辑点）。窗口句柄不进 `Shot`——动作（提到最前 / 关掉）
   /// 都在 `main` 里按同一顺序的下标去做。
   mut pin_rows : Array[(Double, Double, Double, Double)]
+  /// 应用内录屏会话（`T464`）：`None` = 没在录。起停用 ⌘R / Ctrl+R（裸 `r`
+  /// 是矩形工具，与 `Tool::hotkey` 冲突，走修饰键与 ⌘S/⌘P 同族）。帧攒在
+  /// 会话里，停止时按当前选区裁剪编码——字段可变性在 `RecSession` 里面。
+  mut rec : RecSession?
 }
 
 ///|
@@ -1864,6 +1868,26 @@ fn shot_path() -> String {
 }
 
 ///|
+/// 录屏 GIF 的落盘路径（`T464`）：与 `shot_path` 同一目录与时间戳口径，
+/// 文件名用 `MoonShot_rec_` 前缀区分（`.gif` 后缀）。
+fn rec_path() -> String {
+  let stamp = match @native-common.native_local_datetime() {
+    Some(t) => t
+    None => "epoch-\{@native-common.native_time_ms() / 1000}"
+  }
+  let dir = save_dir()
+  let sep = path_sep()
+  let tail = if dir.has_suffix(sep) ||
+    dir.has_suffix("/") ||
+    dir.has_suffix("\\") {
+    ""
+  } else {
+    sep
+  }
+  dir + tail + "MoonShot_rec_" + stamp + ".gif"
+}
+
+///|
 fn main raise {
   // 进程形态（`T469` 补修⑧）：托盘常驻、两页都不要 Dock 图标，所以"不要
   // Dock"要在 init 之前说——init 一步选 Accessory，不存在"先亮图标、再播
@@ -2325,6 +2349,7 @@ fn main raise {
     },
     pinmgr_open: false,
     pin_rows: [],
+    rec: None,
   }
   // 底图：原生 Image 控件（平台解码/方向，Retina 由控件自己处理）。
   let bg = @moonui.Widget::image(b)
@@ -3122,6 +3147,9 @@ fn main raise {
   // `exit_capture` 依赖建好窗之后才有的东西（`win_shot` / `main_face`），定义
   // 只能靠后。占位在所有调用点（事件 / 动画回调）真正跑到之前就会被赋值。
   let mut leave_capture_slot : () -> Unit raise @moonui.UiError = fn() { () }
+  // 录屏收尾槽（`T464`）：`exit_capture` 定义在 `rec_stop` 之前，与
+  // `leave_capture_slot` 同一招——先占位，`rec_stop` 定义完再指过去。
+  let mut rec_stop_slot : () -> Unit raise @moonui.UiError = fn() { () }
   // 保存收尾：烧入与回落两条路共用这一段。
   //
   // 常驻（`T469` 起是默认态）：存完不退出，也不藏窗——回到**主设置页**，
@@ -3924,6 +3952,8 @@ fn main raise {
   // 回主设置页（`T470`）：撤覆盖窗、亮主窗。保存收尾、Esc、右键、托盘「设置」
   // 都走这条。
   let exit_capture = fn() -> Unit raise @moonui.UiError {
+    // 录制中离开截图层：先按当下选区收尾保存，不把会话悬空带走。
+    rec_stop_slot()
     shot.mode = MainPage
     shot.status = ""
     win_shot.hide()
@@ -3934,6 +3964,122 @@ fn main raise {
   // 实现就位：保存收尾（`finish`，定义在形态量之前）走占位槽。其余调用点
   // 直接调上面的 `exit_capture`。
   leave_capture_slot = exit_capture
+  // 应用内录屏（`T464`）：⌘R 起停。录制中覆盖窗留在屏上——mac 走
+  // `capture_excludes_own` 把自己从抓屏内容里摘掉（与热键重抓同一条路），
+  // 用户看着选区、按 ⌘R 停；Windows / Linux 没有排除这一档，抓屏会把覆盖窗
+  // 自己拍进去（抓到的帧里有一层界面），这是如实边界，不静默装作没有。
+  // 节拍用**另一只** Ticker：`post_animation` 在同一只 ticker 上只认一条链。
+  let rec_ticker = @moonui.Ticker()
+  let _ = app.post_animation(rec_ticker, 50, fn(
+    _f,
+  ) -> Bool raise @moonui.UiError {
+    match shot.rec {
+      None => true
+      Some(s) => {
+        let now = @native-common.native_time_ms()
+        if now - s.last_ms < s.interval {
+          return true
+        }
+        s.last_ms = now
+        let bytes = if display_index >= 0 {
+          if capture_excludes_own {
+            @native-common.native_screen_capture_display_excluding_window(
+              display_index,
+              0,
+              0,
+              pw,
+              ph,
+              win_shot.handle(),
+            ) catch {
+              _ => b""
+            }
+          } else {
+            @native-common.native_screen_capture_display(
+              display_index, 0, 0, pw, ph,
+            )
+          }
+        } else {
+          @native-common.native_screen_capture(0, 0, pw, ph)
+        }
+        if bytes.length() > 0 {
+          s.frames.push(bytes)
+        }
+        shot.status = "录制中 \{rec_label(now - s.start_ms)}（⌘R 停止）"
+        face.repaint()
+        true
+      }
+    }
+  })
+  let rec_start = fn() -> Unit raise @moonui.UiError {
+    match shot.rec {
+      Some(_) => ()
+      None => {
+        let now = @native-common.native_time_ms()
+        shot.rec = Some(RecSession::new(now))
+        shot.status = "录制开始（⌘R 停止）"
+        println("REC start interval=\{REC_INTERVAL_MS}ms")
+        face.repaint()
+      }
+    }
+  }
+  let rec_stop = fn() -> Unit raise @moonui.UiError {
+    let s = match shot.rec {
+      Some(s) => s
+      None => return
+    }
+    shot.rec = None
+    if s.frames.length() == 0 {
+      shot.status = "录制结束：一帧也没抓到（授权？）"
+      face.repaint()
+      return
+    }
+    let w0 = png_w(s.frames[0]).to_int()
+    let h0 = png_h(s.frames[0]).to_int()
+    // 停止时才知道裁哪块：有选区按选区（物理像素，夹进帧内），没有就整屏。
+    let mut cx = 0
+    let mut cy = 0
+    let mut cw = w0
+    let mut ch = h0
+    if shot.has_region {
+      let (rx, ry, rw, rh) = region_px(shot.rect, shot.scale, w0, h0)
+      if rw > 0 && rh > 0 {
+        cx = rx
+        cy = ry
+        cw = rw
+        ch = rh
+      }
+    }
+    let delay = if s.interval / 10 < 1 { 1 } else { s.interval / 10 }
+    let rgba : Array[Bytes] = []
+    for f in s.frames {
+      let r = gif_frame_rgba(f)
+      if r.length() == w0 * h0 * 4 {
+        let c = crop_rgba(r, w0, h0, cx, cy, cw, ch)
+        if c.length() == cw * ch * 4 {
+          rgba.push(c)
+        }
+      }
+    }
+    let gif = if rgba.length() > 0 {
+      gif_encode(cw, ch, rgba, delay)
+    } else {
+      b""
+    }
+    if gif.length() > 0 {
+      let path = rec_path()
+      @moonui.Fs::write_bytes_atomic(path, gif) catch {
+        _ => println("REC 写盘失败：\{path}")
+      }
+      shot.status = "录制已保存：\{rgba.length()} 帧 \{cw}×\{ch} → \{path}"
+      println(
+        "REC saved frames=\{rgba.length()} size=\{cw}×\{ch} path=\{path}",
+      )
+    } else {
+      shot.status = "录制失败：没有可编码的帧"
+    }
+    face.repaint()
+  }
+  rec_stop_slot = rec_stop
   // 主设置窗的点击（`T470`）：点行轮换设置、点「开始截图」进截图层、其余不吃。
   // 这一页没有任何画布手势，所以它的事件处理与截图面完全分开——两个窗各吃
   // 各的点击。
@@ -4714,6 +4860,14 @@ fn main raise {
               face.repaint()
             }
           }
+        } else if mod && (k == "r" || k == "R") {
+          // ⌘R / Ctrl+R（`T464`）：应用内录屏起停。裸 `r` 是矩形工具，所以
+          // 走修饰键，与 ⌘S/⌘P 同族。再次按下停止并按当前选区裁剪保存。
+          if shot.rec is Some(_) {
+            rec_stop()
+          } else {
+            rec_start()
+          }
         } else if mod && (k == "s" || k == "S") {
           // ⌘S / Ctrl+S（`T460`）：图片分割/拼合面板。与 ⌘O 同一族修饰键，
           // 不占任何工具裸键（`s` 是聚光灯）。
@@ -4959,7 +5113,10 @@ fn main raise {
         } else if k == "Escape" {
           // 先退标注工具（画到一半想退出当前工具是最常见的误按），再退选中，
           // 最后才退出（`T452` 插在中间：Esc 的第一直觉是"放开我抓着的东西"）。
-          if shot.pinmgr_open {
+          if shot.rec is Some(_) {
+            // 录制中 Esc = 停止并保存（与 ⌘R 停止同一条收尾），页面不动。
+            rec_stop()
+          } else if shot.pinmgr_open {
             shot.pinmgr_open = false
             shot.status = ""
             face.repaint()

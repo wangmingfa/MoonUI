@@ -22,6 +22,8 @@ pub const RECENT_CAP : Int32 = 50
 
 pub const RECENT_ROWS_VISIBLE : Int32 = 8
 
+pub const REC_INTERVAL_MS : Int32 = 250
+
 pub const TEXT_FONT : Double = 18.0
 
 pub const TEXT_LINE : Double = 1.35
@@ -67,6 +69,8 @@ pub fn chrome(Theme) -> Chrome
 pub fn circle_points(Double, Double, Double, Int32) -> Array[(Double, Double)]
 
 pub fn clamp_d(Double, Double, Double) -> Double
+
+pub fn crop_rgba(Bytes, Int32, Int32, Int32, Int32, Int32, Int32) -> Bytes
 
 pub fn dedupe(Array[(Double, Double)], Double) -> Array[(Double, Double)]
 
@@ -177,6 +181,8 @@ pub fn png_h(Bytes) -> Int32
 pub fn png_w(Bytes) -> Int32
 
 pub fn point_seg_dist(Double, Double, Double, Double, Double, Double) -> Double
+
+pub fn rec_label(Int32) -> String
 
 pub fn recent_add(Array[RecentEntry], RecentEntry, Int32) -> Array[RecentEntry]
 
@@ -384,6 +390,14 @@ pub(all) struct PngDiff {
   compared : Int32
   mismatched : Int32
 }
+
+pub struct RecSession {
+  frames : Array[Bytes]
+  start_ms : Int32
+  mut last_ms : Int32
+  interval : Int32
+}
+pub fn RecSession::new(Int32) -> Self
 
 pub struct RecentEntry {
   stamp : String

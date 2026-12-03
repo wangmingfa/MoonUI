@@ -936,13 +936,23 @@ X11 明确不做，诚实缺席）。
   绘制端按 `measure_text` 逐行排；斜体需要后端新增 `italic` 参（`adapter.h`
   的 `moonui_canvas_draw_text` 一串要跟着加）。
   **阻塞**：斜体一项要动 ABI（三端 C 各加一条），其余三项零新 ABI 可做。
-- [ ] **录屏：应用内开始/停止 + 裁剪**（`T464`，2026-12-01 记）
-  `T445` 打通了"帧 → GIF/APNG"，但录制仍靠环境变量（`MOON_SHOT_REC_*`）：
-  应用内没有开始/停止按钮、没有录制中提示，也不能只录选区。
-  补法：`R` 起停一个 `RecSession`（复用 `ScrollSession` 那种"ticker 抓帧 +
-  状态栏计时"的形态），停止时按当前选区 `slice_png` 再编码；音频与摄像头
-  仍缺（要新 ABI 拿 `AVCaptureDevice` / WASAPI），不在这条里。
-  **阻塞**：本条本身零新 ABI，可直接做。
+- [x] **录屏：应用内开始/停止 + 裁剪**（`T464`，2026-12-01 记，2026-12-03 完成）
+  `T445` 打通了"帧 → GIF/APNG"，但录制仍靠环境变量（`MOON_SHOT_REC_*`）。
+  现已补上应用内交互：`⌘R` / Ctrl+R 起停一段 `RecSession`（`rec.mbt`）——
+  裸 `R` 是矩形工具的键，走修饰键与 ⌘S/⌘P 同族（与台账原拟的裸 `R` 不同，
+  以代码为准）。录制中覆盖窗留在屏上，mac 走 `capture_excludes_own` 把自己
+  从抓屏内容里摘掉，状态栏按秒计时（`rec_label`）；专用 `Ticker` 链按
+  `REC_INTERVAL_MS`=250ms 节拍抓整屏帧。停止时按当前选区 `region_px` 算物理
+  矩形，`crop_rgba`（新增，逐行拷贝紧打包 RGBA）裁帧后 `gif_encode` 落盘到
+  `rec_path()`（`MoonShot_rec_<时间戳>.gif`，保存目录同 `shot_path` 口径）。
+  Esc 与离开截图层（`exit_capture`，经 `rec_stop_slot` 占位槽）都会先停录
+  保存。**判据**：`rec_wbtest.mbt` 3 条（裁剪逐字节读数、夹取与坏输入、
+  计时文案与会话默认值），`moon test examples/moon-shot-native` 161/161。
+  **边界**：①Windows / Linux 抓屏没有"排除自窗"档，帧里会有覆盖窗自己
+  （如实边界，见 `main.mbt` 录屏段注）；②帧率仍非恒定（节拍累计，同 `T445`）；
+  ③GIF 有损（3-3-2），APNG 路径未接（帧裁剪后要用 `apng_rgba_png` 重打包，
+  留给需要无损时）；④音频与摄像头仍缺（要新 ABI 拿 `AVCaptureDevice` /
+  WASAPI），不在这条里。
 - [ ] **快捷键可配置 + 冲突检测**（`T465`，2026-12-01 记）
   设置面板（`T442`）只有颜色/线宽/主题/保存目录；`tool_by_key` 与全局热键
   都是写死的表。补法：把"键 → 动作"抽成 `KeyMap`（默认表 + 存档覆盖），
