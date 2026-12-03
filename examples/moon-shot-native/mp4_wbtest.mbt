@@ -141,3 +141,87 @@ test "moon-shot MP4：坏输入返回空包" {
     mp4_encode_mjpeg(8, 8, [Bytes::from_array(f)], [250, 250]).length() == 0,
   )
 }
+
+///|
+test "moon-shot MP4：avc1 样本项、avcC 参数集与 stss 同步样本表" {
+  // H.264 轨（`T464`）：样本项四字符码必须是 avc1（不是 jpeg），stsd 里
+  // 挂 avcC（SPS/PPS），stss 列出关键帧的 1-based 样本号。
+  let s0 : Array[Byte] = [0, 0, 0, 1, 0x67, 1, 2, 3]
+  let s1 : Array[Byte] = [0, 0, 0, 1, 0x41, 4, 5]
+  let s2 : Array[Byte] = [0, 0, 0, 1, 0x41, 6, 7]
+  let samples : Array[Bytes] = [
+    Bytes::from_array(s0),
+    Bytes::from_array(s1),
+    Bytes::from_array(s2),
+  ]
+  let avcc : Array[Byte] = [
+    1, 0x64, 0, 0x1F, 0xFF, 0xE1, 0, 2, 0x67, 0x42, 1, 0, 2, 0x68, 0xCE,
+  ]
+  let mp4 = mp4_encode_h264(
+    16,
+    16,
+    samples,
+    [250, 250, 500],
+    Bytes::from_array(avcc),
+    [true, false, false],
+  )
+  assert_true(mp4.length() > 0)
+  let total = mp4.length()
+  // ftyp 的兼容品牌里有 avc1。
+  assert_true(mp4_test_find(mp4, "avc1", 0, 64) >= 0)
+  // stsd 样本项与 avcC 在且载荷对得上。
+  let avcc_at = mp4_test_find(mp4, "avcC", 0, total)
+  assert_true(avcc_at >= 0)
+  assert_eq(mp4[avcc_at + 4].to_int(), 1) // configurationVersion
+  assert_eq(mp4[avcc_at + 9].to_int(), 0xE1) // 一组 SPS
+  // stss：一条记录，第 1 个样本同步。
+  let stss_at = mp4_test_find(mp4, "stss", 0, total)
+  assert_true(stss_at >= 0)
+  assert_eq(mp4_test_u32(mp4, stss_at + 8), 1) // entry_count
+  assert_eq(mp4_test_u32(mp4, stss_at + 12), 1) // sample_number
+  // stsz 仍逐样本记长度，mdat 里样本背靠背。
+  let stsz_at = mp4_test_find(mp4, "stsz", 0, total)
+  assert_eq(mp4_test_u32(mp4, stsz_at + 12), 3)
+  assert_eq(mp4_test_u32(mp4, stsz_at + 16), 8)
+  // stts 变长：250×2 + 500×1。
+  let stts_at = mp4_test_find(mp4, "stts", 0, total)
+  assert_eq(mp4_test_u32(mp4, stts_at + 8), 2)
+  assert_eq(mp4_test_u32(mp4, stts_at + 12), 2)
+  assert_eq(mp4_test_u32(mp4, stts_at + 16), 250)
+  assert_eq(mp4_test_u32(mp4, stts_at + 20), 1)
+  assert_eq(mp4_test_u32(mp4, stts_at + 24), 500)
+}
+
+///|
+test "moon-shot MP4：H.264 坏输入返回空包" {
+  let s : Array[Byte] = [0, 0, 0, 1, 0x41]
+  let samples : Array[Bytes] = [Bytes::from_array(s)]
+  // 没有 avcC（编码器还没出参数集）。
+  assert_true(
+    mp4_encode_h264(16, 16, samples, [250], b"", [true]).length() == 0,
+  )
+  // 帧数与同步标记数不一致。
+  assert_true(
+    mp4_encode_h264(
+      16,
+      16,
+      samples,
+      [250],
+      Bytes::from_array([1, 0x64, 0, 0x1F, 0xFF]),
+      [],
+    ).length() ==
+    0,
+  )
+  // 无样本。
+  assert_true(
+    mp4_encode_h264(
+      16,
+      16,
+      [],
+      [],
+      Bytes::from_array([1, 0x64, 0, 0x1F, 0xFF]),
+      [],
+    ).length() ==
+    0,
+  )
+}

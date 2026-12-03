@@ -2210,6 +2210,53 @@ fn main raise {
     }
     None => ()
   }
+  // 取证开关（`T464` H.264）：`MOON_SHOT_MP4_H264_OUT=<path>` 用 VideoToolbox
+  // 编 32 帧 256×256 再装成 `avc1` 轨落盘，不开窗。macOS 之外只打印"没有"。
+  // 外部取证：ffmpeg 全帧解码零错误 + AVFoundation / qlmanage 能出图。
+  match @env.get_env_var("MOON_SHOT_MP4_H264_OUT") {
+    Some(path) => {
+      let w = 256
+      let h = 256
+      let sess = @native-common.native_vt_create(w, h, 30, 1200000)
+      if sess != 0 {
+        let samples : Array[Bytes] = []
+        let keys : Array[Bool] = []
+        let t0 = @native-common.native_time_ms()
+        let mut f = 0
+        while f < 32 {
+          let rgba = jpeg_probe_rgba(w, h, f * 3)
+          let pkt = @native-common.native_vt_encode(
+            sess,
+            Bytes::from_array(rgba),
+            f * 33,
+          )
+          if pkt.length() > 0 {
+            samples.push(pkt)
+            keys.push(@native-common.native_vt_last_key(sess) != 0)
+          }
+          f = f + 1
+        }
+        let enc_ms = @native-common.native_time_ms() - t0
+        let avcc = @native-common.native_vt_avcc(sess)
+        @native-common.native_vt_destroy(sess)
+        let n = samples.length()
+        let mp4 = mp4_encode_h264(w, h, samples, Array::make(n, 33), avcc, keys)
+        if mp4.length() > 0 {
+          @moonui.Fs::write_bytes_atomic(path, mp4) catch {
+            _ => println("MP4(H264) 写盘失败：\{path}")
+          }
+          println(
+            "MP4(H264) frames=\{n} size=\{w}x\{h} bytes=\{mp4.length()} avcc=\{avcc.length()} enc_ms=\{enc_ms} path=\{path}",
+          )
+        } else {
+          println("MP4(H264) 编码失败")
+        }
+      } else {
+        println("MP4(H264) 平台没有 VideoToolbox 编码器")
+      }
+    }
+    None => ()
+  }
   // 取证开关（`T445`）：`MOON_SHOT_GIF_OUT=<path>` 把这 1..N 帧（同一张底图
   // 按不同亮度做 8 级渐变，模拟"画面在动"）编码成 GIF 落盘，不开窗。
   // `MOON_SHOT_GIF_FRAMES` 帧数（默认 6）、`MOON_SHOT_GIF_DELAY` 每帧百分之一秒
@@ -2384,6 +2431,7 @@ fn main raise {
     @env.get_env_var("MOON_SHOT_RECORD_OUT") is Some(_) ||
     @env.get_env_var("MOON_SHOT_JPEG_OUT") is Some(_) ||
     @env.get_env_var("MOON_SHOT_MP4_OUT") is Some(_) ||
+    @env.get_env_var("MOON_SHOT_MP4_H264_OUT") is Some(_) ||
     @env.get_env_var("MOON_SHOT_DEMO_OPEN") is Some(_) ||
     @env.get_env_var("MOON_SHOT_DEMO_REGION") is Some(_) ||
     @env.get_env_var("MOON_SHOT_DEMO_CURSOR") is Some(_) ||
@@ -4104,6 +4152,18 @@ fn main raise {
   // 这一步同时省体积和编码时间。
   let mut enc_last : Bytes = b""
   let enc_durs : Array[Int32] = []
+  // H.264 同步帧标记（与 `enc_rgba` 一一对应，只给 `mp4_encode_h264` 用）。
+  let enc_keys : Array[Bool] = []
+  // H.264 编码会话（macOS VideoToolbox）。0 = 本段不走 H.264：GIF、非 mac，
+  // 或建会话失败（落回 MJPEG）。
+  let mut enc_vt : Int64 = 0
+  // 落盘视频尺寸。H.264 的色度块要求偶数，走那条时会向下取偶；MJPEG 保持
+  // 原尺寸（与旧行为一致）。
+  let mut enc_ow = 0
+  let mut enc_oh = 0
+  // 下一个样本的时间戳（毫秒）。被去重 / 丢帧并进上一帧的拍也推进它，
+  // 保证 H.264 的 PTS 与 stts 的时长同一条时间线。
+  let mut enc_pts = 0
   let mut enc_done = 0
   let _ = app.post_animation(rec_ticker, 50, fn(
     _f,
@@ -4160,28 +4220,55 @@ fn main raise {
               if shot.rec_format == "gif" {
                 enc_rgba.push(c)
               } else if enc_done > 1 && rgba_equal(c, enc_last) {
-                // 与上一拍完全相同：延长上一帧时长即可，不重复压 JPEG。
+                // 与上一拍完全相同：延长上一帧时长即可，不重复编码。
                 let last = enc_durs.length() - 1
                 if last >= 0 {
                   enc_durs[last] = enc_durs[last] + enc_delay * 10
                 }
+                enc_pts = enc_pts + enc_delay * 10
               } else {
-                // MP4 攒逐帧 JPEG 码流（容器只负责封装）；GIF 攒紧打包 RGBA。
-                let payload = if enc_ds > 1 {
-                  let d = downscale_rgba2x(c, enc_cw, enc_ch)
-                  jpeg_encode_rgba(
-                    (enc_cw + 1) / enc_ds,
-                    (enc_ch + 1) / enc_ds,
-                    d,
-                  )
+                // MP4：macOS 走 VideoToolbox H.264，其余落回 MJPEG；GIF 在
+                // 上一支攒紧打包 RGBA。降采样只做一次，两条编码路径共用。
+                let d = if enc_ds > 1 {
+                  downscale_rgba2x(c, enc_cw, enc_ch)
                 } else {
-                  jpeg_encode_rgba(enc_cw, enc_ch, c)
+                  c
                 }
-                if payload.length() > 0 {
-                  enc_rgba.push(payload)
-                  enc_durs.push(enc_delay * 10)
-                  enc_last = c
+                if enc_vt != 0 {
+                  let dw = (enc_cw + enc_ds - 1) / enc_ds
+                  let dh = (enc_ch + enc_ds - 1) / enc_ds
+                  // H.264 要偶数宽高：落盘尺寸取偶后，右/下各裁掉至多一列。
+                  let frame = if dw != enc_ow || dh != enc_oh {
+                    crop_rgba(d, dw, dh, 0, 0, enc_ow, enc_oh)
+                  } else {
+                    d
+                  }
+                  let packet = @native-common.native_vt_encode(
+                    enc_vt, frame, enc_pts,
+                  )
+                  if packet.length() > 0 {
+                    enc_rgba.push(packet)
+                    enc_keys.push(
+                      @native-common.native_vt_last_key(enc_vt) != 0,
+                    )
+                    enc_durs.push(enc_delay * 10)
+                    enc_last = c
+                  } else {
+                    // 编码器丢帧 / 失败：与去重同一处理，并进上一帧时长。
+                    let last = enc_durs.length() - 1
+                    if last >= 0 {
+                      enc_durs[last] = enc_durs[last] + enc_delay * 10
+                    }
+                  }
+                } else {
+                  let payload = jpeg_encode_rgba(enc_ow, enc_oh, d)
+                  if payload.length() > 0 {
+                    enc_rgba.push(payload)
+                    enc_durs.push(enc_delay * 10)
+                    enc_last = c
+                  }
                 }
+                enc_pts = enc_pts + enc_delay * 10
               }
             }
           }
@@ -4190,30 +4277,32 @@ fn main raise {
           return true
         }
         rec_enc = None
-        // GIF：LZW 编一整个动画；MP4：把 JPEG 帧装进容器（每帧 delta =
-        // 节拍间隔，`enc_delay` 是百分之一秒口径，×10 回毫秒）。
+        // GIF：LZW 编一整个动画；MP4：H.264 走 `avc1` 轨，否则 MJPEG。
         let encoded = if shot.rec_format == "gif" {
           if enc_rgba.length() > 0 {
             gif_encode(enc_cw, enc_ch, enc_rgba, enc_delay)
           } else {
             b""
           }
+        } else if enc_vt != 0 {
+          mp4_encode_h264(
+            enc_ow,
+            enc_oh,
+            enc_rgba,
+            enc_durs,
+            @native-common.native_vt_avcc(enc_vt),
+            enc_keys,
+          )
         } else {
-          let ow = (enc_cw + enc_ds - 1) / enc_ds
-          let oh = (enc_ch + enc_ds - 1) / enc_ds
-          mp4_encode_mjpeg(ow, oh, enc_rgba, enc_durs)
+          mp4_encode_mjpeg(enc_ow, enc_oh, enc_rgba, enc_durs)
+        }
+        if enc_vt != 0 {
+          @native-common.native_vt_destroy(enc_vt)
+          enc_vt = 0
         }
         let ext = if shot.rec_format == "gif" { "gif" } else { "mp4" }
-        let out_w = if ext == "mp4" {
-          (enc_cw + enc_ds - 1) / enc_ds
-        } else {
-          enc_cw
-        }
-        let out_h = if ext == "mp4" {
-          (enc_ch + enc_ds - 1) / enc_ds
-        } else {
-          enc_ch
-        }
+        let out_w = if ext == "mp4" { enc_ow } else { enc_cw }
+        let out_h = if ext == "mp4" { enc_oh } else { enc_ch }
         if encoded.length() > 0 {
           let path = rec_path(ext)
           @moonui.Fs::write_bytes_atomic(path, encoded) catch {
@@ -4282,9 +4371,40 @@ fn main raise {
     enc_ch = ch
     enc_delay = if s.interval / 10 < 1 { 1 } else { s.interval / 10 }
     enc_ds = if shot.scale >= 1.5 && cw >= 1920 { 2 } else { 1 }
+    // 落盘尺寸：降采样后的宽高。H.264 要求偶数，先按偶数试建会话——建成功
+    // 就用偶数尺寸；建不出来（非 mac / 系统拒绝）保持原尺寸走 MJPEG。
+    let ow0 = (cw + enc_ds - 1) / enc_ds
+    let oh0 = (ch + enc_ds - 1) / enc_ds
+    enc_ow = ow0
+    enc_oh = oh0
+    if enc_vt != 0 {
+      @native-common.native_vt_destroy(enc_vt)
+      enc_vt = 0
+    }
+    if shot.rec_format == "mp4" &&
+      @native-common.native_host_platform() == 1 &&
+      ow0 >= 16 &&
+      oh0 >= 16 {
+      let ow = ow0 - ow0 % 2
+      let oh = oh0 - oh0 % 2
+      let fps = if enc_delay > 0 { 100 / enc_delay } else { 30 }
+      let mut bitrate = ow * oh * 5 / 4
+      if bitrate < 800000 {
+        bitrate = 800000
+      }
+      let sess = @native-common.native_vt_create(ow, oh, fps, bitrate)
+      if sess != 0 {
+        enc_vt = sess
+        enc_ow = ow
+        enc_oh = oh
+        println("REC h264=\{ow}×\{oh} fps=\{fps} bitrate=\{bitrate}")
+      }
+    }
     enc_rgba.clear()
     enc_durs.clear()
+    enc_keys.clear()
     enc_last = b""
+    enc_pts = 0
     enc_done = 0
     rec_enc = Some(s)
     shot.status = "编码中 0/\{s.frames.length()} 帧…"

@@ -19564,3 +19564,34 @@ void moonui_native_hud_probe_teardown(int undo_dx, int undo_dy) {
 }
 
 
+
+/* VideoToolbox H.264 编码（`T464`）：Windows 没有 VideoToolbox，这组符号
+ * 只为让共享的 FFI 层三端链接一致。录屏 mp4 在这侧保持 MJPEG。 */
+moonui_ptr moonui_native_vt_create(int width, int height, int fps, int bitrate) {
+  (void)width;
+  (void)height;
+  (void)fps;
+  (void)bitrate;
+  return 0;
+}
+
+moonbit_bytes_t moonui_native_vt_encode(moonui_ptr session, const char *rgba,
+                                        int rgba_len, int pts_ms) {
+  (void)session;
+  (void)rgba;
+  (void)rgba_len;
+  (void)pts_ms;
+  return moonbit_make_bytes(0, 0);
+}
+
+int moonui_native_vt_last_key(moonui_ptr session) {
+  (void)session;
+  return 0;
+}
+
+moonbit_bytes_t moonui_native_vt_avcc(moonui_ptr session) {
+  (void)session;
+  return moonbit_make_bytes(0, 0);
+}
+
+void moonui_native_vt_destroy(moonui_ptr session) { (void)session; }

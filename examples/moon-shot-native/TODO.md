@@ -1060,6 +1060,25 @@ X11 明确不做，诚实缺席）。
   **仍与 H.264 有差距的边界**：连续运动画面（拖动/视频播放）没有重复帧，
   MJPEG 体积仍是 H.264 的数倍；要追平需接平台硬编（macOS VideoToolbox /
   Windows MF / Linux VAAPI），那是跨三端的新原生 ABI，超出本轮范围。
+  **macOS H.264 视频轨（2026-12-03，本轮落地）**：按"先只在 macOS 做"
+  实现 VideoToolbox 硬件编码，Windows / Linux 仍走 MJPEG。分工：原生侧
+  `moonui_native_vt_*`（`backends/native-macos/adapter_native.m`）只负责
+  建会话、逐帧同步编出 AVCC 样本与 SPS/PPS；容器仍由 MoonBit 的
+  `mp4_encode_h264` 写（`avc1` 样本项 + `avcC` + `stss` + 变长 `stts`），
+  复用现有去重与落盘链。参数：`RealTime`、`AllowFrameReordering=false`、
+  `MaxFrameDelayCount=1`、High profile、关键帧间隔 5s、码率
+  `max(800kbps, w*h*1.25)`；每帧 `EncodeFrame` 后 `CompleteFrames` +
+  信号量等待，回调只保留一份样本（一进一出）。尺寸口径：宽高向下取偶
+  （H.264 色度块要求），建会话失败整段落回 MJPEG。
+  **取证**：新增 `MOON_SHOT_MP4_H264_OUT` 探针（32 帧合成 256×256 →
+  VideoToolbox → `avc1` MP4）。`ffmpeg -v error -i … -f null -` 零错误；
+  `ffprobe` 读到 `codec_name=h264 / nb_frames=32 / extradata_size=25`；
+  AVFoundation `videoTracks=1, codec=avc1, playable=true, THUMB_OK 256x256`；
+  `qlmanage -t` 实际产出缩略图。`mp4_wbtest` 新增 `avc1`/`avcC`/`stss`
+  结构守卫与坏输入用例，`moon test` 177/177。
+  **边界**：只有 macOS 有真实现；Windows/Linux 的 `moonui_native_vt_*`
+  是返回 0 / 空包的桩，调用方按平台落回 MJPEG。原生编码器在同一帧上
+  也吃硬件/分辨率，4fps 的录屏仍按 4fps 编码（帧率没改）。
 - [ ] **快捷键可配置 + 冲突检测**（`T465`，2026-12-01 记）
   设置面板（`T442`）只有颜色/线宽/主题/保存目录；`tool_by_key` 与全局热键
   都是写死的表。补法：把"键 → 动作"抽成 `KeyMap`（默认表 + 存档覆盖），

@@ -2949,6 +2949,29 @@ int moonui_native_local_date(char *buf, int cap);
  * 时间戳坏了。成功返回写入的字节数；缓冲不足/失败 -1。 */
 int moonui_native_local_datetime(char *buf, int cap);
 
+/* ---- VideoToolbox H.264 视频轨（`T464`，仅 macOS 有真实现）----
+ *
+ * 录屏 mp4 的原生编码档：macOS 用系统 VideoToolbox（硬件 H.264）逐帧编，
+ * MoonBit 侧负责把 AVCC 样本装进 MP4（`mp4.mbt` 的 `mp4_encode_h264`）。
+ * Windows / Linux 的 adapter 给空桩（create 返回 0、encode/avcc 返回空包），
+ * 调用方据此落回 MJPEG。
+ *
+ * 口径：
+ *   - create: 宽高必须是**偶数**（H.264 色度块要求），否则返回 0。fps/bitrate
+ *     传 0 = 用默认值。返回会话句柄；0 = 平台缺席或系统拒绝。
+ *   - encode: rgba 是紧打包 RGBA（w*h*4），pts_ms 是毫秒时间戳。同步返回一个
+ *     AVCC 样本（4 字节 NAL 长度前缀）；空包 = 失败或被丢帧。
+ *   - last_key: 上一个样本是不是同步帧（写 stss 用）。
+ *   - avcc: `avcC` box 的载荷（SPS/PPS）；还没编出第一帧时为空包。
+ *   - destroy: 幂等；之后句柄作废。
+ */
+moonui_ptr moonui_native_vt_create(int width, int height, int fps, int bitrate);
+moonbit_bytes_t moonui_native_vt_encode(moonui_ptr session, const char *rgba,
+                                        int rgba_len, int pts_ms);
+int moonui_native_vt_last_key(moonui_ptr session);
+moonbit_bytes_t moonui_native_vt_avcc(moonui_ptr session);
+void moonui_native_vt_destroy(moonui_ptr session);
+
 #ifdef __cplusplus
 }
 #endif

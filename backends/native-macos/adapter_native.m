@@ -39,10 +39,13 @@
 
 #import <Cocoa/Cocoa.h>
 #import <CoreText/CoreText.h>
+#import <CoreMedia/CoreMedia.h>
+#import <CoreVideo/CoreVideo.h>
 #import <ImageIO/ImageIO.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <Metal/Metal.h>
 #import <UserNotifications/UserNotifications.h>
+#import <VideoToolbox/VideoToolbox.h>
 #import <WebKit/WebKit.h>
 #import <objc/runtime.h>
 
@@ -19180,4 +19183,319 @@ void moonui_native_hud_probe_teardown(int undo_dx, int undo_dy) {
   }
   moonui_hud_probe_win = nil;
   moonui_hud_probe_state = 0;
+}
+
+/* ================= VideoToolbox H.264 编码（`T464`，仅 macOS）=================
+ *
+ * moon-shot 的录屏 mp4 在 macOS 上走这条：VideoToolbox 硬件编码器把 RGBA
+ * 帧编成 H.264（AVCC 码流），MoonBit 侧只负责把它们装进容器（`mp4.mbt`
+ * 的 `mp4_encode_h264`）。MJPEG 那条纯 MoonBit 路径仍保留给 Windows /
+ * Linux——那两端的 adapter 对这几个符号给空桩。
+ *
+ * 为什么把编码放原生：H.264 编码器（DCT/量化/运动估计/熵编码）不在纯
+ * MoonBit 的量级；而 VideoToolbox 本来就是系统里现成、带硬件加速的那一档，
+ * 一条线上只多一次 FFI，编码时间从"每帧几百毫秒"掉到"每帧几毫秒"。
+ *
+ * 线程与生命周期：每次 `encode` 都是**同步**的——送帧后 `CompleteFrames`
+ * 把编码器里悬着的那一帧逼出来，再等输出回调的信号量。这样调用方（MoonBit
+ * 的动画节拍）拿到样本就能立刻入账，不会有回调落在会话销毁之后。回调里
+ * 拷走样本与 SPS/PPS；调用方用 `avcc` 取参数集、`last_key` 取同步帧标记。
+ *
+ * 尺寸：H.264 的色度块要求宽高为偶数，`create` 直接拒绝奇数（MoonBit 侧
+ * 先裁到偶数再建会话）。编码失败 / 被丢帧返回空包，调用方按"这一拍没样本"
+ * 处理（并进上一帧时长）。
+ */
+
+typedef struct {
+  VTCompressionSessionRef session;
+  int width;
+  int height;
+  dispatch_semaphore_t sem;
+  uint8_t *out;
+  size_t out_len;
+  int out_key;
+  int out_ready;
+  uint8_t *avcc;
+  size_t avcc_len;
+} MoonuiVtSession;
+
+/* 从格式描述里取 SPS/PPS，拼成 `avcC` box 的载荷（只抓一次）。载荷形状：
+ *   configurationVersion=1
+ *   AVCProfileIndication / profile_compatibility / AVCLevelIndication（SPS[1..3]）
+ *   0xFF（lengthSizeMinusOne=3）
+ *   0xE1（numOfSequenceParameterSets=1）+ u16 长度 + SPS
+ *   1（numOfPictureParameterSets=1）+ u16 长度 + PPS */
+static void moonui_vt_capture_avcc(MoonuiVtSession *s,
+                                   CMFormatDescriptionRef fmt) {
+  const uint8_t *sps = NULL;
+  const uint8_t *pps = NULL;
+  size_t sps_len = 0;
+  size_t pps_len = 0;
+  size_t count = 0;
+  int nal_len = 0;
+  size_t need;
+  uint8_t *buf;
+  uint8_t *p;
+  if (s->avcc != NULL || fmt == NULL) {
+    return;
+  }
+  if (CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
+          fmt, 0, &sps, &sps_len, &count, &nal_len) != noErr ||
+      sps == NULL || sps_len < 4) {
+    return;
+  }
+  if (CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
+          fmt, 1, &pps, &pps_len, &count, &nal_len) != noErr ||
+      pps == NULL || pps_len == 0) {
+    return;
+  }
+  need = 5 + 1 + 2 + sps_len + 1 + 2 + pps_len;
+  buf = (uint8_t *)malloc(need);
+  if (buf == NULL) {
+    return;
+  }
+  p = buf;
+  *p++ = 1;
+  *p++ = sps[1];
+  *p++ = sps[2];
+  *p++ = sps[3];
+  *p++ = 0xFF;
+  *p++ = 0xE1;
+  *p++ = (uint8_t)((sps_len >> 8) & 0xFF);
+  *p++ = (uint8_t)(sps_len & 0xFF);
+  memcpy(p, sps, sps_len);
+  p += sps_len;
+  *p++ = 1;
+  *p++ = (uint8_t)((pps_len >> 8) & 0xFF);
+  *p++ = (uint8_t)(pps_len & 0xFF);
+  memcpy(p, pps, pps_len);
+  s->avcc = buf;
+  s->avcc_len = need;
+}
+
+/* 输出回调：拷走样本（AVCC，4 字节 NAL 长度前缀）与同步帧标记。
+ * 会话是按"一帧进、一帧出"同步用的，所以这里只保留最新一份。 */
+static void moonui_vt_output(void *refcon, void *frame_refcon, OSStatus status,
+                             VTEncodeInfoFlags flags,
+                             CMSampleBufferRef sbuf) {
+  MoonuiVtSession *s = (MoonuiVtSession *)refcon;
+  (void)frame_refcon;
+  if (status == noErr && sbuf != NULL &&
+      !(flags & kVTEncodeInfo_FrameDropped)) {
+    CMBlockBufferRef bb = CMSampleBufferGetDataBuffer(sbuf);
+    if (bb != NULL) {
+      size_t total = CMBlockBufferGetDataLength(bb);
+      char *ptr = NULL;
+      size_t len = 0;
+      if (total > 0 &&
+          CMBlockBufferGetDataPointer(bb, 0, NULL, &len, &ptr) ==
+              kCMBlockBufferNoErr &&
+          ptr != NULL) {
+        uint8_t *copy = (uint8_t *)malloc(total);
+        if (copy != NULL) {
+          memcpy(copy, ptr, total);
+          if (s->out != NULL) {
+            free(s->out);
+          }
+          s->out = copy;
+          s->out_len = total;
+          s->out_key = 1;
+          s->out_ready = 1;
+          {
+            CFArrayRef atts = CMSampleBufferGetSampleAttachmentsArray(sbuf, false);
+            if (atts != NULL && CFArrayGetCount(atts) > 0) {
+              CFDictionaryRef d =
+                  (CFDictionaryRef)CFArrayGetValueAtIndex(atts, 0);
+              if (d != NULL && CFDictionaryContainsKey(
+                                   d, kCMSampleAttachmentKey_NotSync)) {
+                s->out_key = 0;
+              }
+            }
+          }
+        }
+      }
+    }
+    moonui_vt_capture_avcc(s, CMSampleBufferGetFormatDescription(sbuf));
+  }
+  dispatch_semaphore_signal(s->sem);
+}
+
+/* 建会话。fps<=0 按 30；bitrate<=0 按像素数的经验值。返回 0 = 参数不合法
+ * 或系统拒绝（调用方落回 MJPEG）。 */
+moonui_ptr moonui_native_vt_create(int width, int height, int fps,
+                                   int bitrate) {
+  MoonuiVtSession *s;
+  OSStatus st = -1;
+  if (width < 2 || height < 2 || (width & 1) != 0 || (height & 1) != 0) {
+    return 0;
+  }
+  if (fps <= 0) {
+    fps = 30;
+  }
+  if (bitrate <= 0) {
+    bitrate = width * height * 5 / 4;
+    if (bitrate < 800000) {
+      bitrate = 800000;
+    }
+  }
+  s = (MoonuiVtSession *)calloc(1, sizeof(MoonuiVtSession));
+  if (s == NULL) {
+    return 0;
+  }
+  s->width = width;
+  s->height = height;
+  s->sem = dispatch_semaphore_create(0);
+  if (s->sem == NULL) {
+    free(s);
+    return 0;
+  }
+  @autoreleasepool {
+    NSDictionary *spec = @{
+      (id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA),
+      (id)kCVPixelBufferWidthKey : @(width),
+      (id)kCVPixelBufferHeightKey : @(height),
+      (id)kCVPixelBufferIOSurfacePropertiesKey : @{}
+    };
+    st = VTCompressionSessionCreate(
+        kCFAllocatorDefault, (int32_t)width, (int32_t)height,
+        kCMVideoCodecType_H264, NULL, (__bridge CFDictionaryRef)spec, NULL,
+        moonui_vt_output, s, &s->session);
+  }
+  if (st != noErr || s->session == NULL) {
+    free(s);
+    return 0;
+  }
+  @autoreleasepool {
+    VTSessionSetProperty(s->session, kVTCompressionPropertyKey_RealTime,
+                         kCFBooleanTrue);
+    VTSessionSetProperty(s->session,
+                         kVTCompressionPropertyKey_AllowFrameReordering,
+                         kCFBooleanFalse);
+    VTSessionSetProperty(s->session, kVTCompressionPropertyKey_ProfileLevel,
+                         kVTProfileLevel_H264_High_AutoLevel);
+    VTSessionSetProperty(s->session,
+                         kVTCompressionPropertyKey_MaxFrameDelayCount,
+                         (__bridge CFTypeRef)@(1));
+    VTSessionSetProperty(s->session,
+                         kVTCompressionPropertyKey_ExpectedFrameRate,
+                         (__bridge CFTypeRef)@(fps));
+    VTSessionSetProperty(s->session,
+                         kVTCompressionPropertyKey_MaxKeyFrameInterval,
+                         (__bridge CFTypeRef)@(fps * 5));
+    VTSessionSetProperty(s->session, kVTCompressionPropertyKey_AverageBitRate,
+                         (__bridge CFTypeRef)@(bitrate));
+  }
+  VTCompressionSessionPrepareToEncodeFrames(s->session);
+  return (moonui_ptr)(uintptr_t)s;
+}
+
+/* 同步编一帧：rgba 是紧打包 RGBA（w*h*4），pts_ms 是毫秒时间戳。返回样本
+ * （AVCC，4 字节 NAL 长度前缀）；空包 = 失败 / 丢帧。 */
+moonbit_bytes_t moonui_native_vt_encode(moonui_ptr handle, const char *rgba,
+                                        int rgba_len, int pts_ms) {
+  MoonuiVtSession *s = (MoonuiVtSession *)handle;
+  CVPixelBufferRef pb = NULL;
+  CVReturn cr;
+  OSStatus st;
+  uint8_t *base;
+  size_t stride;
+  size_t total;
+  moonbit_bytes_t out;
+  int y;
+  if (s == NULL || s->session == NULL || rgba == NULL ||
+      rgba_len < s->width * s->height * 4) {
+    return moonbit_make_bytes(0, 0);
+  }
+  s->out_ready = 0;
+  s->out_len = 0;
+  @autoreleasepool {
+    NSDictionary *attrs = @{(id)kCVPixelBufferIOSurfacePropertiesKey : @{}};
+    cr = CVPixelBufferCreate(kCFAllocatorDefault, (size_t)s->width,
+                             (size_t)s->height, kCVPixelFormatType_32BGRA,
+                             (__bridge CFDictionaryRef)attrs, &pb);
+    if (cr != kCVReturnSuccess || pb == NULL) {
+      return moonbit_make_bytes(0, 0);
+    }
+    CVPixelBufferLockBaseAddress(pb, 0);
+    base = (uint8_t *)CVPixelBufferGetBaseAddress(pb);
+    stride = CVPixelBufferGetBytesPerRow(pb);
+    for (y = 0; y < s->height; y++) {
+      uint8_t *dst = base + (size_t)y * stride;
+      const uint8_t *src =
+          (const uint8_t *)rgba + (size_t)y * (size_t)s->width * 4;
+      int x;
+      for (x = 0; x < s->width; x++) {
+        dst[x * 4 + 0] = src[x * 4 + 2];
+        dst[x * 4 + 1] = src[x * 4 + 1];
+        dst[x * 4 + 2] = src[x * 4 + 0];
+        dst[x * 4 + 3] = src[x * 4 + 3];
+      }
+    }
+    CVPixelBufferUnlockBaseAddress(pb, 0);
+    st = VTCompressionSessionEncodeFrame(
+        s->session, pb, CMTimeMake((int64_t)pts_ms, 1000), kCMTimeInvalid,
+        NULL, NULL, NULL);
+    CVPixelBufferRelease(pb);
+    if (st != noErr) {
+      return moonbit_make_bytes(0, 0);
+    }
+    VTCompressionSessionCompleteFrames(s->session, kCMTimeInvalid);
+    if (dispatch_semaphore_wait(
+            s->sem, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC)) != 0) {
+      return moonbit_make_bytes(0, 0);
+    }
+  }
+  if (!s->out_ready || s->out == NULL || s->out_len == 0) {
+    return moonbit_make_bytes(0, 0);
+  }
+  total = s->out_len;
+  out = moonbit_make_bytes((int)total, 0);
+  memcpy(out, s->out, total);
+  free(s->out);
+  s->out = NULL;
+  s->out_len = 0;
+  s->out_ready = 0;
+  return out;
+}
+
+/* 上一个输出样本是不是同步帧（关键帧）。空样本时无意义，调用方先看长度。 */
+int moonui_native_vt_last_key(moonui_ptr handle) {
+  MoonuiVtSession *s = (MoonuiVtSession *)handle;
+  if (s == NULL) {
+    return 0;
+  }
+  return s->out_key ? 1 : 0;
+}
+
+/* `avcC` 载荷（SPS/PPS）。还没编出第一帧时返回空包。 */
+moonbit_bytes_t moonui_native_vt_avcc(moonui_ptr handle) {
+  MoonuiVtSession *s = (MoonuiVtSession *)handle;
+  moonbit_bytes_t out;
+  if (s == NULL || s->avcc == NULL || s->avcc_len == 0) {
+    return moonbit_make_bytes(0, 0);
+  }
+  out = moonbit_make_bytes((int)s->avcc_len, 0);
+  memcpy(out, s->avcc, s->avcc_len);
+  return out;
+}
+
+/* 销毁会话。先 invalidate 再 release：invalidate 之后不会再回调，样本缓冲
+ * 可以安全回收。 */
+void moonui_native_vt_destroy(moonui_ptr handle) {
+  MoonuiVtSession *s = (MoonuiVtSession *)handle;
+  if (s == NULL) {
+    return;
+  }
+  if (s->session != NULL) {
+    VTCompressionSessionInvalidate(s->session);
+    CFRelease(s->session);
+    s->session = NULL;
+  }
+  if (s->out != NULL) {
+    free(s->out);
+  }
+  if (s->avcc != NULL) {
+    free(s->avcc);
+  }
+  free(s);
 }

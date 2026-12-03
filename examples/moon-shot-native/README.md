@@ -77,13 +77,15 @@ macOS 走 ScreenCaptureKit，Windows 走 BitBlt + GDI+，Linux 只做 Wayland
   校验回环。
 - 录屏：`⌘R` / Ctrl+R 起停（裸 `R` 是矩形工具，故走修饰键）。录制中状态栏
   按秒计时（放大镜自动收起），停止时按当前选区裁剪，默认编码成 **MP4**
-  （`MoonShot_rec_<时间戳>.mp4`，MJPEG：ffmpeg / VLC 可解，macOS 访达缩略图
-  与空格预览也已验证）；设置面板"录制格式"一行可切成 GIF（`.gif`）。macOS 上覆盖窗从抓
+  （`MoonShot_rec_<时间戳>.mp4`）。**macOS 上视频轨是 H.264**（VideoToolbox
+  硬件编码，`avc1` + `avcC`）：体积与编码速度接近 SnowShot，访达缩略图 /
+  空格预览 / ffmpeg / VLC 均已验证；Windows / Linux 仍走 MJPEG（`jpeg` 轨，
+  同一批解码器可解）。设置面板"录制格式"一行可切成 GIF（`.gif`）。macOS 上覆盖窗从抓
   屏内容里排除；Windows / Linux 的帧里会有覆盖窗自己（抓屏没有"排除自窗"
   这一档）。Retina 整屏（物理宽 ≥1920）按**逻辑分辨率**落盘，文件约为原来
   的 1/4，编码也快约 4 倍（小选区保持原分辨率）。相邻两拍画面逐字节相同
   时并进上一帧时长（静态画面不重复编码），MP4 的 stts 按时长 RLE 写，
-  播放时长不变。
+  播放时长不变。H.264 要求偶数宽高，落盘尺寸会向下取偶（至多裁掉一行/列）。
 - 设置面板：`,` 开关（保存目录、默认颜色、默认线宽、主题），与主设置页同源，
   落盘到 `~/.moon-shot.conf`（`MOON_SHOT_SETTINGS` 可换路径）。
 
@@ -95,8 +97,9 @@ macOS 走 ScreenCaptureKit，Windows 走 BitBlt + GDI+，Linux 只做 Wayland
 moon run examples/moon-shot-native
 ```
 
-**录屏建议用 release 构建**：JPEG 编码是纯 MoonBit 计算，debug 构建单帧
-（整屏）要数秒，release 下同代码快一个数量级：
+**录屏建议用 release 构建**：macOS 的 H.264 编码已走 VideoToolbox 硬编，
+但帧解码（PNG）与降采样仍是纯 MoonBit 计算，debug 构建整屏单帧仍有秒级
+开销；release 下同代码快一个数量级：
 
 ```sh
 moon run --release examples/moon-shot-native
@@ -124,6 +127,7 @@ macOS 首次抓屏系统会要「屏幕录制」授权，授权记在启动它�
 | `MOON_SHOT_RECORD_OUT=<gif>` | 藏窗后连续帧写 GIF（配合 `MOON_SHOT_RECORD_FRAMES` / `MOON_SHOT_RECORD_INTERVAL`，可再加 `MOON_SHOT_RECORD_APNG`） |
 | `MOON_SHOT_JPEG_OUT=<路径>` | 合成 256×256 图编码成单张 JPEG 落盘（不开窗，ffmpeg 取证） |
 | `MOON_SHOT_MP4_OUT=<路径>` | 合成 8 帧编码成 MP4（MJPEG）落盘（不开窗，ffmpeg / AVFoundation 取证） |
+| `MOON_SHOT_MP4_H264_OUT=<路径>` | 合成 32 帧经 VideoToolbox 编成 H.264 MP4 落盘（macOS；不开窗，ffmpeg / AVFoundation / qlmanage 取证） |
 
 脚本链（上面任一探针、`SNAP_DIR`、`DEMO_PIN*`、`RECORD_OUT`、`TRAY_CLICK` 等）
 会跳过托盘安装并在完成后退回主页面自动退出，方便 CI；正常启动则常驻托盘。
@@ -131,9 +135,9 @@ macOS 首次抓屏系统会要「屏幕录制」授权，授权记在启动它�
 ## 平台与已知边界
 
 - **macOS**：已验证，抓屏 / 窗口枚举 / 整窗抓 / 托盘 / Dock 图标动态显隐都在本机
-  真跑。
+  真跑；录屏 mp4 走 VideoToolbox H.264 硬编。
 - **Windows**：实现齐全（BitBlt + GDI+），但只有 mingw 编译级证据，**没有真机
-  读数**。
+  读数**；录屏 mp4 仍走 MJPEG。
 - **Linux-Wayland**：portal 抓屏可用；窗口枚举、窗口级置顶属于协议不给的能力，
   诚实缺席（悬停保持手动框选，不算坏）。
 - **不做**（对照上游后明确不做的）：OCR、二维码、表格还原、翻译、文档导出、水印、

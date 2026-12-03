@@ -411,6 +411,16 @@ pub fn native_tray_set_icon(String) -> Unit raise @moonui.UiError
 
 pub fn native_tray_set_menu(@moonui.MenuBar, (Int32) -> Unit) -> Unit raise @moonui.UiError
 
+pub fn native_vt_avcc(Int64) -> Bytes
+
+pub fn native_vt_create(Int32, Int32, Int32, Int32) -> Int64
+
+pub fn native_vt_destroy(Int64) -> Unit
+
+pub fn native_vt_encode(Int64, Bytes, Int32) -> Bytes
+
+pub fn native_vt_last_key(Int64) -> Int32
+
 pub fn native_wait_messages(Int32) -> Int32
 
 pub fn native_walk_dir(String) -> Array[String]

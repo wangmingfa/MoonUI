@@ -1167,6 +1167,75 @@ pub fn native_screen_capture_display_excluding_window(
   )
 }
 
+// ---- VideoToolbox H.264 编码（`T464`，仅 macOS）----
+//
+// 录屏 mp4 的原生编码档：macOS 用系统 VideoToolbox，Windows / Linux 的
+// adapter 给空桩（create 返 0、其余返空包），调用方据此落回 MJPEG。句柄是
+// `moonui_ptr` 形状的裸整数，生命周期归调用方（必须 destroy）。
+
+///|
+extern "c" fn c_vt_create(
+  w : Int32,
+  h : Int32,
+  fps : Int32,
+  bitrate : Int32,
+) -> Int64 = "moonui_native_vt_create"
+
+///|
+#borrow(rgba)
+extern "c" fn c_vt_encode(
+  sess : Int64,
+  rgba : Bytes,
+  rgba_len : Int32,
+  pts_ms : Int32,
+) -> Bytes = "moonui_native_vt_encode"
+
+///|
+extern "c" fn c_vt_last_key(sess : Int64) -> Int32 = "moonui_native_vt_last_key"
+
+///|
+extern "c" fn c_vt_avcc(sess : Int64) -> Bytes = "moonui_native_vt_avcc"
+
+///|
+extern "c" fn c_vt_destroy(sess : Int64) -> Unit = "moonui_native_vt_destroy"
+
+///|
+/// 建 H.264 编码会话（`T464`）。宽高必须是偶数；`fps` / `bitrate` 传 0 用
+/// 默认值。返回 0 = 平台没有这条（Windows / Linux）或系统拒绝。
+pub fn native_vt_create(
+  w : Int32,
+  h : Int32,
+  fps : Int32,
+  bitrate : Int32,
+) -> Int64 {
+  c_vt_create(w, h, fps, bitrate)
+}
+
+///|
+/// 同步编一帧：`rgba` 是紧打包 RGBA，`pts_ms` 是毫秒时间戳。返回 AVCC 样本
+/// （4 字节 NAL 长度前缀）；空包 = 失败 / 丢帧。
+pub fn native_vt_encode(sess : Int64, rgba : Bytes, pts_ms : Int32) -> Bytes {
+  c_vt_encode(sess, rgba, rgba.length(), pts_ms)
+}
+
+///|
+/// 上一个样本是不是同步帧（写 `stss` 用）。
+pub fn native_vt_last_key(sess : Int64) -> Int32 {
+  c_vt_last_key(sess)
+}
+
+///|
+/// `avcC` box 的载荷（SPS/PPS）；还没编出第一帧时为空包。
+pub fn native_vt_avcc(sess : Int64) -> Bytes {
+  c_vt_avcc(sess)
+}
+
+///|
+/// 销毁会话（幂等）。
+pub fn native_vt_destroy(sess : Int64) -> Unit {
+  c_vt_destroy(sess)
+}
+
 ///|
 /// 光标在**桌面全局逻辑点坐标**里的位置（`T440`）：坐标空间与
 /// `native_display_list` 相同，可直接喂 `display_at` 判"光标在哪块屏"。

@@ -1,9 +1,12 @@
-/// MP4 封装器（`T464` 录屏 mp4 输出）：把一串 JPEG 帧装进 MP4 容器
-/// （Motion JPEG：视频轨样本项用 `jpeg` 四字符码）。
+/// MP4 封装器（`T464` 录屏 mp4 输出）。两条视频轨编码：
 ///
-/// 为什么是 MJPEG 而不是 H.264：H.264 编码器超出纯 MoonBit 的量级（与
-/// WebP/VP8 同一条边界），而基线 JPEG 是现成的（`jpeg.mbt`）。MJPEG 体积
-/// 比 H.264 大、帧间不压缩，但远小于 GIF 且不丢色彩。兼容性口径：
+/// - **H.264 / `avc1`**（macOS 优先）：码流由平台原生 VideoToolbox 编出
+///   （`native_vt_*`），本文件只负责容器与样本表。体积与编码速度都接近
+///   SnowShot 那档；Windows / Linux 没有这条原生编码器，仍用 MJPEG。
+/// - **MJPEG / `jpeg`**：纯 MoonBit 基线的 JPEG 帧序列（`jpeg.mbt`）。H.264
+///   编码器超出纯 MoonBit 的量级（与 WebP/VP8 同一条边界），所以非 macOS
+///   保留这条能跑通的路径。MJPEG 体积比 H.264 大、帧间不压缩，但远小于 GIF
+///   且不丢色彩。兼容性口径：
 /// ffmpeg / ffprobe / VLC 可解；macOS 的 AVFoundation（访达缩略图、空格
 /// 预览、QuickTime）也能打开并解码——前提是容器字段按规范写全（`tkhd`
 /// 的启用标志、`vmhd` 的 12 字节载荷、`dinf → dref → url` 三层嵌套，
@@ -68,13 +71,17 @@ fn mp4_matrix(out : Array[Byte]) -> Unit {
 }
 
 ///|
-/// JPEG 帧序列 → MP4（MJPEG 单视频轨）。`interval_ms` 是节拍间隔（毫秒），
-/// 时间刻度 1000（每帧 delta = interval_ms）。坏输入返回空包。
-pub fn mp4_encode_mjpeg(
+/// 单视频轨 MP4 的公共骨架：`entry` 是写进 `stsd` 的完整 sample entry box，
+/// `brand` 是 ftyp 的兼容品牌（`jpeg` / `avc1`），`stss` 非空时写同步样本表
+/// （1-based 样本号）。时间刻度 1000（delta 单位 = 毫秒）。坏输入返回空包。
+fn mp4_encode_video(
   w : Int32,
   h : Int32,
   frames : Array[Bytes],
   durations : Array[Int32],
+  brand : String,
+  entry : Array[Byte],
+  stss : Array[Int32],
 ) -> Bytes {
   let n = frames.length()
   if w <= 0 || h <= 0 || n == 0 || durations.length() != n {
@@ -94,7 +101,7 @@ pub fn mp4_encode_mjpeg(
   mp4_u32(ftyp, 0x200)
   mp4_fourcc(ftyp, "isom")
   mp4_fourcc(ftyp, "iso2")
-  mp4_fourcc(ftyp, "jpeg")
+  mp4_fourcc(ftyp, brand)
   mp4_fourcc(ftyp, "mp41")
   let ftyp_box = mp4_box("ftyp", ftyp)
   for b in ftyp_box {
@@ -117,35 +124,10 @@ pub fn mp4_encode_mjpeg(
   let stsd : Array[Byte] = []
   mp4_u32(stsd, 0) // version/flags
   mp4_u32(stsd, 1) // entry_count
-  // VisualSampleEntry（'jpeg'）：78 字节固定头。
-  mp4_u32(stsd, 78 + 8)
-  mp4_fourcc(stsd, "jpeg")
+  for b in entry {
+    stsd.push(b)
+  }
   let mut r = 0
-  while r < 6 {
-    stsd.push(0)
-    r = r + 1
-  }
-  mp4_u16(stsd, 1) // data_reference_index
-  mp4_u16(stsd, 0) // pre_defined
-  mp4_u16(stsd, 0) // reserved
-  r = 0
-  while r < 12 {
-    stsd.push(0)
-    r = r + 1
-  }
-  mp4_u16(stsd, w)
-  mp4_u16(stsd, h)
-  mp4_u32(stsd, 0x00480000) // hres 72dpi
-  mp4_u32(stsd, 0x00480000) // vres
-  mp4_u32(stsd, 0) // reserved
-  mp4_u16(stsd, 1) // frame_count
-  r = 0
-  while r < 32 {
-    stsd.push(0) // compressorname（空）
-    r = r + 1
-  }
-  mp4_u16(stsd, 0x18) // depth 24
-  mp4_u16(stsd, 0xFFFF) // pre_defined -1
   let stts : Array[Byte] = []
   mp4_u32(stts, 0)
   // 时长 RLE：相邻相同 delta 合并成一条记录。录屏按帧去重后，一帧可能代表
@@ -205,6 +187,19 @@ pub fn mp4_encode_mjpeg(
   }
   for b in mp4_box("stco", stco) {
     stbl.push(b)
+  }
+  // 同步样本表（只有 H.264 需要）：1-based 样本号。缺省时所有样本都按同步
+  // 帧解释，AVFoundation 会从第一帧直接解码——有非关键帧时必须写全。
+  if stss.length() > 0 {
+    let sync : Array[Byte] = []
+    mp4_u32(sync, 0) // version/flags
+    mp4_u32(sync, stss.length()) // entry_count
+    for s in stss {
+      mp4_u32(sync, s)
+    }
+    for b in mp4_box("stss", sync) {
+      stbl.push(b)
+    }
   }
   // ---- minf：vmhd + dinf + stbl。 ----
   // vmhd 固定 12 字节载荷（version/flags + graphicsmode + opcolor×3）。
@@ -335,4 +330,100 @@ pub fn mp4_encode_mjpeg(
   out[at + 2] = ((mdat_len >> 8) & 0xFF).to_byte()
   out[at + 3] = (mdat_len & 0xFF).to_byte()
   Bytes::from_array(out)
+}
+
+///|
+/// VisualSampleEntry 的 78 字节载荷（含 8 字节 box 头）+ 可选编解码子 box
+/// （H.264 的 `avcC`）。返回完整的 sample entry box，直接塞进 `stsd`。
+fn mp4_sample_entry(
+  fcc : String,
+  w : Int32,
+  h : Int32,
+  extra : Array[Byte],
+) -> Array[Byte] {
+  let out : Array[Byte] = []
+  mp4_u32(out, 78 + 8 + extra.length())
+  mp4_fourcc(out, fcc)
+  let mut r = 0
+  while r < 6 {
+    out.push(0)
+    r = r + 1
+  }
+  mp4_u16(out, 1) // data_reference_index
+  mp4_u16(out, 0) // pre_defined
+  mp4_u16(out, 0) // reserved
+  r = 0
+  while r < 12 {
+    out.push(0)
+    r = r + 1
+  }
+  mp4_u16(out, w)
+  mp4_u16(out, h)
+  mp4_u32(out, 0x00480000) // hres 72dpi
+  mp4_u32(out, 0x00480000) // vres
+  mp4_u32(out, 0) // reserved
+  mp4_u16(out, 1) // frame_count
+  r = 0
+  while r < 32 {
+    out.push(0) // compressorname（空）
+    r = r + 1
+  }
+  mp4_u16(out, 0x18) // depth 24
+  mp4_u16(out, 0xFFFF) // pre_defined -1
+  for b in extra {
+    out.push(b)
+  }
+  out
+}
+
+///|
+/// JPEG 帧序列 → MP4（MJPEG 单视频轨）。坏输入返回空包。
+pub fn mp4_encode_mjpeg(
+  w : Int32,
+  h : Int32,
+  frames : Array[Bytes],
+  durations : Array[Int32],
+) -> Bytes {
+  mp4_encode_video(
+    w,
+    h,
+    frames,
+    durations,
+    "jpeg",
+    mp4_sample_entry("jpeg", w, h, []),
+    [],
+  )
+}
+
+///|
+/// H.264 码流 → MP4（`avc1` 单视频轨）。`samples` 是 VideoToolbox 输出的
+/// AVCC 样本（4 字节 NAL 长度前缀），`avcc` 是 `avcC` box 的载荷
+/// （SPS/PPS，`native_vt_avcc` 取），`keys[i]` 标记第 i 个样本是不是同步
+/// 帧（写进 `stss`）。时长口径与 MJPEG 那条相同（毫秒、RLE 写 stts）。
+pub fn mp4_encode_h264(
+  w : Int32,
+  h : Int32,
+  samples : Array[Bytes],
+  durations : Array[Int32],
+  avcc : Bytes,
+  keys : Array[Bool],
+) -> Bytes {
+  let n = samples.length()
+  if n == 0 || avcc.length() == 0 || keys.length() != n {
+    return b""
+  }
+  let cfg : Array[Byte] = []
+  for b in avcc {
+    cfg.push(b)
+  }
+  let entry = mp4_sample_entry("avc1", w, h, mp4_box("avcC", cfg))
+  let stss : Array[Int32] = []
+  let mut i = 0
+  while i < n {
+    if keys[i] {
+      stss.push(i + 1)
+    }
+    i = i + 1
+  }
+  mp4_encode_video(w, h, samples, durations, "avc1", entry, stss)
 }

@@ -3878,6 +3878,12 @@ moonui_ptr moonui_native_walk_dir(const char *path, int len) {
   return (moonui_ptr)out;
 }
 
+moonui_ptr moonui_native_vt_create(int width, int height, int fps, int bitrate) { return 0; }
+moonbit_bytes_t moonui_native_vt_encode(moonui_ptr session, const char *rgba,
+                                        int rgba_len, int pts_ms) { return 0; }
+int moonui_native_vt_last_key(moonui_ptr session) { return 0; }
+moonbit_bytes_t moonui_native_vt_avcc(moonui_ptr session) { return 0; }
+void moonui_native_vt_destroy(moonui_ptr session) { }
 
 #ifdef MOONUI_MOCK_GTK
 /* 假头构建专用：手写实现文件的替身，保住"每个 ABI 符号都有定义"。 */
