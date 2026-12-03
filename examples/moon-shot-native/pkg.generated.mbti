@@ -12,6 +12,8 @@ pub const BADGE_FONT : Double = 15.0
 
 pub const BUBBLE_BUMP : Double = 11.0
 
+pub const JPEG_QUALITY : Int32 = 75
+
 pub const MAX_MOSAIC_CELLS : Int32 = 4096
 
 pub const MEASURE_FONT : Double = 14.0
@@ -118,6 +120,8 @@ pub fn index_of_i32(Array[Int32], Int32) -> Int32?
 
 pub fn join_pngs(Array[Bytes]) -> Bytes
 
+pub fn jpeg_encode_rgba(Int32, Int32, Bytes) -> Bytes
+
 pub fn key_char(String) -> String?
 
 pub fn loupe_pick(Bytes, Int32, Int32, Int32, Int32, Int32) -> Int32
@@ -153,6 +157,8 @@ pub fn mosaic_cell_count(Int32, Int32, Int32) -> Int32
 pub fn mosaic_cell_rgb(@native-common.Canvas, Int32, Int32, Int32, Int32) -> Int32
 
 pub fn mosaic_cells(Int32, Int32, Int32, Int32, Int32) -> Array[(Int32, Int32, Int32, Int32)]
+
+pub fn mp4_encode_mjpeg(Int32, Int32, Array[Bytes], Int32) -> Bytes
 
 pub fn paint_pin(@moonui.DrawList, @moonui.PaintEnv) -> Unit
 
@@ -222,7 +228,7 @@ pub fn scroll_selftest(Bytes, Int32, Int32) -> (StitchPlan, Bytes, PngDiff)
 
 pub fn scroll_tol() -> Int32
 
-pub fn settings_cycle(Settings, Int32, Int32, Int32) -> (Int32, Int32, Theme)?
+pub fn settings_cycle(Settings, Int32, Int32, Int32) -> (Int32, Int32, Theme, String)?
 
 pub fn settings_hit(Double, Double, Double, Double) -> Int32?
 
@@ -371,6 +377,10 @@ pub enum Hit {
   Edge(Handle)
 }
 
+type JpegBits
+
+type JpegHuff
+
 #derive(Eq, @debug.Debug)
 pub(all) enum MainHit {
   Row(Int32)
@@ -438,6 +448,7 @@ pub(all) struct Settings {
   mut color : Int32
   mut width : Int32
   mut theme : Theme
+  mut rec_format : String
 }
 pub fn Settings::default() -> Self
 pub fn Settings::parse(String, Self) -> Self

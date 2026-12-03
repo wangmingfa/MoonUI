@@ -965,6 +965,22 @@ X11 明确不做，诚实缺席）。
   现在只定裁剪参数就返回。**仍剩的边界**：最后一步 `gif_encode`（含逐帧
   LZW）还是一次同步算完，全屏长录制在"编码中"最后一拍仍可能有秒级停顿，
   要彻底消掉得把 LZW 也按帧切开（未做）。
+  **MP4 输出（默认）+ 放大镜修复**（2026-12-03）：①起录时放大镜没收掉，
+  跟着光标乱入帧里（Windows / Linux 真拍得到）——`loupe_bolt` 显隐条件加
+  `shot.rec is None`，`rec_start` 里立即收。②录屏默认输出 **MP4**：新增
+  `jpeg.mbt`（基线 JPEG 编码器，4:4:4、标准 Annex K 表、质量 75，纯 MoonBit
+  零 ABI——H.264 超出范围与 WebP/VP8 同一条边界）+ `mp4.mbt`（MJPEG 容器
+  封装，`jpeg` 样本项，ftyp/mdat/moov 手工组装）。设置面板加第 5 行
+  "录制格式"（settings_cycle 返回四元组，settings 新增 `rec_format` 字段，
+  默认 `mp4`，点击 mp4↔gif 轮换，`~/.moon-shot.conf` 的
+  `rec_format=gif` 手改也认），落盘后缀跟随（`MoonShot_rec_<时间戳>.mp4`
+  / `.gif`）。**判据**：`jpeg_wbtest.mbt` 4 条（FDCT 常数块解析真值、幅值
+  类别与规范化码字、编码结构 SOI/EOI/SOF0 尺寸/四张 DHT、坏输入）+
+  `mp4_wbtest.mbt` 2 条（顶层 box 遍历 / mdat 载荷逐字节 / stco-stsz 对
+  账、坏输入），`moon test examples/moon-shot-native` 167/167。**边界**：
+  ffmpeg / ffprobe / VLC 可解 MJPEG-in-MP4（真机 ffprobe 取证待跑一次）；
+  macOS QuickTime 兼容性未知；MP4 每帧 JPEG 在逐帧拍里多一道压缩，编码
+  中进度比 GIF 慢一点。
 - [ ] **快捷键可配置 + 冲突检测**（`T465`，2026-12-01 记）
   设置面板（`T442`）只有颜色/线宽/主题/保存目录；`tool_by_key` 与全局热键
   都是写死的表。补法：把"键 → 动作"抽成 `KeyMap`（默认表 + 存档覆盖），

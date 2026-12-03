@@ -89,11 +89,19 @@ pub(all) struct Settings {
   /// 默认线宽下标（`style_widths()`）。
   mut width : Int32
   mut theme : Theme
+  /// 录屏输出格式（`T464`）：`"mp4"`（默认）或 `"gif"`。
+  mut rec_format : String
 }
 
 ///|
 pub fn Settings::default() -> Settings {
-  Settings::{ save_dir: "", color: 0, width: 1, theme: Dark, }
+  Settings::{
+    save_dir: "",
+    color: 0,
+    width: 1,
+    theme: Dark,
+    rec_format: "mp4",
+  }
 }
 
 ///|
@@ -114,6 +122,7 @@ pub fn Settings::parse(text : String, base : Settings) -> Settings {
     color: base.color,
     width: base.width,
     theme: base.theme,
+    rec_format: base.rec_format,
   }
   for raw in text.split("\n") {
     // `trim` 给的是视图，`split` 收 String——先 own 一份，否则按视图切出来的
@@ -140,6 +149,11 @@ pub fn Settings::parse(text : String, base : Settings) -> Settings {
         out.width = parse_i32(val, out.width)
       } else if key == "theme" {
         out.theme = theme_of(val)
+      } else if key == "rec_format" {
+        // 只认 mp4/gif，写别的字串当没写（保留原值）。
+        if val == "mp4" || val == "gif" {
+          out.rec_format = val
+        }
       }
     }
   }
@@ -163,20 +177,22 @@ pub fn Settings::to_text(self : Settings) -> String {
   self.width.to_string() +
   "\ntheme=" +
   t +
+  "\nrec_format=" +
+  self.rec_format +
   "\n"
 }
 
 ///|
-/// 设置面板的格子布局：居中一张卡，4 行 × 44pt，返回 `[x,y,w,h]`（行序恒定：
-/// 0 保存目录 / 1 默认颜色 / 2 默认线宽 / 3 主题）。与工具条同一条纪律——
-/// 画与判共用这一份坐标。
+/// 设置面板的格子布局：居中一张卡，5 行 × 44pt，返回 `[x,y,w,h]`（行序恒定：
+/// 0 保存目录 / 1 默认颜色 / 2 默认线宽 / 3 主题 / 4 录制格式）。与工具条同一
+/// 条纪律——画与判共用这一份坐标。
 pub fn settings_layout(
   vw : Double,
   vh : Double,
 ) -> Array[(Double, Double, Double, Double)] {
   let card_w = clampf(vw - 80.0, 320.0, 460.0)
   let row_h = 44.0
-  let rows = 4
+  let rows = 5
   let card_h = row_h * rows.to_double() + 16.0
   let x0 = (vw - card_w) / 2.0
   let y0 = (vh - card_h) / 2.0
@@ -206,27 +222,31 @@ pub fn settings_hit(vw : Double, vh : Double, x : Double, y : Double) -> Int32? 
 
 ///|
 /// 点一行之后的新值（纯函数，判据直接钉）：`row` 0 目录不轮换（返回 None，
-/// 面板只回显），1/2 在下标空间里 +1 取模，3 主题翻转。
+/// 面板只回显），1/2 在下标空间里 +1 取模，3 主题翻转，4 录制格式 mp4↔gif。
 pub fn settings_cycle(
   settings : Settings,
   row : Int32,
   n_colors : Int32,
   n_widths : Int32,
-) -> (Int32, Int32, Theme)? {
+) -> (Int32, Int32, Theme, String)? {
+  let fmt = if settings.rec_format == "gif" { "mp4" } else { "gif" }
   if row == 1 {
     let n = maxi(1, n_colors)
-    return Some(((settings.color + 1) % n, settings.width, settings.theme))
+    return Some(((settings.color + 1) % n, settings.width, settings.theme, fmt))
   }
   if row == 2 {
     let n = maxi(1, n_widths)
-    return Some((settings.color, (settings.width + 1) % n, settings.theme))
+    return Some((settings.color, (settings.width + 1) % n, settings.theme, fmt))
   }
   if row == 3 {
     let t = match settings.theme {
       Dark => Light
       Light => Dark
     }
-    return Some((settings.color, settings.width, t))
+    return Some((settings.color, settings.width, t, fmt))
+  }
+  if row == 4 {
+    return Some((settings.color, settings.width, settings.theme, fmt))
   }
   None
 }

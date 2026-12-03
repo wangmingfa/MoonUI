@@ -151,6 +151,9 @@ struct Shot {
   /// 是矩形工具，与 `Tool::hotkey` 冲突，走修饰键与 ⌘S/⌘P 同族）。帧攒在
   /// 会话里，停止时按当前选区裁剪编码——字段可变性在 `RecSession` 里面。
   mut rec : RecSession?
+  /// 录屏输出格式的镜像（`T464`）：settings.rec_format 的画布侧只读副本，
+  /// 面板行尾回显与停止时编码都看它。来源与 `theme`/`style_*` 同一模式。
+  mut rec_format : String
 }
 
 ///|
@@ -1640,7 +1643,7 @@ fn draw_settings_panel(
     rgb=ui.bar_text,
   )
   let labels : Array[String] = [
-    "保存目录", "默认颜色", "默认线宽", "主题",
+    "保存目录", "默认颜色", "默认线宽", "主题", "录制格式",
   ]
   let mut i = 0
   while i < cells.length() {
@@ -1701,11 +1704,23 @@ fn draw_settings_panel(
         radius=minf(2.0, bar / 2.0),
         rgb=ui.bar_text,
       )
-    } else {
+    } else if i == 3 {
       let name = st.theme.name()
       let (tw, _) = env.measure_text(name, 12.0, true)
       dl.text(
         name,
+        cx + cw - 10.0 - tw,
+        cy + ch / 2.0 - 8.0,
+        size=12.0,
+        bold=true,
+        rgb=ui.dim_text,
+      )
+    } else {
+      // 录制格式（`T464`）：行尾回显当前值，点击在 mp4 / gif 间轮换。
+      let shown = if st.rec_format == "gif" { "GIF" } else { "MP4" }
+      let (tw, _) = env.measure_text(shown, 12.0, true)
+      dl.text(
+        shown,
         cx + cw - 10.0 - tw,
         cy + ch / 2.0 - 8.0,
         size=12.0,
@@ -1869,8 +1884,8 @@ fn shot_path() -> String {
 
 ///|
 /// 录屏 GIF 的落盘路径（`T464`）：与 `shot_path` 同一目录与时间戳口径，
-/// 文件名用 `MoonShot_rec_` 前缀区分（`.gif` 后缀）。
-fn rec_path() -> String {
+/// 文件名用 `MoonShot_rec_` 前缀区分，后缀跟格式走（`.mp4` / `.gif`）。
+fn rec_path(ext : String) -> String {
   let stamp = match @native-common.native_local_datetime() {
     Some(t) => t
     None => "epoch-\{@native-common.native_time_ms() / 1000}"
@@ -1884,7 +1899,7 @@ fn rec_path() -> String {
   } else {
     sep
   }
-  dir + tail + "MoonShot_rec_" + stamp + ".gif"
+  dir + tail + "MoonShot_rec_" + stamp + "." + ext
 }
 
 ///|
@@ -2350,6 +2365,7 @@ fn main raise {
     pinmgr_open: false,
     pin_rows: [],
     rec: None,
+    rec_format: settings.rec_format,
   }
   // 底图：原生 Image 控件（平台解码/方向，Retina 由控件自己处理）。
   let bg = @moonui.Widget::image(b)
@@ -2581,10 +2597,13 @@ fn main raise {
   let loupe_bolt = fn() -> Unit raise @moonui.UiError {
     // 主设置页（`T469`）不画放大镜：它只用截图页的整屏量尺与底图，主页面
     // 上鼠标划过设置卡片时弹出来既没有取样对象也挡视线。
+    // 录制中（`T464`）也不画：放大镜跟着光标走，录进帧里就是一块乱入的
+    // 取样面板（mac 排除自窗、帧里没有；Windows / Linux 会真拍到）。
     let show = shot.mode is ShotPage &&
       !dragging(shot.drag) &&
       shot.cursor is Some(_) &&
-      shot.img is Some(_)
+      shot.img is Some(_) &&
+      shot.rec is None
     if !show {
       if loupe_shown {
         loupe_shown = false
@@ -3067,16 +3086,18 @@ fn main raise {
           style_colors().length(),
           style_widths().length(),
         ) {
-        Some((c, wd, th)) => {
+        Some((c, wd, th, fmt)) => {
           settings.color = c
           settings.width = wd
           settings.theme = th
+          settings.rec_format = fmt
           shot.style_color = c
           shot.style_width = wd
           shot.theme = th
+          shot.rec_format = fmt
           persist_settings(settings)
           println(
-            "SETTINGS row=\{row} color=\{c} width=\{wd} theme=\{th.name()} -> \{settings_path()}",
+            "SETTINGS row=\{row} color=\{c} width=\{wd} theme=\{th.name()} rec=\{fmt} -> \{settings_path()}",
           )
         }
         None =>
@@ -4023,8 +4044,9 @@ fn main raise {
       }
       None => ()
     }
-    // 第二段：停止后的编码。每拍只解码 + 裁剪一帧，单次阻塞控制在一帧的
-    // 量级，状态栏的进度能真的画出来（`rec_enc` 置 None 才落编码那一步）。
+    // 第二段：停止后的编码。每拍只解码 + 裁剪一帧（mp4 格式再顺带做该帧的
+    // JPEG 压缩），单次阻塞控制在一帧的量级，状态栏的进度能真的画出来
+    // （`rec_enc` 置 None 才落编码那一步）。
     match rec_enc {
       Some(s) => {
         if s.frames.length() > 0 {
@@ -4034,7 +4056,16 @@ fn main raise {
           if r.length() == enc_w * enc_h * 4 {
             let c = crop_rgba(r, enc_w, enc_h, enc_x, enc_y, enc_cw, enc_ch)
             if c.length() == enc_cw * enc_ch * 4 {
-              enc_rgba.push(c)
+              // GIF 攒紧打包 RGBA（最后一起 LZW）；MP4 攒逐帧 JPEG 码流
+              // （容器只负责封装）。
+              let payload = if shot.rec_format == "gif" {
+                c
+              } else {
+                jpeg_encode_rgba(enc_cw, enc_ch, c)
+              }
+              if payload.length() > 0 {
+                enc_rgba.push(payload)
+              }
             }
           }
           shot.status = "编码中 \{enc_rgba.length()}/\{s.frames.length() + enc_rgba.length()} 帧…"
@@ -4042,19 +4073,26 @@ fn main raise {
           return true
         }
         rec_enc = None
-        let gif = if enc_rgba.length() > 0 {
-          gif_encode(enc_cw, enc_ch, enc_rgba, enc_delay)
+        // GIF：LZW 编一整个动画；MP4：把 JPEG 帧装进容器（每帧 delta =
+        // 节拍间隔，`enc_delay` 是百分之一秒口径，×10 回毫秒）。
+        let encoded = if shot.rec_format == "gif" {
+          if enc_rgba.length() > 0 {
+            gif_encode(enc_cw, enc_ch, enc_rgba, enc_delay)
+          } else {
+            b""
+          }
         } else {
-          b""
+          mp4_encode_mjpeg(enc_cw, enc_ch, enc_rgba, enc_delay * 10)
         }
-        if gif.length() > 0 {
-          let path = rec_path()
-          @moonui.Fs::write_bytes_atomic(path, gif) catch {
+        let ext = if shot.rec_format == "gif" { "gif" } else { "mp4" }
+        if encoded.length() > 0 {
+          let path = rec_path(ext)
+          @moonui.Fs::write_bytes_atomic(path, encoded) catch {
             _ => println("REC 写盘失败：\{path}")
           }
           shot.status = "录制已保存：\{enc_rgba.length()} 帧 \{enc_cw}×\{enc_ch} → \{path}"
           println(
-            "REC saved frames=\{enc_rgba.length()} size=\{enc_cw}×\{enc_ch} path=\{path}",
+            "REC saved fmt=\{ext} frames=\{enc_rgba.length()} size=\{enc_cw}×\{enc_ch} path=\{path}",
           )
         } else {
           shot.status = "录制失败：没有可编码的帧"
@@ -4073,6 +4111,8 @@ fn main raise {
         shot.rec = Some(RecSession::new(now))
         shot.status = "录制开始（⌘R 停止）"
         println("REC start interval=\{REC_INTERVAL_MS}ms")
+        // 起录立刻收放大镜（显隐条件里已有录制闸门，这里不等下一拍）。
+        loupe_bolt()
         face.repaint()
       }
     }
@@ -4136,13 +4176,15 @@ fn main raise {
                 style_colors().length(),
                 style_widths().length(),
               ) {
-              Some((c, wd, th)) => {
+              Some((c, wd, th, fmt)) => {
                 settings.color = c
                 settings.width = wd
                 settings.theme = th
+                settings.rec_format = fmt
                 shot.style_color = c
                 shot.style_width = wd
                 shot.theme = th
+                shot.rec_format = fmt
                 persist_settings(settings)
                 shot.status = "已保存：\{settings_path()}"
               }
@@ -4262,13 +4304,15 @@ fn main raise {
                   style_colors().length(),
                   style_widths().length(),
                 ) {
-                Some((c, wd, th)) => {
+                Some((c, wd, th, fmt)) => {
                   settings.color = c
                   settings.width = wd
                   settings.theme = th
+                  settings.rec_format = fmt
                   shot.style_color = c
                   shot.style_width = wd
                   shot.theme = th
+                  shot.rec_format = fmt
                   persist_settings(settings)
                   shot.status = "设置已保存：\{settings_path()}"
                 }

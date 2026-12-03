@@ -1,0 +1,80 @@
+/// MP4 封装器的判据：结构取证。不引解码器——顶层 box 遍历、mdat 里逐字节
+/// 对回帧载荷、stco 指向 mdat 载荷起点、stsz 样本数与逐帧大小。真解码
+/// （ffprobe 数帧）走真机判据，见 `TODO.md` T464 条目。
+
+///|
+/// 大端 32 位读数（测试用）。
+fn mp4_test_u32(b : Bytes, at : Int32) -> Int32 {
+  b[at].to_int() * 0x1000000 +
+  b[at + 1].to_int() * 0x10000 +
+  b[at + 2].to_int() * 0x100 +
+  b[at + 3].to_int()
+}
+
+///|
+/// 在 [at, end) 里字节级找 fourcc（moov 里的 box 是多层嵌套，top-level
+/// 步进走不进去；这些四字符码在缓冲区里各只出现一次，朴素扫描即可）。
+fn mp4_test_find(b : Bytes, fcc : String, at : Int32, end : Int32) -> Int32 {
+  let c0 = fcc[0].to_int()
+  let c1 = fcc[1].to_int()
+  let c2 = fcc[2].to_int()
+  let c3 = fcc[3].to_int()
+  let mut p = at
+  while p + 4 <= end {
+    if b[p].to_int() == c0 &&
+      b[p + 1].to_int() == c1 &&
+      b[p + 2].to_int() == c2 &&
+      b[p + 3].to_int() == c3 {
+      return p
+    }
+    p = p + 1
+  }
+  -1
+}
+
+///|
+test "moon-shot MP4：顶层结构、mdat 载荷与样本表" {
+  let f0 : Array[Byte] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+  let f1 : Array[Byte] = [11, 12, 13, 14]
+  let frames : Array[Bytes] = [Bytes::from_array(f0), Bytes::from_array(f1)]
+  let mp4 = mp4_encode_mjpeg(64, 32, frames, 250)
+  assert_true(mp4.length() > 0)
+  let total = mp4.length()
+  // 顶层三个 box：ftyp、mdat、moov，依次相接直到结尾。
+  let s0 = mp4_test_u32(mp4, 0)
+  let s1 = mp4_test_u32(mp4, s0)
+  let s2 = mp4_test_u32(mp4, s0 + s1)
+  assert_eq(s0 + s1 + s2, total)
+  // ftyp 的 major brand 是 isom。
+  assert_eq(mp4[8].to_int(), 'i'.to_int())
+  assert_eq(mp4[9].to_int(), 's'.to_int())
+  // mdat 载荷 = 两帧背靠背。find 返回的是 fourcc 位置（= box 头 +4），
+  // 所以载荷起点 = mdat_at + 4。
+  let b11 : Byte = 11
+  let b14 : Byte = 14
+  let mdat_at = mp4_test_find(mp4, "mdat", 0, total)
+  assert_true(mdat_at >= 0)
+  assert_eq(mp4[mdat_at + 4 + 10], b11)
+  assert_eq(mp4[mdat_at + 4 + 10 + 3], b14)
+  // moov：stco 的唯一条目要指向 mdat 载荷起点；stsz 数 2 帧。
+  let moov_at = mp4_test_find(mp4, "moov", 0, total)
+  assert_true(moov_at >= 0)
+  let stco_at = mp4_test_find(mp4, "stco", moov_at, total)
+  // stco：fourcc 后 4 字节 version/flags + 4 字节 entry_count → 首条目 +12。
+  assert_eq(mp4_test_u32(mp4, stco_at + 12), mdat_at + 4)
+  let stsz_at = mp4_test_find(mp4, "stsz", moov_at, total)
+  // stsz：+4 version/flags，+8 sample_size（非等长为 0），+12 sample_count，
+  // +16 起逐帧大小。
+  assert_eq(mp4_test_u32(mp4, stsz_at + 12), 2) // sample_count
+  assert_eq(mp4_test_u32(mp4, stsz_at + 16), 10) // 第一帧大小
+  assert_eq(mp4_test_u32(mp4, stsz_at + 20), 4) // 第二帧大小
+}
+
+///|
+test "moon-shot MP4：坏输入返回空包" {
+  let f : Array[Byte] = [1, 2, 3]
+  assert_true(mp4_encode_mjpeg(0, 8, [Bytes::from_array(f)], 250).length() == 0)
+  assert_true(mp4_encode_mjpeg(8, 0, [Bytes::from_array(f)], 250).length() == 0)
+  assert_true(mp4_encode_mjpeg(8, 8, [], 250).length() == 0)
+  assert_true(mp4_encode_mjpeg(8, 8, [Bytes::from_array(f)], 0).length() == 0)
+}

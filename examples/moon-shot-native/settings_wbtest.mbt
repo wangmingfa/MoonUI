@@ -45,7 +45,13 @@ test "T442 settings: 值里允许再有等号（路径/URL）" {
 
 ///|
 test "T442 settings: 序列化再解析往返" {
-  let a = Settings::{ save_dir: "/tmp/x", color: 3, width: 2, theme: Light, }
+  let a = Settings::{
+    save_dir: "/tmp/x",
+    color: 3,
+    width: 2,
+    theme: Light,
+    rec_format: "mp4",
+  }
   let b = Settings::parse(a.to_text(), Settings::default())
   assert_eq(b.save_dir, "/tmp/x")
   assert_eq(b.color, 3)
@@ -54,9 +60,9 @@ test "T442 settings: 序列化再解析往返" {
 }
 
 ///|
-test "T442 settings: 布局 4 行、行宽一致、居中" {
+test "T442 settings: 布局 5 行、行宽一致、居中" {
   let cells = settings_layout(1000.0, 800.0)
-  assert_eq(cells.length(), 4)
+  assert_eq(cells.length(), 5)
   let (x0, _, w0, _) = cells[0]
   let mut i = 1
   while i < cells.length() {
@@ -87,30 +93,42 @@ test "T442 settings: 命中行；面板外为 None" {
 
 ///|
 test "T442 settings: 轮换取模/翻主题/目录行不轮换" {
-  let base = Settings::{ save_dir: "", color: 2, width: 1, theme: Dark, }
-  // 颜色 8 档：2 → 3。
+  let base = Settings::{
+    save_dir: "",
+    color: 2,
+    width: 1,
+    theme: Dark,
+    rec_format: "mp4",
+  }
+  // 颜色 8 档：2 → 3。fmt 随行携带的是轮换后的新值（mp4 → gif）。
   match settings_cycle(base, 1, 8, 4) {
-    Some((c, w, t)) => {
+    Some((c, w, t, fmt)) => {
       assert_eq(c, 3)
       assert_eq(w, 1)
       assert_true(t is Dark)
+      assert_eq(fmt, "gif")
     }
     None => fail("行 1 应当可轮换")
   }
   // 末档回绕到 0。
   match settings_cycle(base, 1, 3, 4) {
-    Some((c, _, _)) => assert_eq(c, 0)
+    Some((c, _, _, _)) => assert_eq(c, 0)
     None => fail("行 1 应当可轮换")
   }
   // 线宽 4 档：1 → 2。
   match settings_cycle(base, 2, 8, 4) {
-    Some((_, w, _)) => assert_eq(w, 2)
+    Some((_, w, _, _)) => assert_eq(w, 2)
     None => fail("行 2 应当可轮换")
   }
   // 主题翻转。
   match settings_cycle(base, 3, 8, 4) {
-    Some((_, _, t)) => assert_true(t is Light)
+    Some((_, _, t, _)) => assert_true(t is Light)
     None => fail("行 3 应当可轮换")
+  }
+  // 录制格式：mp4 → gif。
+  match settings_cycle(base, 4, 8, 4) {
+    Some((_, _, _, fmt)) => assert_eq(fmt, "gif")
+    None => fail("行 4 应当可轮换")
   }
   // 目录行不轮换。
   assert_eq(settings_cycle(base, 0, 8, 4), None)
@@ -121,7 +139,7 @@ test "T442 settings: 轮换取模/翻主题/目录行不轮换" {
 test "T442 settings: 越界下标不越界（n 为 0 时按 1 兜底）" {
   let base = Settings::default()
   match settings_cycle(base, 1, 0, 0) {
-    Some((c, w, _)) => {
+    Some((c, w, _, _)) => {
       // n=0 时取模按 1 兜底：`(0+1) % 1 == 0`；线宽这一行不动。
       assert_eq(c, 0)
       assert_eq(w, 1)
