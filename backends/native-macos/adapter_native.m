@@ -2697,6 +2697,27 @@ int moonui_native_window_corner_radius(moonui_ptr w) {
   return win.corner_radius;
 }
 
+/* 窗口透明底（`T464`）：自绘的圆角浮条要真圆角，圆角外的四角必须透出桌面。
+ * 内容视图（MoonuiCustomView）是 layer-backed 且不设 backgroundColor，present
+ * 贴进来的 CGImage 带 alpha，所以把窗口这层 opaque=NO + clearColor 之后，
+ * 没画到的像素就真的透明。无边框窗的阴影在建窗时已关（见 set_frameless），
+ * 这里只把阴影缓存作废，免得换底后还挂着按不透明矩形算的旧影子。 */
+int moonui_native_window_set_transparent(moonui_ptr w, int on) {
+  NSWindow *win;
+  TRACE("window_set_transparent");
+  win = moonui_native_nswindow(w);
+  if (win == nil) {
+    return -1;
+  }
+  @autoreleasepool {
+    [win setOpaque:(on != 0 ? NO : YES)];
+    [win setBackgroundColor:(on != 0 ? [NSColor clearColor]
+                                    : [NSColor windowBackgroundColor])];
+    [win invalidateShadow];
+  }
+  return 1;
+}
+
 int64_t moonui_native_window_movable_probe(moonui_ptr w) {
   TRACE("window_movable_probe");
   /* 两位打包：bit0 = `isMovableByWindowBackground`（我们点的开关）；

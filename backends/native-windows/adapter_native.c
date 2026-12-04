@@ -5071,6 +5071,16 @@ int moonui_native_window_frameless(moonui_ptr w) {
   return bits;
 }
 
+/* 窗口透明底（`T464`）：**缺席**，恒返回 -2（调用方按不透明处理，浮条四角
+ * 画方）。Win32 这侧的绘制是 GDI 双缓冲整帧 BitBlt，没有 per-pixel alpha
+ * 通道：要真透明只能把整条绘制路径换成 UpdateLayeredWindow + 预乘 BGRA，或
+ * 用 `LWA_COLORKEY` 色键——后者要求绘制侧把一个"魔数颜色"当透明色刷满背景，
+ * 等于把实现细节漏进 ABI，不如缺席诚实。口径见 adapter.h 段注。 */
+int moonui_native_window_set_transparent(moonui_ptr w, int on) {
+  /* `w` / `on` 不用：这一侧根本没有"透明"这档（见上）。 */
+  return -2;
+}
+
 /* `T437`：WS_POPUP 且无 WS_CAPTION / WS_THICKFRAME 的窗，系统本就无从下手
  * （Aero Snap 要 THICKFRAME，拖动要 caption）——没有可关的开关，setter 记账、
  * getter 照账回。真有手势那天（比如日后给某类窗加了 THICKFRAME）再换真实现。 */

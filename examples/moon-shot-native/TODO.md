@@ -1179,12 +1179,20 @@ X11 明确不做，诚实缺席）。
   断言，`moon test` 220/220。**边界**：①非 mac 没有窗口排除，整屏（无选区）
   录制时浮条会被拍进成片，有选区时贴外侧不受影响；②浮条首击在后台应用里只
   激活本进程、第二击才停（AppKit 后台窗的常规行为），托盘那条路不需要激活。
-  **浮条两处真机修正**（2026-12-04）：①圆角：mac 的无边框窗不透明、也没有
-  设透明底的 ABI（`window_set_corner_radius` 在 mac 是记账空操作），画圆角会在
-  四角露出窗口浅色底，看起来像"白直角上叠了个黑圆角"——改成整块铺满的直角
-  深色条，等有透明窗 ABI 再换回圆角。②⌘R 失效：覆盖窗藏着之后键事件没处可去，
-  起录时把键盘焦点交给浮条（`app.set_focus`），浮条窗自己接 ⌘R / Ctrl+R / Esc
-  即停；切到别的应用后本进程收不到键，走托盘或点浮条。
+  **浮条两处真机修正 + 透明窗 ABI**（2026-12-04）：①圆角：mac 的无边框窗不透明、
+  也没有设透明底的 ABI（`window_set_corner_radius` 在 mac 是记账空操作），画圆角
+  会在四角露出窗口浅色底，看起来像"白直角上叠了个黑圆角"。先改成直角铺满救急，
+  随后补了框架 ABI `moonui_native_window_set_transparent(w, on)`：mac
+  `setOpaque:NO` + clearColor（内容视图无底色，四角直接透桌面）、Linux/GTK4 给
+  窗口挂 CSS 把窗口底设 transparent（需要合成器）、Windows 缺席返回 -2（GDI
+  双缓冲没有 per-pixel alpha，色键会把实现细节漏进 ABI）。浮条按返回值决定画
+  圆角还是方角（`hud_round`）。②⌘R 失效：覆盖窗藏着之后键事件没处可去，起录时
+  把键盘焦点交给浮条（`app.set_focus`），浮条窗自己接 ⌘R / Ctrl+R / Esc 即停；
+  切到别的应用后本进程收不到键，走托盘或点浮条。**判据**：`moon check
+  --deny-warn`、`abi-symbols.sh`（299 个声明三端全有定义）、`abi-coverage.js`
+  （mac real +1 / windows absent +1 / linux impl +1，基线已更新）、
+  `mock-gtk-check.sh` 688 项、`gtk4-sysroot-check.sh` 两套最低口径、
+  `moon-shot-native` 220/220。
   **编码继续提速 + 帧序修复**（2026-12-04）：①停止编码的单拍预算 20ms→45ms
   （节拍 50ms），单帧 ~29ms 时一拍两帧，13 秒 / 45 帧从 2833ms 降到与解码
   下限同量级。②新增 PNG 字节级去重：录制帧 PNG 与上一张逐字节相同就不解码、

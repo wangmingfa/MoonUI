@@ -2585,13 +2585,18 @@ fn paint_rec_hud(
   dl : @moonui.DrawList,
   env : @moonui.PaintEnv,
   st : Shot,
+  round : Bool,
 ) -> Unit {
   let w = env.size.width
   let h = env.size.height
-  // 整块铺满、直角：这窗是不透明的（mac 无边框窗也设不了透明底），画圆角
-  // 时四角会露出窗口自己的浅色底，看起来像"白直角上叠了个黑圆角"。等有
-  // 透明窗 ABI 再换回圆角。
-  dl.fill_rect(0.0, 0.0, w, h, rgb=0x11161F, alpha=255)
+  // 圆角只在窗口底真透明时才画（`round`）：不透明的窗上画圆角，四角露的是
+  // 窗口自己的浅色底，看着像"白直角上叠了个黑圆角"。Windows 没有透明档，
+  // 那边就整块方角铺满。
+  if round {
+    dl.fill_rect(0.0, 0.0, w, h, radius=10.0, rgb=0x11161F, alpha=255)
+  } else {
+    dl.fill_rect(0.0, 0.0, w, h, rgb=0x11161F, alpha=255)
+  }
   dl.fill_rect(11.0, h / 2.0 - 4.0, 8.0, 8.0, radius=4.0, rgb=0xE5484D)
   let label = match st.rec {
     Some(s) => rec_label(@native-common.native_time_ms() - s.start_ms)
@@ -3429,10 +3434,18 @@ fn main raise {
   win_hud.set_drag_band(0.0) catch {
     _ => ()
   }
+  // 透明底（`T464`）：圆角外的四角要透出桌面，否则会露出一块窗口底色（"白
+  // 直角上叠黑圆角"）。Windows 缺席（GDI 无 per-pixel alpha），那边按方角画。
+  let hud_round = @native-common.native_window_set_transparent(
+    win_hud.handle(),
+    true,
+  ) catch {
+    _ => false
+  }
   let hud_face = @moonui.Widget::custom(
     b,
     @moonui.LogicalSize(hud_w, hud_h),
-    fn(dl, env) { paint_rec_hud(dl, env, shot) },
+    fn(dl, env) { paint_rec_hud(dl, env, shot, hud_round) },
     focusable=true,
   )
   hud_face.set_expand(true) catch {

@@ -606,6 +606,67 @@ void moonui_native_window_set_corner_radius(moonui_ptr w, int radius_pm) {
   moonui_gtk_win_corners_set(win, radius_pm);
 }
 
+/* 窗口透明底（`T464`）：GTK4 的窗口底是主题 CSS 画在窗口上的（`window {
+ * background-color: ... }`），自绘面本身透明——把挂在这扇窗上那个 class 的
+ * 窗口底改成 transparent，自绘圆角外的四角就透出桌面。与圆角那条一样挂
+ * display 级 provider，窗口 finalize 时自动摘。
+ *
+ * 边界：需要合成器。没有合成器的裸 X11 会话里透明像素会露出根窗口底色
+ * （与 set_corner_radius 的底角透明同一条边界，见 adapter.h）。 */
+typedef struct {
+  GtkCssProvider *provider;
+  int on;
+} MoonuiWinTransparent;
+
+static void moonui_gtk_win_transparent_free(gpointer p) {
+  MoonuiWinTransparent *t = (MoonuiWinTransparent *)p;
+  if (t == NULL) return;
+  if (t->provider != NULL) {
+    g_object_unref(t->provider);
+  }
+  free(t);
+}
+
+int moonui_native_window_set_transparent(moonui_ptr w, int on) {
+  GtkWidget *win = moonui_p66_win(w);
+  MoonuiWinTransparent *t;
+  GdkDisplay *d;
+  if (win == NULL) return -1;
+  t = (MoonuiWinTransparent *)g_object_get_data(G_OBJECT(win),
+                                                "moonui-win-transparent");
+  if (!on) {
+    if (t != NULL) {
+      gtk_widget_remove_css_class(win, "moonui-win-transparent");
+      t->on = 0;
+    }
+    return 1;
+  }
+  d = gdk_display_get_default();
+  if (d == NULL) return 0; /* 还没 init：不是失败，但也没装上 */
+  if (t == NULL) {
+    t = (MoonuiWinTransparent *)calloc(1, sizeof(*t));
+    if (t == NULL) return 0;
+    t->provider = gtk_css_provider_new();
+    if (t->provider == NULL) {
+      free(t);
+      return 0;
+    }
+    gtk_css_provider_load_from_data(
+        t->provider,
+        "window.moonui-win-transparent { background-color: transparent;"
+        " background-image: none; }",
+        -1);
+    gtk_style_context_add_provider_for_display(
+        d, GTK_STYLE_PROVIDER(t->provider),
+        GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    g_object_set_data_full(G_OBJECT(win), "moonui-win-transparent", t,
+                           moonui_gtk_win_transparent_free);
+  }
+  t->on = 1;
+  gtk_widget_add_css_class(win, "moonui-win-transparent");
+  return 1;
+}
+
 /* 读回半径（千分比），-1 = 关。找不到窗口也是 -1。 */
 int moonui_native_window_corner_radius(moonui_ptr w) {
   GtkWidget *win = moonui_p66_win(w);

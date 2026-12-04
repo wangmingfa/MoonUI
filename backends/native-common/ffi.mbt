@@ -169,6 +169,9 @@ extern "c" fn c_window_set_frameless(w : Int64, frameless : Int32) -> Unit = "mo
 extern "c" fn c_window_frameless(w : Int64) -> Int32 = "moonui_native_window_frameless"
 
 ///|
+extern "c" fn c_window_set_transparent(w : Int64, on : Int32) -> Int32 = "moonui_native_window_set_transparent"
+
+///|
 extern "c" fn c_window_set_movable(w : Int64, movable : Int32) -> Unit = "moonui_native_window_set_movable"
 
 ///|
@@ -1376,6 +1379,18 @@ pub fn native_window_frameless(
   h : @moonui.NativeHandle,
 ) -> Int32 raise @moonui.UiError {
   c_window_frameless(handles.resolve(h).0)
+}
+
+///|
+/// 窗口透明底（`T464`）：`true` = 已生效，窗口没画到的像素（自绘圆角外的
+/// 四角）透出桌面；`false` = 没生效（Windows 缺席恒 -2，见 adapter.h 段注），
+/// 调用方按不透明处理。mac 走 `setOpaque:NO` + clearColor，Linux/GTK4 走窗口
+/// CSS 透明（需要合成器）。找不到窗口抛 `@moonui.UiError`。
+pub fn native_window_set_transparent(
+  h : @moonui.NativeHandle,
+  on : Bool,
+) -> Bool raise @moonui.UiError {
+  c_window_set_transparent(handles.resolve(h).0, bool_to_c(on)) == 1
 }
 
 ///|

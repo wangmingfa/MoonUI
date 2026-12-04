@@ -39,7 +39,8 @@
   （2026-12-01 补记：`T465`/`T464`/`T463`/`T462` 是
   moon-shot 的**未开工**缺口，已在 `examples/moon-shot-native/TODO.md` 立项并写清
   阻塞面：`T462` 贴图编辑（无外部阻塞，工作量）、`T463` 文字对齐/换行/字重/斜体
-  （斜体要三端 ABI，其余零新 ABI）、`T464` 录屏应用内开始/停止与裁剪（零新 ABI）、
+  （斜体要三端 ABI，其余零新 ABI）、`T464` 录屏应用内开始/停止与裁剪（2026-12-04
+  补的 `window_set_transparent` 是浮动窗透明底那一条）、
   `T465` 快捷键可配置与冲突检测（零新 ABI，真按要辅助功能授权）。
   `T461` moon-shot 贴图窗管理页——`⌘P` 模态面板列每张贴图的尺寸与落点、点行提到
   最前、点 × 关闭，超 8 张只提示张数，零新 ABI；140/140 通过，真跑 `PINMGR rows=3`
@@ -2570,8 +2571,10 @@
   补法：`Annot` 加 `align`/`wrap_w`，绘制端按 `measure_text` 逐行排——这三项零
   新 ABI；**斜体要三端 ABI**（`moonui_canvas_draw_text` 一族加参数，C 三份跟着改）。
 - [x] `T464` **moon-shot 录屏的应用内开始/停止与裁剪**（2026-12-03 完成；
-  2026-12-04 补：录制中藏覆盖窗、托盘/浮条停止、PNG 级去重、帧序修复。
-  详见 `examples/moon-shot-native/TODO.md` 的 `T464` 条）。
+  2026-12-04 补：录制中藏覆盖窗、托盘/浮条停止、PNG 级去重、帧序修复，
+  并新增框架 ABI `moonui_native_window_set_transparent`（mac/Linux 实装、
+  Windows 缺席）给录制浮条做真圆角。详见 `examples/moon-shot-native/TODO.md`
+  的 `T464` 条）。
   `T445` 打通"帧 → GIF/APNG"，但录制仍靠环境变量（`MOON_SHOT_REC_*`）：没有
   应用内起停按钮、没有录制中提示、不能只录选区。补法：`R` 起停 `RecSession`
   （复用 `ScrollSession` 的"ticker 抓帧 + 状态栏计时"形态），停止时按当前选区

@@ -1,14 +1,14 @@
 # ABI 覆盖率棘轮基线（scripts/abi-coverage.js --update 生成，别手改）。
 # 格式：platform<TAB>status<TAB>count；新增条目按当前值记，降低也要 --update。
-macos	real	298
+macos	real	299
 macos	impl	0
 macos	absent	0
 macos	stub	0
 windows	real	291
 windows	impl	0
-windows	absent	4
+windows	absent	5
 windows	stub	3
 linux	real	57
-linux	impl	184
+linux	impl	185
 linux	absent	33
 linux	stub	24

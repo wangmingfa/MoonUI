@@ -210,6 +210,26 @@ void moonui_native_window_set_frameless(moonui_ptr w, int frameless);
  * （没有非客户区就没有 DWM/CSD 阴影，是同一个因）；bit3 恒 1（两侧的窗本来
  * 就能被激活）。找不到窗口回 -1。 */
 int moonui_native_window_frameless(moonui_ptr w);
+/* 窗口透明底（`T464`）：on != 0 = 让窗口自己那层底色透明，内容没画到的地方
+ * （比如圆角外的四角）直接透出桌面；on == 0 = 装回不透明底。
+ *
+ * 为什么要有这条：自绘的圆角浮条（录制浮条）画在窗口里，圆角外的四角一定
+ * 会露出窗口自己的底色——mac 的无边框窗默认不透明，`set_corner_radius` 在
+ * mac 又是记账空操作（见上），于是四角是"白直角上叠了个黑圆角"。只有把窗口
+ * 底弄透明，圆角才真的圆。
+ *
+ * mac：`setOpaque:NO` + `backgroundColor = clearColor`——内容视图本身没有底色
+ * （自绘面是 layer-backed 且不设 backgroundColor），所以透明后四角直接透桌面。
+ * 返回 1。Windows：GDI 双缓冲 BitBlt 没有 per-pixel alpha 通道（要透明只能换
+ * `UpdateLayeredWindow` + 预乘 BGRA 整条绘制路径，或品红色键——后者会把实现
+ * 细节漏进 ABI），本条**缺席**，返回 -2，调用方按不透明处理（四角画方）。
+ * Linux/GTK4：给窗口挂 CSS 类把窗口底设成 transparent（绘制面本身透明，圆角
+ * 外就是桌面）；需要合成器，没有合成器的会话里四角会露出 X11 根底，返回 1
+ * 但这条边界如实记在这里。
+ *
+ * 返回：1 = 已生效；-2 = 本平台缺席（Windows，调用方按不透明处理）；0 = 暂时
+ * 没装上（如 GTK 的 display 还没 init，可重试）；-1 = 找不到窗口。幂等。 */
+int moonui_native_window_set_transparent(moonui_ptr w, int on);
 /* 用户拖不动档（`T437`）：覆盖窗要免役 macOS 的系统窗口手势——15+ 的"拖窗到
  * 边缘/菜单栏平铺"和隐藏开关 NSWindowShouldDragOnGesture（⌃⌘+窗口任意处拖动，
  * 本机 defaults 实测 =1）都能把满屏无边框覆盖窗整只抓走、拖小。mac 半：
