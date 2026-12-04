@@ -150,8 +150,6 @@ pub fn hover_stick(Rect?, Rect, Double, Double) -> Rect?
 
 pub fn index_of_i32(Array[Int32], Int32) -> Int32?
 
-pub fn is_double_click(Int32, Int32, Double, Double) -> Bool
-
 pub fn is_reserved_key(String) -> Bool
 
 pub fn join_pngs(Array[Bytes]) -> Bytes

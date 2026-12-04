@@ -679,22 +679,3 @@ pub fn hint_panel_layout(
   let x = clampf(cx - pw / 2.0, margin, maxf(margin, vw - margin - pw))
   (x, y)
 }
-
-///|
-/// 双击判据（`T488`）：事件层不给"点击次数"，按"间隔 + 位移"判——两次左键
-/// 按下间隔 ≤450ms、且落点位移 ≤4pt（鼠标双击时手抖 1~2pt 是常态）。
-/// `last_ms == 0` 表示没有上一次点击。时钟回拨（`now < last`）按不成立算。
-pub fn is_double_click(
-  last_ms : Int32,
-  now_ms : Int32,
-  dx : Double,
-  dy : Double,
-) -> Bool {
-  let adx = if dx < 0.0 { -dx } else { dx }
-  let ady = if dy < 0.0 { -dy } else { dy }
-  last_ms != 0 &&
-  now_ms >= last_ms &&
-  now_ms - last_ms <= 450 &&
-  adx <= 4.0 &&
-  ady <= 4.0
-}

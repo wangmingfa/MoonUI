@@ -4117,11 +4117,10 @@ fn main raise {
   // 回调、`rec_stop_slot`/`enter_capture` 都在手边才能写，主页的按键捕获却
   // 先接上了；先占位（-4 = 本平台缺席），装好之后指过去。返回码见 adapter.h。
   let mut hotkey_apply : (String) -> Int32 = fn(_c) { -4 }
-  // 双击判据（`T488`）：事件层不给"点击次数"，这里自己按时间 + 位移判——
-  // 450ms 内、同一处 ±4pt 的第二下算双击。只记最近一次左键按下（面板/工具条
-  // 上的点击也更新基准，避免"点面板 → 点画布"被误判成双击）。
-  let mut last_click_ms = 0
-  let mut last_click_pos : (Double, Double) = (0.0, 0.0)
+  // 最近一次左键按下的位置（`T488`）：框架的 `DoubleClick` 事件只带"哪个
+  // 目标"、不带坐标，而双击的第二击不再产 `MouseDown`（mac 见 `clickCount==2`
+  // 那段）——所以要靠第一击记下的落点判断"双击是不是落在选区内部"。
+  let mut down_pos : (Double, Double) = (0.0, 0.0)
   // 保存收尾：烧入与回落两条路共用这一段。
   //
   // 常驻（`T469` 起是默认态）：存完不退出，也不藏窗——回到**主设置页**，
@@ -5765,8 +5764,6 @@ fn main raise {
     shot.anim = None
     shot.saved = false
     shot.baked = false
-    // 双击判据跨会话作废（`T488`）：上次退出前那一下不该和这一次凑成双击。
-    last_click_ms = 0
     shot.settings_open = false
     shot.recent_open = false
     shot.pinmgr_open = false
@@ -6515,17 +6512,7 @@ fn main raise {
         // 点任何地方都先给正在编辑的文字收尾：点空白 = 确认、点工具条 = 确认
         // 之后切工具。不先收尾的话那段字会跟着会话一起消失（用户已经看见它了）。
         text_commit()
-        // 双击判据（`T488`）：见 `last_click_ms` 的段注。用位移阈值而不是
-        // 严格的同一点，鼠标双击时手抖 1~2pt 是常态。
-        let click_ms = @native-common.native_time_ms()
-        let double_click = is_double_click(
-          last_click_ms,
-          click_ms,
-          p.x - last_click_pos.0,
-          p.y - last_click_pos.1,
-        )
-        last_click_ms = click_ms
-        last_click_pos = (p.x, p.y)
+        down_pos = (p.x, p.y)
         // 贴图窗管理页（`T461`）：与设置/历史/分割同级模态。点右侧 × 关掉
         // 那张贴图，点其它部位把它提到最前（重设位置 + 置顶层级），点面板外关页。
         if shot.pinmgr_open {
@@ -6833,19 +6820,7 @@ fn main raise {
             face.repaint()
           }
           None =>
-            // 双击选区内部（`T488`）：把当前选区（含已画标注，走 `copy_now`
-            // 同一条烧入路径）复制到剪贴板，然后回主设置页——与保存同一条
-            // "做完就回"的收尾。放在面板/工具条之后：压在上面的 UI 先吃点击，
-            // 不会"双击面板/工具条也触发复制"。
-            if double_click &&
-              shot.has_region &&
-              shot.rect.hit(p.x, p.y, 0.0) is Hit::Body {
-              copy_now()
-              let msg = shot.status
-              exit_capture()
-              shot.status = msg
-              main_face.repaint()
-            } else if shot.tool.is_annot() {
+            if shot.tool.is_annot() {
               // 没有选区就不给画：标注画在暗化层上会被压暗，而且保存的是原图，
               // 用户会以为画上了却没存进去。提示比默默吃掉点击好。
               if !shot.has_region {
@@ -7317,13 +7292,29 @@ fn main raise {
           }
           Drag::Idle => ()
         }
-      @moonui.DoubleClick(_) => {
-        shot.rect = Rect::new(0.0, 0.0, lw, lh)
-        shot.drag = Drag::Idle
-        shot.has_region = true
-        shot.status = "已选整屏"
-        face.repaint()
-      }
+      @moonui.DoubleClick(_) =>
+        // 双击选区内部（`T488`）：复制当前选区（含标注，走 `copy_now` 同一条
+        // 烧入路径）到剪贴板，然后回主设置页——与保存同一条"做完就回"的收尾，
+        // 状态行留在主页上告诉用户复制了什么。
+        //
+        // `DoubleClick` 只带"哪个目标"（本页只有一个自绘面），不带坐标；
+        // 双击的第二击也不产 `MouseDown`（mac 那边 `clickCount == 2` 走的就是
+        // 这一条），所以用第一击记下的 `down_pos` 判"是不是落在选区内部"。
+        // 其余位置保持原来的"双击选整屏"。
+        if shot.has_region &&
+          shot.rect.hit(down_pos.0, down_pos.1, 0.0) is Hit::Body {
+          copy_now()
+          let msg = shot.status
+          exit_capture()
+          shot.status = msg
+          main_face.repaint()
+        } else {
+          shot.rect = Rect::new(0.0, 0.0, lw, lh)
+          shot.drag = Drag::Idle
+          shot.has_region = true
+          shot.status = "已选整屏"
+          face.repaint()
+        }
       @moonui.KeyDown(_, kp) => {
         let k = kp.key
         // ⌘ / Ctrl 都认：mac 用 ⌘Z，Windows/Linux 用 Ctrl+Z；截图上没人愿意
