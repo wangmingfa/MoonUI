@@ -84,7 +84,12 @@ test "T478 watermark: 档位轮换与回绕；未知值落到第一档" {
   assert_eq(wm_next(60, wm_angles()), 0)
   assert_eq(wm_next(18, wm_sizes()), 24)
   assert_eq(wm_next(48, wm_sizes()), 18)
-  assert_eq(wm_next(280, wm_gaps()), 140)
+  // 间距 6 档（`T482`）：100/140/200/280/360/480，280 的下一档是 360。
+  assert_eq(wm_gaps().length(), 6)
+  assert_eq(wm_gaps()[0], 100)
+  assert_eq(wm_gaps()[5], 480)
+  assert_eq(wm_next(280, wm_gaps()), 360)
+  assert_eq(wm_next(480, wm_gaps()), 100)
   // 不在表里的值：下一次点到第一档（一定有变化）。
   assert_eq(wm_next(77, wm_angles()), 0)
   assert_eq(wm_next(1, ([] : Array[Int32])), 1)
