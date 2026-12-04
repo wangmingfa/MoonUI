@@ -135,15 +135,22 @@ fn gif_lzw_decode(data : Bytes, min_code : Int32, want : Int32) -> Array[Byte] {
 }
 
 ///|
-test "moon-shot GIF：3-3-2 调色板下标与反查互逆" {
+test "moon-shot GIF：6-6-6 调色板下标与反查互逆" {
   assert_eq(gif_palette_index(0, 0, 0), 0)
-  assert_eq(gif_palette_index(255, 255, 255), 255)
-  // r 高 3 位、g 高 3 位、b 高 2 位：红 255 → 7 → 位 5；绿 255 → 位 2；蓝 255 → 位 0。
-  assert_eq(gif_palette_index(255, 0, 0), 0b11100000)
-  assert_eq(gif_palette_index(0, 255, 0), 0b00011100)
-  assert_eq(gif_palette_index(0, 0, 255), 0b00000011)
+  // 216 色：白落最后一档 215（5*36 + 5*6 + 5）。
+  assert_eq(gif_palette_index(255, 255, 255), 215)
+  assert_eq(gif_palette_index(255, 0, 0), 180)
+  assert_eq(gif_palette_index(0, 255, 0), 30)
+  assert_eq(gif_palette_index(0, 0, 255), 5)
+  // 深蓝灰 (51,52,60) 落中性档 (51,51,51)——旧的 3-3-2 会压成 (36,36,0)，
+  // 整屏发黄就是它。
+  assert_eq(gif_palette_index(51, 52, 60), 43)
+  let (dr, dg, db) = gif_palette_rgb(43)
+  assert_eq(dr, 51)
+  assert_eq(dg, 51)
+  assert_eq(db, 51)
   let mut i = 0
-  while i < 256 {
+  while i < 216 {
     let (r, g, b) = gif_palette_rgb(i)
     // 反查回来的中心值必须重新落回同一个下标。
     assert_eq(gif_palette_index(r, g, b), i)

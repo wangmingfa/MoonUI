@@ -373,6 +373,10 @@ moonui_native_screen_capture_display_excluding_window(int index, int x, int y,
  * （与 `..._excluding_window` 同一条语义）。Windows / Linux 的抓屏没有排除
  * 档，忽略该参数。
  *
+ * 画面**带鼠标指针**（`T489`）：这条是录屏抓帧用的，没有指针的录屏看不出
+ * 操作落在哪。静态截图走 `..._screen_capture` / `..._excluding_window`，那两条
+ * 不含指针（存盘图不该多一个指针）。mac 目前实装；Windows / Linux 缺席。
+ *
  * 空 bytes = index 越界 / 尺寸非法 / 平台缺席 / 抓取失败。 */
 moonbit_bytes_t moonui_native_screen_capture_display_scaled(
     int index, int x, int y, int w, int h, int out_w, int out_h,

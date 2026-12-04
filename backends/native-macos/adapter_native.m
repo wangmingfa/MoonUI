@@ -1718,7 +1718,7 @@ moonbit_bytes_t moonui_native_screen_capture(int x, int y, int w, int h) {
  * 采样阶段就缩好，省掉之后整尺寸 PNG 的解码与 CPU 缩放。 */
 static moonbit_bytes_t moonui_native_screen_capture_display_impl(
     int index, int x, int y, int w, int h, int out_w, int out_h,
-    NSWindow *exclude) {
+    NSWindow *exclude, int show_cursor) {
   TRACE("screen_capture_display");
   if (index < 0 || w <= 0 || h <= 0) {
     return moonbit_make_bytes(0, 0);
@@ -1846,7 +1846,10 @@ static moonbit_bytes_t moonui_native_screen_capture_display_impl(
       [cfg setScalesToFit:YES];
       [cfg setDestinationRect:CGRectMake(0, 0, (CGFloat)out_w, (CGFloat)out_h)];
       [cfg setCaptureResolution:SCCaptureResolutionBest];
-      [cfg setShowsCursor:NO];
+      /* 录屏帧要带上鼠标指针（`T489`）：截图工具的录屏没指针，看的人不知道
+       * 操作落在哪。静态截图（`screen_capture`）仍不含指针——存下来的图不该
+       * 多一个指针，放大镜取色也不该读到它。 */
+      [cfg setShowsCursor:(show_cursor != 0)];
       [cfg setCapturesAudio:NO];
       sem2 = dispatch_semaphore_create(0);
       [SCScreenshotManager
@@ -1902,7 +1905,7 @@ static moonbit_bytes_t moonui_native_screen_capture_display_impl(
 moonbit_bytes_t moonui_native_screen_capture_display(int index, int x, int y,
                                                      int w, int h) {
   return moonui_native_screen_capture_display_impl(index, x, y, w, h, w, h,
-                                                   nil);
+                                                   nil, 0);
 }
 
 moonbit_bytes_t moonui_native_screen_capture_display_scaled(
@@ -1916,7 +1919,7 @@ moonbit_bytes_t moonui_native_screen_capture_display_scaled(
     }
   }
   return moonui_native_screen_capture_display_impl(index, x, y, w, h, out_w,
-                                                   out_h, only);
+                                                   out_h, only, 1);
 }
 
 /* PNG 直解成矩形 RGBA（`T464` 录屏提速）：声明见 adapter.h 段注。
@@ -1985,7 +1988,7 @@ moonbit_bytes_t moonui_native_screen_capture_display_excluding_window(
     return moonbit_make_bytes(0, 0);
   }
   return moonui_native_screen_capture_display_impl(index, x, y, w, h, w, h,
-                                                   only);
+                                                   only, 0);
 }
 
 int moonui_native_snapshot_all(const char *dir, int dir_len) {
