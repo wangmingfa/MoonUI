@@ -231,6 +231,29 @@ pub impl @canvas-common.Painter for CanvasPainter with fn text(
 }
 
 ///|
+pub impl @canvas-common.Painter for CanvasPainter with fn text_alpha(
+  self,
+  text,
+  x,
+  y,
+  size,
+  bold,
+  rgb,
+  alpha,
+) -> Unit raise @moonui.UiError {
+  canvas_draw_text_alpha(
+    self.canvas,
+    text,
+    self.px(x),
+    self.px(y),
+    size * self.scale,
+    bold~,
+    rgb~,
+    alpha~,
+  )
+}
+
+///|
 pub impl @canvas-common.Painter for CanvasPainter with fn text_italic(
   self,
   text,
@@ -422,6 +445,7 @@ pub extend CanvasPainter with @canvas-common.Painter::{
   stroke_arc,
   fill_polygon,
   text,
+  text_alpha,
   measure_text,
   draw_image,
   save,

@@ -16947,6 +16947,53 @@ int moonui_canvas_draw_text(moonui_ptr canvas, const char *utf8, int len,
   return 0;
 }
 
+/* T480：带透明度的文本。GDI+ 的 brush 用 ARGB，alpha 直接进颜色。 */
+int moonui_canvas_draw_text_alpha(moonui_ptr canvas, const char *utf8, int len,
+                                  int x, int y, int font_permille, int weight,
+                                  int64_t rgb, int alpha) {
+  MoonuiCanvas *c = moonui_canvas_of(canvas);
+  GpFont *font;
+  GpBrush *brush = 0;
+  GpRectF layout;
+  int chars;
+  LPWSTR w;
+  TRACE("canvas_draw_text_alpha");
+  if (c == 0 || c->gfx == 0 || utf8 == 0 || len <= 0) {
+    return -1;
+  }
+  if (alpha < 0) {
+    alpha = 0;
+  }
+  if (alpha > 255) {
+    alpha = 255;
+  }
+  font = moonui_canvas_font_of(font_permille, weight);
+  w = moonui_native_utf16_of(utf8, len);
+  if (font == 0 || w == 0) {
+    if (font != 0) {
+      GdipDeleteFont(font);
+    }
+    free(w);
+    return -1;
+  }
+  if (GdipCreateSolidFill(moonui_canvas_argb(rgb, alpha), &brush) !=
+      MOONUI_GDIP_OK) {
+    GdipDeleteFont(font);
+    free(w);
+    return -1;
+  }
+  chars = (int)lstrlenW(w);
+  layout.X = (REAL)x;
+  layout.Y = (REAL)y;
+  layout.Width = 1000000.0f;
+  layout.Height = 1000000.0f;
+  GdipDrawString(c->gfx, w, chars, font, &layout, 0, brush);
+  GdipDeleteBrush(brush);
+  GdipDeleteFont(font);
+  free(w);
+  return 0;
+}
+
 /* T414：带字距（letter-spacing）的文本。GDI+ 的 Measure/DrawString 没有字距
  * 槽，这里逐字符量宽、累计 kern 后定位画——量的是"画出来的"，契约不变。
  * kern_permille=0 时退化为整串一次画（与不带 kern 的版本一致）。 */

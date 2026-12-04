@@ -6,18 +6,19 @@
 /// save/restore/translate，没有 rotate，水印只能画成正的。这一期三端都补了
 /// `rotate`（顺时针为正、绕当前原点），水印才成立。
 ///
-/// 透明度不在这一期：文字命令没有 alpha 通道，靠颜色本身压低对比
-/// （`wm_colors` 里第一档就是浅灰）。要真半透明得再给文字加 alpha，见
-/// `TODO.md` 的边界。
+/// 透明度走文字命令的 alpha（`T480`）：默认 96/255，压得住又不遮正文；
+/// 更低的档位给"只想留个记号"的场合。
 
 ///|
-/// 水印参数。`enabled` 与空正文都不画；颜色/角度/字号/间距是离散档位，面板里
-/// 逐档轮换（截图工具的水印不需要连续滑块）。
+/// 水印参数。`enabled` 与空正文都不画；颜色/透明度/角度/字号/间距是离散档位，
+/// 面板里逐档轮换（截图工具的水印不需要连续滑块）。
 pub(all) struct Watermark {
   mut enabled : Bool
   mut text : String
   /// 颜色：`wm_colors()` 的下标（0 = 默认浅灰）。
   mut color : Int32
+  /// 透明度 0..255（255 = 不透明）。
+  mut alpha : Int32
   /// 角度（度，顺时针为正）。
   mut angle : Int32
   /// 字号（逻辑点）。
@@ -32,6 +33,7 @@ pub fn Watermark::default() -> Watermark {
     enabled: false,
     text: "moon-shot",
     color: 0,
+    alpha: 96,
     angle: 30,
     size: 24,
     gap: 200,
@@ -99,6 +101,19 @@ pub fn wm_gaps() -> Array[Int32] {
 }
 
 ///|
+/// 透明度档位（0..255）：25% / 38% / 50% / 63% / 78% / 100%，默认 96（38%）。
+pub fn wm_alphas() -> Array[Int32] {
+  [64, 96, 128, 160, 200, 255]
+}
+
+///|
+/// alpha → 面板显示的百分比（四舍五入到整数）。
+pub fn wm_alpha_percent(alpha : Int32) -> Int32 {
+  let a = if alpha < 0 { 0 } else if alpha > 255 { 255 } else { alpha }
+  (a * 100 + 127) / 255
+}
+
+///|
 /// 在档位表里找 `cur` 的下一档（找不到就用第一档，保证点一下一定有变化）。
 pub fn wm_next(cur : Int32, table : Array[Int32]) -> Int32 {
   let mut i = 0
@@ -141,15 +156,16 @@ pub fn watermark_centers(
 }
 
 ///|
-/// 水印页布局：一张居中的卡，6 行 × 36pt（0 开关 / 1 颜色 / 2 角度 /
-/// 3 字号 / 4 间距 / 5 文字）。与其它面板同一条纪律：画与判共用这一份坐标。
+/// 水印页布局：一张居中的卡，7 行 × 36pt（0 开关 / 1 颜色 / 2 透明度 /
+/// 3 角度 / 4 字号 / 5 间距 / 6 文字）。与其它面板同一条纪律：画与判共用
+/// 这一份坐标。
 pub fn watermark_layout(
   vw : Double,
   vh : Double,
 ) -> Array[(Double, Double, Double, Double)] {
   let card_w = clampf(vw - 80.0, 320.0, 460.0)
   let row_h = 36.0
-  let rows = 6
+  let rows = 7
   let card_h = row_h * rows.to_double() + 16.0
   let x0 = (vw - card_w) / 2.0
   let y0 = (vh - card_h) / 2.0

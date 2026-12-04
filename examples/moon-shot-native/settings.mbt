@@ -139,6 +139,7 @@ pub fn Settings::parse(text : String, base : Settings) -> Settings {
       enabled: base.wm.enabled,
       text: base.wm.text,
       color: base.wm.color,
+      alpha: base.wm.alpha,
       angle: base.wm.angle,
       size: base.wm.size,
       gap: base.wm.gap,
@@ -190,6 +191,9 @@ pub fn Settings::parse(text : String, base : Settings) -> Settings {
       } else if key == "watermark_color" {
         // 色板下标（`T479`）：越界由 `wm_color` 兜回默认浅灰，这里照存。
         out.wm.color = parse_i32(val, out.wm.color)
+      } else if key == "watermark_alpha" {
+        // 透明度 0..255（`T480`）：越界在绘制侧收口，这里照存。
+        out.wm.alpha = parse_i32(val, out.wm.alpha)
       } else if key == "watermark_angle" {
         out.wm.angle = parse_i32(val, out.wm.angle)
       } else if key == "watermark_size" {
@@ -227,6 +231,8 @@ pub fn Settings::to_text(self : Settings) -> String {
     self.wm.text +
     "\nwatermark_color=" +
     self.wm.color.to_string() +
+    "\nwatermark_alpha=" +
+    self.wm.alpha.to_string() +
     "\nwatermark_angle=" +
     self.wm.angle.to_string() +
     "\nwatermark_size=" +

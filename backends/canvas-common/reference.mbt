@@ -349,6 +349,33 @@ pub impl Painter for RefCanvas with fn text(self, text, x, y, size, bold, rgb) -
 }
 
 ///|
+/// 半透明文本（`T480`）：与 `text` 同一矩形近似，只把 alpha 交给 blend。
+pub impl Painter for RefCanvas with fn text_alpha(
+  self,
+  text,
+  x,
+  y,
+  size,
+  bold,
+  rgb,
+  alpha,
+) -> Unit raise @moonui.UiError {
+  let bh = px(size)
+  let bw = if bold { (size * 0.8).to_int() + 1 } else { px(size * 0.6) }
+  let mut i = 0
+  for _ch in text {
+    let left = px(x) + self.tx + i * bw
+    let top = px(y) + self.ty
+    for yy in top..<(top + bh) {
+      for xx in left..<(left + bw) {
+        RefCanvas::blend(self, xx, yy, rgb, alpha)
+      }
+    }
+    i += 1
+  }
+}
+
+///|
 /// 斜体（`T463`）：参考器不解析字形轮廓，按正体画（只证明"画了、在哪、什么
 /// 色"）；真机上的倾斜由各平台字体兑现。
 pub impl Painter for RefCanvas with fn text_italic(

@@ -212,6 +212,23 @@ extern "c" fn c_canvas_draw_text(
 ) -> Int32 = "moonui_canvas_draw_text"
 
 ///|
+/// 带透明度的文本绘制（`T480`）：alpha 0..255（255 = 不透明）。与
+/// `c_canvas_draw_text` 同参，尾参多一个 alpha；三端 C 各自把 alpha 交给
+/// 平台的文字着色（Metal 顶点色 / CG NSColor / GDI+ ARGB / cairo rgba）。
+#borrow(text)
+extern "c" fn c_canvas_draw_text_alpha(
+  c : Int64,
+  text : Bytes,
+  len : Int32,
+  x : Int32,
+  y : Int32,
+  font_permille : Int32,
+  weight : Int32,
+  rgb : Int64,
+  alpha : Int32,
+) -> Int32 = "moonui_canvas_draw_text_alpha"
+
+///|
 /// 带字距的文本绘制（`T415`）：`kern` 是每字的水平推进补偿（物理 px，负值收紧）。
 /// 与 `c_canvas_draw_text` 同参，多一个 `kern`；kern=0 时行为与 `moonui_canvas_draw_text`
 /// 完全一致（画布 ABI 加尾参不影响既有调用方）。
@@ -723,6 +740,40 @@ pub fn canvas_draw_text(
       rgb.to_int64(),
     ),
     "画字",
+  )
+}
+
+///|
+/// 带透明度的文本绘制（`T480`，物理像素，y 是顶边）：与 `canvas_draw_text`
+/// 同一套字与度量，只多一个 alpha（0..255）。
+pub fn canvas_draw_text_alpha(
+  c : Canvas,
+  text : String,
+  x : Int32,
+  y : Int32,
+  size : Double,
+  bold~ : Bool = false,
+  rgb~ : Int32,
+  alpha~ : Int32,
+) -> Unit raise @moonui.UiError {
+  let t = @utf8.encode(text)
+  canvas_check(
+    c_canvas_draw_text_alpha(
+      c.ptr,
+      t,
+      t.length(),
+      x,
+      y,
+      (size * 1000.0).to_int(),
+      if bold {
+        2
+      } else {
+        0
+      },
+      rgb.to_int64(),
+      alpha,
+    ),
+    "画半透明字",
   )
 }
 

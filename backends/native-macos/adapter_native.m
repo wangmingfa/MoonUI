@@ -12786,7 +12786,7 @@ static int moonui_canvas_fill_polygon_metal(MoonuiCanvas *c, moonui_ptr points, 
 static int moonui_canvas_draw_text_metal(MoonuiCanvas *c, const char *utf8,
                                          int len, int x, int y,
                                          int font_permille, int weight,
-                                         int64_t rgb);
+                                         int64_t rgb, int alpha);
 /* T190 P4：垂直线性渐变（stops 拆条带 + 逐顶点颜色）。 */
 static int moonui_canvas_fill_linear_metal(MoonuiCanvas *c, int x, int y, int w, int h,
                                            moonui_ptr stops, int n);
@@ -14436,15 +14436,21 @@ int moonui_canvas_fill_polygon(moonui_ptr canvas, moonui_ptr points, int n,
   return 0;
 }
 
-/* 度量与绘制共用的 attrs（MRC：返回的 dict 是 autoreleased，配池用）。 */
+/* 度量与绘制共用的 attrs（MRC：返回的 dict 是 autoreleased，配池用）。
+ * `T480`：alpha 0..255 进前景色；度量侧传 255（无颜色，值不用）。 */
 static NSDictionary *moonui_canvas_text_attrs(int font_permille, int weight,
-                                              int64_t rgb, BOOL with_color,
+                                              int64_t rgb, int alpha,
+                                              BOOL with_color,
                                               int kern_permille) {
   NSFont *font = moonui_canvas_font(font_permille, weight);
   NSMutableDictionary *attrs = [NSMutableDictionary dictionary];
   attrs[NSFontAttributeName] = font;
   if (with_color) {
-    attrs[NSForegroundColorAttributeName] = moonui_native_srgb_color(rgb);
+    attrs[NSForegroundColorAttributeName] =
+        [NSColor colorWithSRGBRed:(CGFloat)((rgb >> 16) & 0xFF) / 255.0
+                            green:(CGFloat)((rgb >> 8) & 0xFF) / 255.0
+                             blue:(CGFloat)(rgb & 0xFF) / 255.0
+                            alpha:(CGFloat)alpha / 255.0];
   }
   /* T414：带字距（letter-spacing）。`NSKernAttributeName` 单位是 pt（= CSS px），
    * 负值逐字收紧推进宽度。kern_permille=0 时**不加键**，与既有路径逐位一致。 */
@@ -14471,7 +14477,8 @@ int64_t moonui_canvas_measure_text(const char *utf8, int len,
     }
     as = [[NSAttributedString alloc] initWithString:s
                                          attributes:moonui_canvas_text_attrs(
-                                             font_permille, weight, 0, NO, 0)];
+                                             font_permille, weight, 0, 255, NO,
+                                             0)];
     sz = [as size];
     return ((int64_t)(NSInteger)(sz.width + 0.5) << 32) |
            (int64_t)(NSInteger)(sz.height + 0.5);
@@ -14496,7 +14503,7 @@ int64_t moonui_canvas_measure_text_kern(const char *utf8, int len,
     }
     as = [[NSAttributedString alloc] initWithString:s
                                          attributes:moonui_canvas_text_attrs(
-                                             font_permille, weight, 0, NO,
+                                             font_permille, weight, 0, 255, NO,
                                              kern_permille)];
     sz = [as size];
     return ((int64_t)(NSInteger)(sz.width + 0.5) << 32) |
@@ -14520,7 +14527,7 @@ int moonui_canvas_draw_text(moonui_ptr canvas, const char *utf8, int len,
   /* T190 P3：Metal 后端走字形图集（c->ctx 在 Metal 路径恒 nil，先分发再守卫）。 */
   if (c->backend == MOONUI_RENDER_METAL) {
     return moonui_canvas_draw_text_metal(c, utf8, len, x, y, font_permille,
-                                         weight, rgb);
+                                         weight, rgb, 255);
   }
   if (c->ctx == nil) {
     return -1;
@@ -14533,8 +14540,58 @@ int moonui_canvas_draw_text(moonui_ptr canvas, const char *utf8, int len,
     }
     as = [[NSAttributedString alloc] initWithString:s
                                          attributes:moonui_canvas_text_attrs(
-                                             font_permille, weight, rgb, YES,
-                                             0)];
+                                             font_permille, weight, rgb, 255,
+                                             YES, 0)];
+    ns_ctx = [NSGraphicsContext graphicsContextWithCGContext:c->ctx flipped:YES];
+    if (ns_ctx == nil) {
+      return -1;
+    }
+    prev = [NSGraphicsContext currentContext];
+    [NSGraphicsContext setCurrentContext:ns_ctx];
+    [as drawWithRect:NSMakeRect((CGFloat)x, (CGFloat)y, (CGFloat)c->w, (CGFloat)c->h)
+             options:NSStringDrawingUsesLineFragmentOrigin];
+    [NSGraphicsContext setCurrentContext:prev];
+  }
+  return 0;
+}
+
+/* T480：带透明度的文本。CG 把 alpha 放进 NSColor；Metal 放进顶点色。 */
+int moonui_canvas_draw_text_alpha(moonui_ptr canvas, const char *utf8, int len,
+                                  int x, int y, int font_permille, int weight,
+                                  int64_t rgb, int alpha) {
+  MoonuiCanvas *c = moonui_canvas_of(canvas);
+  NSString *s;
+  NSAttributedString *as;
+  NSGraphicsContext *ns_ctx;
+  NSGraphicsContext *prev;
+  TRACE("canvas_draw_text_alpha");
+  if (c == 0 || utf8 == 0 || len <= 0) {
+    c->cg_fast = 0;
+    return -1;
+  }
+  if (alpha < 0) {
+    alpha = 0;
+  }
+  if (alpha > 255) {
+    alpha = 255;
+  }
+  if (c->backend == MOONUI_RENDER_METAL) {
+    return moonui_canvas_draw_text_metal(c, utf8, len, x, y, font_permille,
+                                         weight, rgb, alpha);
+  }
+  if (c->ctx == nil) {
+    return -1;
+  }
+  @autoreleasepool {
+    s = [[NSString alloc] initWithBytes:utf8 length:(NSUInteger)len
+                               encoding:NSUTF8StringEncoding];
+    if (s == nil) {
+      return -1;
+    }
+    as = [[NSAttributedString alloc] initWithString:s
+                                         attributes:moonui_canvas_text_attrs(
+                                             font_permille, weight, rgb, alpha,
+                                             YES, 0)];
     ns_ctx = [NSGraphicsContext graphicsContextWithCGContext:c->ctx flipped:YES];
     if (ns_ctx == nil) {
       return -1;
@@ -14563,7 +14620,7 @@ int moonui_canvas_draw_text_kern(moonui_ptr canvas, const char *utf8, int len,
   }
   if (c->backend == MOONUI_RENDER_METAL) {
     return moonui_canvas_draw_text_metal(c, utf8, len, x, y, font_permille,
-                                         weight, rgb);
+                                         weight, rgb, 255);
   }
   if (c->ctx == nil) {
     return -1;
@@ -14576,8 +14633,8 @@ int moonui_canvas_draw_text_kern(moonui_ptr canvas, const char *utf8, int len,
     }
     as = [[NSAttributedString alloc] initWithString:s
                                          attributes:moonui_canvas_text_attrs(
-                                             font_permille, weight, rgb, YES,
-                                             kern_permille)];
+                                             font_permille, weight, rgb, 255,
+                                             YES, kern_permille)];
     ns_ctx = [NSGraphicsContext graphicsContextWithCGContext:c->ctx flipped:YES];
     if (ns_ctx == nil) {
       return -1;
@@ -14633,7 +14690,7 @@ int moonui_canvas_draw_text_runs(moonui_ptr canvas, const char *runs_blob,
       int64_t m = moonui_canvas_measure_text(tp, text_len, font_permille, weight);
       if (m < 0) { continue; }
       moonui_canvas_draw_text_metal(c, tp, text_len, x + xoff, y, font_permille,
-                                    weight, rgb);
+                                    weight, rgb, 255);
       xoff += (int)(m >> 32);
     }
     return 0;
@@ -14670,7 +14727,7 @@ int moonui_canvas_draw_text_runs(moonui_ptr canvas, const char *runs_blob,
       off += 4;
       if (s == nil) { continue; }
       NSAttributedString *as = [[NSAttributedString alloc] initWithString:s
-        attributes:moonui_canvas_text_attrs(font_permille, weight, rgb, YES, kern)];
+        attributes:moonui_canvas_text_attrs(font_permille, weight, rgb, 255, YES, kern)];
       [line appendAttributedString:as];
     }
     NSGraphicsContext *ns_ctx = [NSGraphicsContext graphicsContextWithCGContext:c->ctx flipped:YES];
@@ -16142,11 +16199,12 @@ static int moonui_mtl_atlas_glyph(int font_permille, int weight, CTFontRef font,
 }
 
 /* Metal 画字：布局（CTLine）→ 逐字形查/建图集 → 按页分组贴 quad。
- * 与 CG 的 moonui_canvas_draw_text 同一份参数口径（x/y 是文本顶边）。 */
+ * 与 CG 的 moonui_canvas_draw_text 同一份参数口径（x/y 是文本顶边）。
+ * `T480`：alpha 进顶点色（`moonui_mtl_color`），255 与旧路径逐位一致。 */
 static int moonui_canvas_draw_text_metal(MoonuiCanvas *c, const char *utf8,
                                          int len, int x, int y,
                                          int font_permille, int weight,
-                                         int64_t rgb) {
+                                         int64_t rgb, int alpha) {
   @autoreleasepool {
     NSString *s;
     NSAttributedString *as;
@@ -16250,7 +16308,7 @@ static int moonui_canvas_draw_text_metal(MoonuiCanvas *c, const char *utf8,
     if (c->mtl_scissor_set) {
       [c->mtl_encoder setScissorRect:c->mtl_scissor];
     }
-    moonui_mtl_color(col, rgb, 255);
+    moonui_mtl_color(col, rgb, alpha);
     dim[0] = (float)c->w;
     dim[1] = (float)c->h;
     [c->mtl_encoder setRenderPipelineState:g_mtl_text_pipeline];

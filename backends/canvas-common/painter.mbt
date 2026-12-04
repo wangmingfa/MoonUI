@@ -90,6 +90,19 @@ pub(open) trait Painter {
     bold : Bool,
     rgb : Int32,
   ) -> Unit raise @moonui.UiError
+  /// 带透明度的文本（`T480`）：与 `text` 同参，多一个 alpha（0..255）。
+  /// alpha=255 的实现必须与 `text` 逐像素一致；后端不认 alpha 就按 `text`
+  /// 画（半透明是排版选项，不该让一条文本整段消失）。
+  fn text_alpha(
+    self : Self,
+    text : String,
+    x : Double,
+    y : Double,
+    size : Double,
+    bold : Bool,
+    rgb : Int32,
+    alpha : Int32,
+  ) -> Unit raise @moonui.UiError
   /// 斜体文本（`T463`）：与 `text` 同参，只是字形倾斜。后端不认就按 `text`
   /// 画（默认回退）——斜体是排版选项，不该让一条文本整段消失。
   fn text_italic(
@@ -167,7 +180,7 @@ pub(open) trait Painter {
   /// **控件局部**的自定义绘制清单搬到窗口绝对坐标上——清单里没有绝对坐标的
   /// 概念，重放方负责给一个原点。
   fn translate(self : Self, dx : Double, dy : Double) -> Unit raise @moonui.UiError
-  /// 旋转坐标系（`T466`）：绕当前原点顺时针转 `degrees`，受 save/restore 管。
+  /// 旋转坐标系（`T478`）：绕当前原点顺时针转 `degrees`，受 save/restore 管。
   fn rotate(self : Self, degrees : Double) -> Unit raise @moonui.UiError
 }
 
@@ -315,6 +328,22 @@ pub impl Painter for RecordCanvas with fn text(
 ) -> Unit raise @moonui.UiError {
   let weight = if bold { "bold" } else { "regular" }
   let line = "text \"\{text}\" \{fmt(x)} \{fmt(y)} s\{fmt(size)} \{weight} #\{hex(rgb)}"
+  self.log.push(line)
+}
+
+///|
+pub impl Painter for RecordCanvas with fn text_alpha(
+  self,
+  text,
+  x,
+  y,
+  size,
+  bold,
+  rgb,
+  alpha,
+) -> Unit raise @moonui.UiError {
+  let weight = if bold { "bold" } else { "regular" }
+  let line = "text_alpha \"\{text}\" \{fmt(x)} \{fmt(y)} s\{fmt(size)} \{weight} #\{hex(rgb)} a\{alpha}"
   self.log.push(line)
 }
 
@@ -478,6 +507,8 @@ pub fn[P : Painter] replay(
         p.blur_region(x, y, w, h, radius)
       @moonui.Text(text, x, y, size, bold, rgb) =>
         p.text(text, x, y, size, bold, rgb)
+      @moonui.TextAlpha(text, x, y, size, bold, rgb, alpha) =>
+        p.text_alpha(text, x, y, size, bold, rgb, alpha)
       @moonui.TextItalic(text, x, y, size, bold, rgb) =>
         p.text_italic(text, x, y, size, bold, rgb)
       @moonui.TextTabular(text, x, y, size, bold, rgb) =>

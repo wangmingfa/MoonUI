@@ -388,6 +388,10 @@ pub fn watermark_layout(Double, Double) -> Array[(Double, Double, Double, Double
 
 pub fn wm_active(Watermark) -> Bool
 
+pub fn wm_alpha_percent(Int32) -> Int32
+
+pub fn wm_alphas() -> Array[Int32]
+
 pub fn wm_angles() -> Array[Int32]
 
 pub fn wm_color(Watermark) -> Int32
@@ -749,6 +753,7 @@ pub(all) struct Watermark {
   mut enabled : Bool
   mut text : String
   mut color : Int32
+  mut alpha : Int32
   mut angle : Int32
   mut size : Int32
   mut gap : Int32

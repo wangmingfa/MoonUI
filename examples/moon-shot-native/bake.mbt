@@ -601,13 +601,14 @@ fn draw_watermark_baked(
       (cy * scale).to_int(),
     )
     @native-common.canvas_rotate(c, wm.angle.to_double())
-    @native-common.canvas_draw_text(
+    @native-common.canvas_draw_text_alpha(
       c,
       wm.text,
       -(tw / 2.0).to_int(),
       -(th / 2.0).to_int(),
       px_size,
       rgb=wm_color(wm),
+      alpha=wm.alpha,
     )
     @native-common.canvas_restore(c)
   }

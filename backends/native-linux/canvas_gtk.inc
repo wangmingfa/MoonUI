@@ -1119,6 +1119,35 @@ int moonui_canvas_draw_text(moonui_ptr canvas, const char *utf8, int len, int x,
   return 0;
 }
 
+/* T480：带透明度的文本。cairo 的 source 用 rgba，alpha 直接进颜色。 */
+int moonui_canvas_draw_text_alpha(moonui_ptr canvas, const char *utf8, int len,
+                                  int x, int y, int font_permille, int weight,
+                                  int64_t rgb, int alpha) {
+  MoonuiCanvasGtk *c = moonui_canvas_gtk_of(canvas);
+  PangoLayout *l;
+  if (c == NULL || c->cr == NULL || utf8 == NULL || len <= 0) {
+    return -1;
+  }
+  if (alpha < 0) {
+    alpha = 0;
+  }
+  if (alpha > 255) {
+    alpha = 255;
+  }
+  l = moonui_gtk_layout(utf8, len, font_permille, weight);
+  if (l == NULL) {
+    return -1;
+  }
+  cairo_save(c->cr);
+  cairo_move_to(c->cr, (double)x, (double)y);
+  moonui_gtk_set_rgb(c->cr, rgb, alpha);
+  pango_cairo_update_layout(c->cr, l);
+  pango_cairo_show_layout(c->cr, l);
+  cairo_restore(c->cr);
+  g_object_unref(l);
+  return 0;
+}
+
 int64_t moonui_canvas_measure_text_kern(const char *utf8, int len,
                                         int font_permille, int weight,
                                         int kern_permille) {

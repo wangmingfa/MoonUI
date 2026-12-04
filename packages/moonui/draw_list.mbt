@@ -57,6 +57,12 @@ pub(all) enum DrawCmd {
   /// `replay` 对 `DrawCmd` 是唯一一处穷尽匹配，改签名要动几十处测试/实现
   /// 匹配；加变体只多一臂，存量匹配（含 `_ =>`）不动。
   TextItalic(String, Double, Double, Double, Bool, Int32)
+  /// 带透明度的文本（`T480`）：内容, x, y（顶边）, 字号, 粗体, rgb, alpha(0..255)。
+  ///
+  /// 单开一条而不是给 `Text` 加参数：`replay` 对 `DrawCmd` 是唯一一处穷尽
+  /// 匹配，加变体只多一臂，存量匹配（含 `_ =>`）不动。透明度目前只与水印
+  /// 组合（旋转 + 半透明），不与斜体/等宽/字距叠加。
+  TextAlpha(String, Double, Double, Double, Bool, Int32, Int32)
   /// 等宽数字文本（`T419`）：内容, x, y（顶边）, 字号, 粗体, rgb——数字同宽
   /// （网页 `.tabular-nums`），字母与 CJK 不动。真实现把数字逐字按 "0" 的宽
   /// 摆（`@canvas-common.tabular_runs`），不靠平台的字体特性。
@@ -86,7 +92,7 @@ pub(all) enum DrawCmd {
   ClipRect(Double, Double, Double, Double)
   /// 平移坐标系：之后画的都挪 (dx, dy)，出栈还原
   Translate(Double, Double)
-  /// 旋转坐标系（`T466` 水印）：之后画的都绕当前原点转 `degrees`，出栈还原。
+  /// 旋转坐标系（`T478` 水印）：之后画的都绕当前原点转 `degrees`，出栈还原。
   /// 口径与 `StrokeArc` 一致：0° = 十二点方向的"不转"，**顺时针为正**，
   /// 与 y 向下的屏幕坐标同向。旋转中心是**当前原点**，要绕某点转就
   /// `translate(cx, cy)` → `rotate(a)` → 在 (0,0) 附近画。
@@ -259,6 +265,22 @@ pub fn DrawList::text(
   } else {
     self.cmds.push(Text(text, x, y, size, bold, rgb))
   }
+}
+
+///|
+/// 带透明度的文本（`T480`）：alpha 0..255，255 与 `text` 逐像素一致。
+/// 水印用它在旋转坐标系里画半透明文字；后端不认 alpha 的按 `text` 画。
+pub fn DrawList::text_alpha(
+  self : DrawList,
+  text : String,
+  x : Double,
+  y : Double,
+  size~ : Double,
+  bold~ : Bool = false,
+  rgb~ : Int32,
+  alpha~ : Int32,
+) -> Unit {
+  self.cmds.push(TextAlpha(text, x, y, size, bold, rgb, alpha))
 }
 
 ///|
