@@ -91,6 +91,10 @@ pub(all) struct Settings {
   mut theme : Theme
   /// 录屏输出格式（`T464`）：`"mp4"`（默认）或 `"gif"`。
   mut rec_format : String
+  /// 全局截屏热键（`T486`）：`cmd+shift+4` 这类 chord；**默认空 = 不注册**。
+  /// 空串是合法值（"没有全局热键"），解析时不要把它当坏行丢回默认——
+  /// 默认本来也是空，所以这条只影响"用户主动清空"的回写。
+  mut hotkey : String
   /// 快捷键覆盖项（`T465`）：`(动作 id, chord)`，只存与默认表的差异。
   /// 空 = 全用默认键位（老存档天然兼容）。
   mut keys : Array[(String, String)]
@@ -106,6 +110,7 @@ pub fn Settings::default() -> Settings {
     width: 1,
     theme: Dark,
     rec_format: "mp4",
+    hotkey: "",
     keys: [],
     wm: Watermark::default(),
   }
@@ -134,6 +139,7 @@ pub fn Settings::parse(text : String, base : Settings) -> Settings {
     width: base.width,
     theme: base.theme,
     rec_format: base.rec_format,
+    hotkey: base.hotkey,
     keys,
     wm: Watermark::{
       enabled: base.wm.enabled,
@@ -180,6 +186,17 @@ pub fn Settings::parse(text : String, base : Settings) -> Settings {
         // 只认 mp4/gif，写别的字串当没写（保留原值）。
         if val == "mp4" || val == "gif" {
           out.rec_format = val
+        }
+      } else if key == "hotkey" {
+        // 全局截屏热键（`T486`）：空值是合法值（= 不注册）。认不出的写法
+        // 保留原值，别把用户手写的设置悄悄抹成空。
+        if val.trim().length() == 0 {
+          out.hotkey = ""
+        } else {
+          match parse_global_chord(val) {
+            Some(c) => out.hotkey = c
+            None => ()
+          }
         }
       } else if key == "watermark" {
         // 开关（`T478`）：on/off、1/0 都认；写别的当没写。
@@ -233,6 +250,8 @@ pub fn Settings::to_text(self : Settings) -> String {
     t +
     "\nrec_format=" +
     self.rec_format +
+    "\nhotkey=" +
+    self.hotkey +
     "\nwatermark=" +
     (if self.wm.enabled { "on" } else { "off" }) +
     "\nwatermark_text=" +

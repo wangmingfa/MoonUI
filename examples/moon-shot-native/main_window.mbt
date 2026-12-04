@@ -32,7 +32,8 @@ pub fn UiMode::name(self : UiMode) -> String {
 
 ///|
 /// 主设置页上点到了什么。`Row(i)` 是设置行（0 保存目录 / 1 默认颜色 /
-/// 2 默认线宽 / 3 主题 / 4 录制格式），`StartShot` 是开始截图；`Miss` = 空白处。
+/// 2 默认线宽 / 3 主题 / 4 录制格式 / 5 全局截屏快捷键），`StartShot` 是开始
+/// 截图；`Miss` = 空白处。
 #derive(Debug, Eq)
 pub(all) enum MainHit {
   Row(Int32)
@@ -64,7 +65,7 @@ pub fn main_window_layout(vw : Double, vh : Double) -> MainLayout {
   let card_w = clampf(vw - 64.0, 280.0, 440.0)
   let x0 = (vw - card_w) / 2.0
   let row_h = 46.0
-  let row_n = 5.0
+  let row_n = 6.0
   let block_h = row_h * row_n + 18.0 + 46.0
   let top = maxf(96.0, (vh - block_h) / 2.0 + 24.0)
   let rows : Array[(Double, Double, Double, Double)] = []
@@ -191,6 +192,7 @@ pub fn draw_main_window(
   color_idx : Int32,
   width_idx : Int32,
   rec_format : String,
+  hotkey_text : String,
   status : String,
 ) -> Unit {
   let w = env.size.width
@@ -214,7 +216,7 @@ pub fn draw_main_window(
     rgb=ui.dim_text,
   )
   let labels : Array[String] = [
-    "保存目录", "默认颜色", "默认线宽", "主题", "录制格式",
+    "保存目录", "默认颜色", "默认线宽", "主题", "录制格式", "全局截屏快捷键",
   ]
   let (cx0, cy0, cw0, _) = l.rows[0]
   let (_, cy1, _, ch1) = l.rows[l.rows.length() - 1]
@@ -299,7 +301,7 @@ pub fn draw_main_window(
         bold=true,
         rgb=ui.dim_text,
       )
-    } else {
+    } else if i == 4 {
       // 录制格式：左右分段开关（选中的一侧填强调色）。
       let (tx, ty, tw, th) = l.format_track
       dl.fill_rect(tx, ty, tw, th, radius=6.0, rgb=ui.bar_bg)
@@ -323,6 +325,18 @@ pub fn draw_main_window(
         )
         k = k + 1
       }
+    } else {
+      // 全局截屏快捷键（`T486`）：右侧回显 chord；空 = 「未设置」，点了
+      // 进捕获态（整行高亮，等一次按键）。
+      let (tw2, th2) = env.measure_text(hotkey_text, 12.0, true)
+      dl.text(
+        hotkey_text,
+        cx + cw - 12.0 - tw2,
+        cy + ch / 2.0 - th2 / 2.0,
+        size=12.0,
+        bold=true,
+        rgb=ui.dim_text,
+      )
     }
     i = i + 1
   }

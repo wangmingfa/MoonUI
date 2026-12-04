@@ -3804,6 +3804,11 @@ int moonui_native_sfx_play(const char *wav, int len) {
   return -3;
 }
 
+int moonui_native_hotkey_bind(moonui_closure_id_fn fn, void *closure,
+                              const char *chord, int len, int code) {
+  return -4;
+}
+
 moonui_ptr moonui_native_audio_probe(const char *path, int len) {
   return (moonui_ptr)moonbit_make_bytes(0, 0);
 }

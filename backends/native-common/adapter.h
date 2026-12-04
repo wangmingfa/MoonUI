@@ -2955,6 +2955,26 @@ int moonui_native_hotkey_probe(int code);
  * 够不着。Windows 回 -1（没这东西），但**必须留桩**：符号在本表里，
  * `scripts/abi-symbols.sh` 按表要求两侧都有定义，缺一个就是真链接期的缺符号。 */
 int moonui_native_hotkey_probe_id(int id);
+/* 自定义全局热键（`T486`）：与 `hotkeys_set` 同一套闭包纪律，但**只装 chord
+ * 这一枚**，不碰那三枚固定键（`hotkeys_set` 的 ⌘⌥Space/←/→ 是播放器示例的
+ * 键位，截图工具不能顺手劫持）。按下时把 `code` 投给 fn。
+ *
+ * chord：小写、`+` 连接，形如 `cmd+shift+4` / `ctrl+alt+a`。修饰键按
+ * cmd / ctrl / alt / shift 认（至少要有一个非 shift 的修饰键，否则等于劫持
+ * 全局打字）；键名走 `a`..`z` / `0`..`9` / `space` / `enter` / `tab` /
+ * `escape` / `backspace` / `left` / `right` / `up` / `down` / `f1`..`f12` /
+ * `,` `.` `/` `;` `'` `[` `]` `-` `=` `` ` `` `\`。空串 = 撤掉当前这一枚并
+ * 清回调。同一时刻只记一枚：再调先撤上一枚。
+ *
+ * mac：Carbon RegisterEventHotKey（注册号 200，与固定三键共用一个事件 handler，
+ * 键名表按 HIToolbox 物理键码）。Windows/Linux：**缺席**（Windows 热键段整体
+ * 是空桩；Linux 全局热键走 portal，目前只装固定三键），返回 -4，调用方按
+ * "本平台没有全局热键"处理，不假装成功。
+ *
+ * 返回：0 = 收下；-1 = chord 解析不出 / 没有有效修饰键；-2 = 未初始化或装不上
+ * 事件 handler；-3 = 系统拒绝（组合被别的应用占用）；-4 = 本平台缺席。 */
+int moonui_native_hotkey_bind(moonui_closure_id_fn fn, void *closure,
+                              const char *chord, int len, int code);
 
 /* 元数据探针：不装歌、不动播放器，只读文件。返回打包字节（moonbit_bytes_t，
  * GC 回收，与字符串出参同一条约定），读不出元数据返回 **空包（0 字节）**——调用方

@@ -2575,6 +2575,11 @@
   并新增框架 ABI `moonui_native_window_set_transparent`（mac/Linux 实装、
   Windows 缺席）给录制浮条做真圆角。详见 `examples/moon-shot-native/TODO.md`
   的 `T464` 条）。
+- [x] `T486` **moon-shot 全局截屏快捷键（可配置，默认空）**（2026-12-04 完成）：
+  新 ABI `moonui_native_hotkey_bind(fn, closure, chord, len, code)` 只装用户
+  指定的一枚（mac Carbon 实装；Windows/Linux 缺席 -4），不再装播放器示例那三枚
+  固定键（⌘⌥Space/←/→）。设置文件 `hotkey=` 默认空（不注册），主页第 6 行点进
+  捕获态录键。详见 `examples/moon-shot-native/TODO.md` 的 `T486` 条。
   `T445` 打通"帧 → GIF/APNG"，但录制仍靠环境变量（`MOON_SHOT_REC_*`）：没有
   应用内起停按钮、没有录制中提示、不能只录选区。补法：`R` 起停 `RecSession`
   （复用 `ScrollSession` 的"ticker 抓帧 + 状态栏计时"形态），停止时按当前选区

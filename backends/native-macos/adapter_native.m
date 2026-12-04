@@ -12108,6 +12108,14 @@ static void *moonui_native_hotkey_closure = 0;
 static EventHandlerRef moonui_native_hotkey_event_ref = 0;
 static EventHotKeyRef moonui_native_hotkey_refs[3] = {0, 0, 0};
 
+/* 自定义全局热键（`T486`）：注册号 200，与固定三键共用上面那个事件 handler。
+ * 只记一枚；`code` 是按下时要投给 MoonBit 的命令码。 */
+#define MOONUI_HOTKEY_BIND_ID 200
+static moonui_closure_id_fn moonui_native_hotkey_bind_fn = 0;
+static void *moonui_native_hotkey_bind_closure = 0;
+static EventHotKeyRef moonui_native_hotkey_bind_ref = 0;
+static int moonui_native_hotkey_bind_code = 0;
+
 static void moonui_native_media_drop_closure(void) {
   if (moonui_native_media_closure != 0) {
     moonbit_decref(moonui_native_media_closure);
@@ -12207,10 +12215,12 @@ static void moonui_native_media_clear(void) {
   moonui_native_media_drop_closure();
 }
 
-/* 注册号 0/1/2 → 命令码：Space→0（toggle）、←→2（prev）、→→1（next）。 */
+/* 注册号 0/1/2 → 命令码：Space→0（toggle）、←→2（prev）、→→1（next）。
+ * 注册号 200 = 自定义全局热键（`T486`），命令码由装它的那次调用给定。 */
 static OSStatus moonui_native_hotkey_handler(EventHandlerCallRef ref,
                                              EventRef event, void *data) {
   int code;
+  int custom;
   EventHotKeyID kid;
   moonui_closure_id_fn fn;
   void *closure;
@@ -12223,24 +12233,40 @@ static OSStatus moonui_native_hotkey_handler(EventHandlerCallRef ref,
                         NULL, sizeof(kid), NULL, &kid) != noErr) {
     return noErr;
   }
-  switch ((int)kid.id) {
-    case 1:
-      code = 2;
-      break;
-    case 2:
-      code = 1;
-      break;
-    default:
-      code = 0;
-      break;
+  custom = ((int)kid.id == MOONUI_HOTKEY_BIND_ID);
+  if (custom) {
+    /* 自定义那枚被撤/换掉之后，别把旧码投给新回调。 */
+    if (moonui_native_hotkey_bind_ref == 0) {
+      return noErr;
+    }
+    code = moonui_native_hotkey_bind_code;
+    fn = moonui_native_hotkey_bind_fn;
+    closure = moonui_native_hotkey_bind_closure;
+  } else {
+    switch ((int)kid.id) {
+      case 1:
+        code = 2;
+        break;
+      case 2:
+        code = 1;
+        break;
+      default:
+        code = 0;
+        break;
+    }
+    fn = moonui_native_hotkey_fn;
+    closure = moonui_native_hotkey_closure;
   }
-  fn = moonui_native_hotkey_fn;
-  closure = moonui_native_hotkey_closure;
   if (fn != 0 && closure != 0) {
     dispatch_async(dispatch_get_main_queue(), ^{
-      if (moonui_native_hotkey_fn == fn &&
-          moonui_native_hotkey_closure == closure) {
-        moonui_native_hotkey_fn(moonui_native_hotkey_closure, code);
+      if (custom) {
+        if (moonui_native_hotkey_bind_fn == fn &&
+            moonui_native_hotkey_bind_closure == closure) {
+          fn(closure, code);
+        }
+      } else if (moonui_native_hotkey_fn == fn &&
+                 moonui_native_hotkey_closure == closure) {
+        fn(closure, code);
       }
     });
   }
@@ -12292,11 +12318,164 @@ static void moonui_native_hotkey_clear(void) {
       moonui_native_hotkey_refs[i] = 0;
     }
   }
+  if (moonui_native_hotkey_bind_ref != 0) {
+    UnregisterEventHotKey(moonui_native_hotkey_bind_ref);
+    moonui_native_hotkey_bind_ref = 0;
+  }
+  if (moonui_native_hotkey_bind_closure != 0) {
+    moonbit_decref(moonui_native_hotkey_bind_closure);
+    moonui_native_hotkey_bind_closure = 0;
+  }
+  moonui_native_hotkey_bind_fn = 0;
   if (moonui_native_hotkey_event_ref != 0) {
     RemoveEventHandler(moonui_native_hotkey_event_ref);
     moonui_native_hotkey_event_ref = 0;
   }
   moonui_native_hotkey_drop_closure();
+}
+
+/* 键名（小写，与 MoonBit 侧 `normalize_key` 同一套）→ Carbon 虚拟键码。
+ * 0xFFFF = 不认识。 */
+static unsigned short moonui_native_hotkey_vk(const char *s, int len) {
+  static const struct {
+    const char *name;
+    unsigned short vk;
+  } table[] = {
+      {"a", 0},        {"s", 1},        {"d", 2},       {"f", 3},
+      {"h", 4},        {"g", 5},        {"z", 6},       {"x", 7},
+      {"c", 8},        {"v", 9},        {"b", 11},      {"q", 12},
+      {"w", 13},       {"e", 14},       {"r", 15},      {"y", 16},
+      {"t", 17},       {"1", 18},       {"2", 19},      {"3", 20},
+      {"4", 21},       {"6", 22},       {"5", 23},      {"=", 24},
+      {"9", 25},       {"7", 26},       {"-", 27},      {"8", 28},
+      {"0", 29},       {"]", 30},       {"o", 31},      {"u", 32},
+      {"[", 33},       {"i", 34},       {"p", 35},      {"enter", 36},
+      {"l", 37},       {"j", 38},       {"'", 39},      {"k", 40},
+      {";", 41},       {"\\", 42},      {",", 43},      {"/", 44},
+      {"n", 45},       {"m", 46},       {".", 47},      {"tab", 48},
+      {"space", 49},   {"`", 50},       {"backspace", 51},
+      {"escape", 53},  {"f1", 122},     {"f2", 120},    {"f3", 99},
+      {"f4", 118},     {"f5", 96},      {"f6", 97},     {"f7", 98},
+      {"f8", 100},     {"f9", 101},     {"f10", 109},   {"f11", 103},
+      {"f12", 111},    {"left", 123},   {"right", 124}, {"down", 125},
+      {"up", 126},
+      /* 带 Shift 的符号键：key_read_name 给的是 charactersIgnoringModifiers
+       * （Shift+4 → "$"），所以符号形态也要落到同一个物理键码上，否则
+       * ⌘⇧4 这类最常用的全局键会解析失败。 */
+      {"!", 18},       {"@", 19},       {"#", 20},      {"$", 21},
+      {"%", 23},       {"^", 22},       {"&", 26},      {"*", 28},
+      {"(", 25},       {")", 29},       {"_", 27},      {"+", 24},
+      {"{", 33},       {"}", 30},       {"|", 42},      {":", 41},
+      {"\"", 39},      {"<", 43},       {">", 47},      {"?", 44},
+      {"~", 50},
+  };
+  size_t i, n;
+  for (i = 0; i < sizeof(table) / sizeof(table[0]); i++) {
+    n = strlen(table[i].name);
+    if ((int)n == len && strncmp(table[i].name, s, n) == 0) {
+      return table[i].vk;
+    }
+  }
+  return 0xFFFF;
+}
+
+/* 解析 chord（`cmd+shift+4`）：修饰键段大小写不敏感，键名段要求已归一化。
+ * 至少要有一个非 shift 的修饰键——只按 shift 注册全局键等于劫持全局打字。 */
+static int moonui_native_hotkey_parse(const char *s, int len, UInt32 *mods,
+                                      unsigned short *vk) {
+  char buf[64];
+  int start = 0;
+  int i;
+  if (s == 0 || len <= 0 || len >= (int)sizeof(buf)) {
+    return -1;
+  }
+  memcpy(buf, s, (size_t)len);
+  buf[len] = 0;
+  *mods = 0;
+  *vk = 0xFFFF;
+  for (i = 0; i <= len; i++) {
+    if (i != len && buf[i] != '+') {
+      continue;
+    }
+    {
+      int n = i - start;
+      if (n > 0) {
+        if (i == len) {
+          *vk = moonui_native_hotkey_vk(buf + start, n);
+        } else if (n == 3 && strncasecmp(buf + start, "cmd", 3) == 0) {
+          *mods |= cmdKey;
+        } else if (n == 4 && strncasecmp(buf + start, "ctrl", 4) == 0) {
+          *mods |= controlKey;
+        } else if (n == 3 && strncasecmp(buf + start, "alt", 3) == 0) {
+          *mods |= optionKey;
+        } else if (n == 5 && strncasecmp(buf + start, "shift", 5) == 0) {
+          *mods |= shiftKey;
+        } else {
+          return -1;
+        }
+      }
+    }
+    start = i + 1;
+  }
+  if (*vk == 0xFFFF) {
+    return -1;
+  }
+  if ((*mods & (cmdKey | controlKey | optionKey)) == 0) {
+    return -1;
+  }
+  return 0;
+}
+
+int moonui_native_hotkey_bind(moonui_closure_id_fn fn, void *closure,
+                              const char *chord, int len, int code) {
+  EventTypeSpec spec;
+  EventHotKeyID kid;
+  UInt32 mods;
+  unsigned short vk;
+  TRACE("hotkey_bind");
+  /* 先撤上一枚：换键、清键都走这里。 */
+  if (moonui_native_hotkey_bind_ref != 0) {
+    UnregisterEventHotKey(moonui_native_hotkey_bind_ref);
+    moonui_native_hotkey_bind_ref = 0;
+  }
+  if (moonui_native_hotkey_bind_closure != 0) {
+    moonbit_decref(moonui_native_hotkey_bind_closure);
+    moonui_native_hotkey_bind_closure = 0;
+  }
+  moonui_native_hotkey_bind_fn = 0;
+  if (chord == 0 || len <= 0) {
+    return 0;
+  }
+  if (!moonui_native_inited) {
+    return -2;
+  }
+  if (moonui_native_hotkey_parse(chord, len, &mods, &vk) != 0) {
+    return -1;
+  }
+  if (moonui_native_hotkey_event_ref == 0) {
+    spec.eventClass = kEventClassKeyboard;
+    spec.eventKind = kEventHotKeyPressed;
+    if (InstallEventHandler(GetApplicationEventTarget(),
+                            moonui_native_hotkey_handler, 1, &spec, NULL,
+                            &moonui_native_hotkey_event_ref) != noErr) {
+      moonui_native_hotkey_event_ref = 0;
+      return -2;
+    }
+  }
+  kid.signature = 'MOUI';
+  kid.id = MOONUI_HOTKEY_BIND_ID;
+  if (RegisterEventHotKey(vk, mods, kid, GetApplicationEventTarget(), 0,
+                          &moonui_native_hotkey_bind_ref) != noErr) {
+    moonui_native_hotkey_bind_ref = 0;
+    return -3;
+  }
+  moonui_native_hotkey_bind_fn = fn;
+  moonui_native_hotkey_bind_code = code;
+  if (closure != 0) {
+    moonbit_incref(closure);
+    moonui_native_hotkey_bind_closure = closure;
+  }
+  return 0;
 }
 
 int moonui_native_now_playing_set(const char *title, int title_len,

@@ -237,6 +237,8 @@ pub fn native_gesture_value() -> Double
 
 pub fn native_host_platform() -> Int32
 
+pub fn native_hotkey_bind(String, Int32, (Int32) -> Unit) -> Int32
+
 pub fn native_hotkey_probe(Int32) -> Int32
 
 pub fn native_hotkey_probe_id(Int32) -> Int32

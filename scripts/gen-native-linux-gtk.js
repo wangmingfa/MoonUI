@@ -3502,7 +3502,11 @@ ABSENT.set("moonui_native_audio_probe", `  return (moonui_ptr)moonbit_make_bytes
 ABSENT.set("moonui_native_sfx_play", `  return -3;`);
 /* T306：media_keys_set / now_playing_set / media_probe 三条已换成真 MPRIS 实现
  * （mpris_gtk.inc），不再缺席。T308：hotkeys_set / hotkey_probe / hotkey_probe_id
- * 三条也换成真 GlobalShortcuts portal 实现（hotkeys_gtk.inc），不再缺席。 */
+ * 三条也换成真 GlobalShortcuts portal 实现（hotkeys_gtk.inc），不再缺席。
+ * T486：自定义全局热键 hotkey_bind **缺席**（-4）——portal 的 BindShortcuts 要
+ * 一份 shortcut id 会话并在用户授权后生效，和"换一枚键位就立刻注册"不是同一条
+ * 交互，本片不硬凑；调用方按"本平台没有自定义全局热键"处理，不假装成功。 */
+ABSENT.set("moonui_native_hotkey_bind", `  return -4;`);
 /* 应用身份与桌面集成（T235 P6-8）：这四条在 Linux 上不是"还没写"，是"没有
  * 可挂的东西"——本后端不建 GtkApplication（GNotification 无处挂），GTK4 也
  * 没有 StatusNotifierItem/托盘 API。-1 / -3 的口径与 Windows 半逐条对齐：

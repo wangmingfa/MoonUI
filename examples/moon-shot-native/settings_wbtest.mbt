@@ -51,6 +51,7 @@ test "T442 settings: 序列化再解析往返" {
     width: 2,
     theme: Light,
     rec_format: "mp4",
+    hotkey: "cmd+shift+4",
     keys: [],
     wm: Watermark::default(),
   }
@@ -59,6 +60,9 @@ test "T442 settings: 序列化再解析往返" {
   assert_eq(b.color, 3)
   assert_eq(b.width, 2)
   assert_true(b.theme is Light)
+  // 全局截屏热键（`T492`）跟着往返；默认是空（不注册）。
+  assert_eq(b.hotkey, "cmd+shift+4")
+  assert_eq(Settings::default().hotkey, "")
 }
 
 ///|
@@ -101,6 +105,7 @@ test "T442 settings: 轮换取模/翻主题/目录行不轮换" {
     width: 1,
     theme: Dark,
     rec_format: "mp4",
+    hotkey: "",
     keys: [],
     wm: Watermark::default(),
   }
@@ -153,7 +158,7 @@ test "T465 settings: key.* 覆盖项解析与写回" {
   assert_eq(s.keys[1], ("undo", "cmd+u"))
   let text = s.to_text()
   assert_eq(
-    text, "# moon-shot 设置（T442）：逐行 key=value\nsave_dir=\ncolor=1\nwidth=1\ntheme=dark\nrec_format=mp4\nwatermark=off\nwatermark_text=moon-shot\nwatermark_color=0\nwatermark_alpha=96\nwatermark_font=0\nwatermark_font_name=\nwatermark_angle=30\nwatermark_size=24\nwatermark_gap=200\nkey.rect=q\nkey.undo=cmd+u\nkey.bogus=x\n",
+    text, "# moon-shot 设置（T442）：逐行 key=value\nsave_dir=\ncolor=1\nwidth=1\ntheme=dark\nrec_format=mp4\nhotkey=\nwatermark=off\nwatermark_text=moon-shot\nwatermark_color=0\nwatermark_alpha=96\nwatermark_font=0\nwatermark_font_name=\nwatermark_angle=30\nwatermark_size=24\nwatermark_gap=200\nkey.rect=q\nkey.undo=cmd+u\nkey.bogus=x\n",
   )
   // 往返：覆盖项原样回来。
   let b = Settings::parse(text, Settings::default())
@@ -162,7 +167,7 @@ test "T465 settings: key.* 覆盖项解析与写回" {
   // 空设置不写 key 行。
   assert_eq(
     Settings::default().to_text(),
-    "# moon-shot 设置（T442）：逐行 key=value\nsave_dir=\ncolor=0\nwidth=1\ntheme=dark\nrec_format=mp4\nwatermark=off\nwatermark_text=moon-shot\nwatermark_color=0\nwatermark_alpha=96\nwatermark_font=0\nwatermark_font_name=\nwatermark_angle=30\nwatermark_size=24\nwatermark_gap=200\n",
+    "# moon-shot 设置（T442）：逐行 key=value\nsave_dir=\ncolor=0\nwidth=1\ntheme=dark\nrec_format=mp4\nhotkey=\nwatermark=off\nwatermark_text=moon-shot\nwatermark_color=0\nwatermark_alpha=96\nwatermark_font=0\nwatermark_font_name=\nwatermark_angle=30\nwatermark_size=24\nwatermark_gap=200\n",
   )
 }
 

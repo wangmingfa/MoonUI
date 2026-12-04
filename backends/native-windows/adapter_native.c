@@ -15299,6 +15299,14 @@ int moonui_native_hotkeys_set(moonui_closure_id_fn fn, void *closure) {
   return -3;
 }
 
+/* 自定义全局热键（`T486`）：**缺席**，恒 -4（本平台没有全局热键这一档）。
+ * 真要做得接 RegisterHotKey + WM_HOTKEY 那条消息链，和上面 hotkeys_set 一起
+ * 留 Windows 例行复验那批。口径见 adapter.h。 */
+int moonui_native_hotkey_bind(moonui_closure_id_fn fn, void *closure,
+                              const char *chord, int len, int code) {
+  return -4;
+}
+
 int moonui_native_now_playing_set(const char *title, int title_len,
                                   const char *artist, int artist_len,
                                   int64_t elapsed_ms, int64_t duration_ms,

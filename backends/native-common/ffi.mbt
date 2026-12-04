@@ -4054,6 +4054,29 @@ pub fn native_hotkeys_set(cb : (Int32) -> Unit) -> Int32 {
 }
 
 ///|
+#borrow(chord)
+extern "c" fn c_hotkey_bind(
+  call_closure : FuncRef[((Int32) -> Unit, Int32) -> Unit],
+  closure : (Int32) -> Unit,
+  chord : Bytes,
+  len : Int32,
+  code : Int32,
+) -> Int32 = "moonui_native_hotkey_bind"
+
+///|
+/// 自定义全局热键（`T486`）：只装 `chord` 这一枚（空串 = 撤掉），按下时把
+/// `code` 投给 `cb`。返回 0 收下 / -1 chord 解析不出 / -2 未初始化 /
+/// -3 系统拒绝（占用）/ -4 本平台缺席（Windows、Linux）。见 adapter.h 段注。
+pub fn native_hotkey_bind(
+  chord : String,
+  code : Int32,
+  cb : (Int32) -> Unit,
+) -> Int32 {
+  let b = @utf8.encode(chord)
+  c_hotkey_bind(fn(f, c) { f(c) }, cb, b, b.length(), code)
+}
+
+///|
 /// 向系统「正在播放」推当前曲目（`T181`）；推送时机归调用方（签名边沿）。
 /// 返回码同上。
 pub fn native_now_playing_set(

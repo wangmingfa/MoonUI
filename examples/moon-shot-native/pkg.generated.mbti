@@ -100,7 +100,7 @@ pub fn distribute_annots(Array[Annot], Int32) -> Array[Annot]
 
 pub fn downscale_rgba2x(Bytes, Int32, Int32) -> Bytes
 
-pub fn draw_main_window(@moonui.DrawList, @moonui.PaintEnv, Theme, String, Int32, Int32, String, String) -> Unit
+pub fn draw_main_window(@moonui.DrawList, @moonui.PaintEnv, Theme, String, Int32, Int32, String, String, String) -> Unit
 
 pub fn ease_out_cubic(Double) -> Double
 
@@ -137,6 +137,8 @@ pub fn gif_lzw(Array[Byte], Int32) -> Bytes
 pub fn gif_palette_index(Int32, Int32, Int32) -> Int32
 
 pub fn gif_palette_rgb(Int32) -> (Int32, Int32, Int32)
+
+pub fn global_chord_of(String, Bool, Bool, Bool, Bool) -> String?
 
 pub fn has_mosaic(Array[Annot]) -> Bool
 
@@ -207,6 +209,8 @@ pub fn paint_pin_bar(@moonui.DrawList, @moonui.PaintEnv, PinSession, Theme) -> U
 pub fn paint_pin_edit(@moonui.DrawList, @moonui.PaintEnv, PinSession) -> Unit
 
 pub fn parse_chord(String) -> String?
+
+pub fn parse_global_chord(String) -> String?
 
 pub fn pick_display(Array[@native-common.DisplayInfo], (Int32, Int32)?) -> Int32?
 
@@ -717,6 +721,7 @@ pub(all) struct Settings {
   mut width : Int32
   mut theme : Theme
   mut rec_format : String
+  mut hotkey : String
   mut keys : Array[(String, String)]
   mut wm : Watermark
 }

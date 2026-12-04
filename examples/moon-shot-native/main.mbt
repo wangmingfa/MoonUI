@@ -160,6 +160,13 @@ struct Shot {
   /// 录屏输出格式的镜像（`T464`）：settings.rec_format 的画布侧只读副本，
   /// 面板行尾回显与停止时编码都看它。来源与 `theme`/`style_*` 同一模式。
   mut rec_format : String
+  /// 全局截屏热键（`T486`）的画布侧镜像：`cmd+shift+4` 这类 chord，空 = 没设。
+  /// 主页设置第 6 行回显、启动时按它注册。
+  mut hotkey : String
+  /// 正在录全局热键（`T486`）：主设置页第 6 行点下去之后为真，下一次 KeyDown
+  /// 归它（Esc 取消、Delete 清除、其余组合装上）。窗口不在前台也收不到键，
+  /// 这是页内交互，不是全局监听。
+  mut hk_typing : Bool
   /// 快捷键表（`T465`）：默认表 + 设置文件覆盖，启动时建一次，改键就地换新表。
   /// 主截图页与新建贴图窗都从这里查键，不再各自写死。
   mut keymap : KeyMap
@@ -3233,6 +3240,8 @@ fn main raise {
     pin_rows: [],
     rec: None,
     rec_format: settings.rec_format,
+    hotkey: settings.hotkey,
+    hk_typing: false,
     keymap: keymap0,
     keys_open: false,
     key_capture: None,
@@ -3472,6 +3481,14 @@ fn main raise {
         shot.style_color,
         shot.style_width,
         shot.rec_format,
+        // 捕获态显示提示语（不把「未设置」挤掉），否则回显当前 chord。
+        if shot.hk_typing {
+          "按下组合键…"
+        } else if shot.hotkey.length() == 0 {
+          "未设置"
+        } else {
+          chord_text(shot.hotkey)
+        },
         shot.status,
       )
     },
@@ -4096,6 +4113,10 @@ fn main raise {
   // 时是藏着的，托盘是用户点得到的唯一入口。托盘本体在文件末尾才装，这里先
   // 占位，与上面两招同一条纪律。
   let mut tray_refresh_slot : () -> Unit = fn() { () }
+  // 全局截屏热键的装/换/撤（`T486`）：`native_hotkey_bind` 那段要等窗口、
+  // 回调、`rec_stop_slot`/`enter_capture` 都在手边才能写，主页的按键捕获却
+  // 先接上了；先占位（-4 = 本平台缺席），装好之后指过去。返回码见 adapter.h。
+  let mut hotkey_apply : (String) -> Int32 = fn(_c) { -4 }
   // 保存收尾：烧入与回落两条路共用这一段。
   //
   // 常驻（`T469` 起是默认态）：存完不退出，也不藏窗——回到**主设置页**，
@@ -6343,34 +6364,45 @@ fn main raise {
   let _ = main_face.on_any(fn(ev) -> Unit raise @moonui.UiError {
     match ev {
       @moonui.MouseDown(_, @moonui.Left, p, _mods) => {
+        // 捕获热键时点一下别处 = 放弃这次捕获（不然整页会一直等键）。
+        if shot.hk_typing {
+          shot.hk_typing = false
+          shot.status = ""
+        }
         let vp = win_main.size() catch {
           _ => @moonui.LogicalSize(main_w, main_h)
         }
         match main_window_hit(vp.width, vp.height, p.x, p.y) {
           Row(row) =>
-            match
-              settings_cycle(
-                settings,
-                row,
-                style_colors().length(),
-                style_widths().length(),
-              ) {
-              Some((c, wd, th, fmt)) => {
-                settings.color = c
-                settings.width = wd
-                settings.theme = th
-                settings.rec_format = fmt
-                shot.style_color = c
-                shot.style_width = wd
-                shot.theme = th
-                shot.rec_format = fmt
-                persist_settings(settings)
-                shot.status = "已保存：\{settings_path()}"
+            if row == 5 {
+              // 全局截屏快捷键（`T486`）：进捕获态，下一颗键归它。
+              shot.hk_typing = true
+              shot.status = "按下全局截屏快捷键（Esc 取消，Delete 清除）"
+            } else {
+              match
+                settings_cycle(
+                  settings,
+                  row,
+                  style_colors().length(),
+                  style_widths().length(),
+                ) {
+                Some((c, wd, th, fmt)) => {
+                  settings.color = c
+                  settings.width = wd
+                  settings.theme = th
+                  settings.rec_format = fmt
+                  shot.style_color = c
+                  shot.style_width = wd
+                  shot.theme = th
+                  shot.rec_format = fmt
+                  persist_settings(settings)
+                  shot.status = "已保存：\{settings_path()}"
+                }
+                None =>
+                  // 保存目录行：纯回显，末行脚注说了改法（环境变量 / 设置文件）。
+                  // 这里不弹目录框——三端各一条 ABI，留作后续。
+                  shot.status = "保存目录改法：\{settings_path()} 的 save_dir"
               }
-              None =>
-                // 保存目录行：纯回显，末行脚注说了改法（环境变量 / 设置文件）。
-                // 这里不弹目录框——三端各一条 ABI，留作后续。
-                shot.status = "保存目录改法：\{settings_path()} 的 save_dir"
             }
           Format(i) => {
             let fmt = if i == 0 { "mp4" } else { "gif" }
@@ -6386,8 +6418,60 @@ fn main raise {
       }
       // 主设置页上 Enter 开始截图；Esc 什么都不做——**不退出**。这一页上
       // "退一层"最直觉的落点就是关窗/收进托盘，而真退出只留给托盘「退出」。
+      //
+      // 捕获全局热键时（`T486`）整段按键归它：Esc 取消、Delete/Backspace
+      // 清除、其余组合装上（要至少一个 ⌘/⌃/⌥）。
       @moonui.KeyDown(_, kp) =>
-        if kp.key == "Enter" || kp.key == "Return" {
+        if shot.hk_typing {
+          match normalize_key(kp.key) {
+            Some(k) =>
+              if k == "escape" {
+                shot.hk_typing = false
+                shot.status = "已取消"
+              } else if k == "delete" || k == "backspace" {
+                let _ = hotkey_apply("")
+                shot.hotkey = ""
+                settings.hotkey = ""
+                persist_settings(settings)
+                shot.hk_typing = false
+                shot.status = "全局截屏快捷键已清除"
+              } else {
+                match
+                  global_chord_of(kp.key, kp.meta, kp.ctrl, kp.alt, kp.shift) {
+                  Some(c) =>
+                    match hotkey_apply(c) {
+                      0 => {
+                        shot.hotkey = c
+                        settings.hotkey = c
+                        persist_settings(settings)
+                        shot.hk_typing = false
+                        shot.status = "全局截屏快捷键：\{chord_text(c)}"
+                      }
+                      -4 => {
+                        shot.hk_typing = false
+                        shot.status = "本平台暂不支持全局热键"
+                      }
+                      -3 => {
+                        // 旧的那枚在装新键之前就被撤了：装不上就把上一次的
+                        // 键位装回来，别让"换键失败"顺手丢掉原来能用的热键。
+                        let _ = hotkey_apply(settings.hotkey)
+                        shot.status = "该组合已被其它应用占用，换一个（Esc 取消）"
+                      }
+                      -1 => {
+                        let _ = hotkey_apply(settings.hotkey)
+                        shot.status = "这个键装不上，换一个（Esc 取消）"
+                      }
+                      rc =>
+                        shot.status = "注册失败（rc=\{rc}），Esc 取消"
+                    }
+                  None =>
+                    shot.status = "需要至少一个 ⌘/⌃/⌥ 修饰键（Esc 取消）"
+                }
+              }
+            None => ()
+          }
+          main_face.repaint()
+        } else if kp.key == "Enter" || kp.key == "Return" {
           enter_capture()
         }
       _ => ()
@@ -7715,12 +7799,11 @@ fn main raise {
   } else {
     win_main.show()
   }
-  let hb = app.backend()
-  hb.set_global_hotkeys(fn(code) {
-    println("HOTKEY code=\{code}")
-    // 录制中热键的语义是「停止」（`T464`）：覆盖窗藏着，这是键盘上的唯一
-    // 入口。其余时间才是"随时抓一张"（`T470`）——在主页面上按下就先进
-    // 截图层，已经在截图层里就只重抓。跟 Snow Shot 一致。
+  // 全局截屏热键（`T486`）：**默认空 = 不注册**，用户在主页第 6 行设了才装。
+  // 旧的 `set_global_hotkeys` 三枚固定键（⌘⌥Space / ⌘⌥← / ⌘⌥→，播放器示例
+  // 的键位）不再装——截图工具顺手劫持 ⌘⌥←/→ 是不对的，而且那三枚不可配。
+  // 录制中热键的语义是「停止」（`T464`），其余时间"随时抓一张"（`T470`）。
+  let hotkey_cb = fn(_code) {
     if shot.rec is Some(_) {
       rec_stop_slot() catch {
         _ => ()
@@ -7736,7 +7819,25 @@ fn main raise {
         _ => ()
       }
     }
-  })
+  }
+  hotkey_apply = fn(chord) {
+    @native-common.native_hotkey_bind(chord, 3, hotkey_cb)
+  }
+  // 探针开关需要"已装的热键"才有码可灌；没配热键的探针进程临时借
+  // ⌘⌥Space 装一枚（只在这条取证路径里生效）。
+  let hotkey_probe_on = @env.get_env_var("MOON_SHOT_HOTKEY_PROBE") is Some(_)
+  let startup_chord = if shot.hotkey.length() > 0 {
+    shot.hotkey
+  } else if hotkey_probe_on {
+    "cmd+alt+space"
+  } else {
+    ""
+  }
+  let hotkey_rc = hotkey_apply(startup_chord)
+  if startup_chord.length() > 0 && hotkey_rc != 0 {
+    println("HOTKEY bind chord=\{startup_chord} rc=\{hotkey_rc}")
+    shot.status = "全局热键装不上（rc=\{hotkey_rc}）：\{startup_chord}"
+  }
   // 托盘常驻（`T443`）：图标 + 三项菜单（截取 / 设置 / 分隔符 / 退出）。
   // 托盘菜单的回调是**同步**的（`T86⑥`：`NSMenu.performActionForItemAtIndex:`
   // / `WM_COMMAND` 在追踪循环里当场解析），所以这里只做轻活：重抓走

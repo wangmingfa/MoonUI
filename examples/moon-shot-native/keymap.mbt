@@ -591,11 +591,101 @@ pub fn KeyMap::overrides(self : KeyMap) -> Array[(String, String)] {
 }
 
 ///|
+/// 全局热键 chord（`T486`）：`[cmd+][ctrl+][alt+][shift+]<键>`。
+///
+/// 与页内 chord 的区别：页内把 meta/ctrl 合成 `cmd`，全局键必须分得清 ⌘A 与
+/// ⌃A；且**至少一个非 shift 修饰键**——只按 shift 注册等于劫持全局打字。
+/// 修饰键本身（按下修饰键就会来一个 KeyDown）与 Esc 都不收。
+pub fn global_chord_of(
+  raw_key : String,
+  cmd : Bool,
+  ctrl : Bool,
+  alt : Bool,
+  shift : Bool,
+) -> String? {
+  match normalize_key(raw_key) {
+    None => None
+    Some(k) =>
+      if k == "shift" ||
+        k == "control" ||
+        k == "alt" ||
+        k == "meta" ||
+        k == "cmd" ||
+        k == "option" ||
+        k == "command" ||
+        k == "escape" {
+        None
+      } else if !(cmd || ctrl || alt) {
+        None
+      } else {
+        let mut out = ""
+        if cmd {
+          out = out + "cmd+"
+        }
+        if ctrl {
+          out = out + "ctrl+"
+        }
+        if alt {
+          out = out + "alt+"
+        }
+        if shift {
+          out = out + "shift+"
+        }
+        Some(out + k)
+      }
+  }
+}
+
+///|
+/// 解析存档里的全局热键 chord（`T486`）：修饰键顺序/大小写不限，别名归并，
+/// 输出规范序 `cmd+ctrl+alt+shift+键`。缺键或没有非 shift 修饰键返回 `None`。
+pub fn parse_global_chord(text : String) -> String? {
+  let raw = text.trim().to_owned()
+  if raw.length() == 0 {
+    return None
+  }
+  let mut cmd = false
+  let mut ctrl = false
+  let mut alt = false
+  let mut shift = false
+  let mut key = ""
+  for part in raw.split("+") {
+    let p = part.trim().to_lower()
+    if p == "cmd" || p == "meta" || p == "command" {
+      cmd = true
+    } else if p == "ctrl" || p == "control" {
+      ctrl = true
+    } else if p == "alt" || p == "option" || p == "opt" {
+      alt = true
+    } else if p == "shift" {
+      shift = true
+    } else if p.length() > 0 {
+      key = p.to_owned()
+    }
+  }
+  if key.length() == 0 {
+    return None
+  }
+  match global_chord_of(key, cmd, ctrl, alt, shift) {
+    Some(c) => Some(c)
+    None => None
+  }
+}
+
+///|
 /// 面板显示用的 chord 文案：修饰键换成符号，单字母大写，`space` 写成
 /// `Space`（否则行尾只剩一片空白，看不出绑没绑）。
 pub fn chord_text(chord : String) -> String {
   let mut s = chord
   let mut out = ""
+  if s.has_prefix("ctrl+") {
+    out = out + "⌃"
+    s = s[5:].to_owned()
+  }
+  if s.has_prefix("alt+") {
+    out = out + "⌥"
+    s = s[4:].to_owned()
+  }
   if s.has_prefix("cmd+") {
     out = out + "⌘"
     s = s[4:].to_owned()

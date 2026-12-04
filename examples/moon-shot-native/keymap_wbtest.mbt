@@ -113,3 +113,28 @@ test "T465 keymap: 面板文案与布局命中" {
   assert_eq(keymap_hit(1000.0, 800.0, cx + cw / 2.0, cy + ch / 2.0), Some(a))
   assert_eq(keymap_hit(1000.0, 800.0, 1.0, 1.0), None)
 }
+
+///|
+test "T486 全局热键 chord：规范序，至少要一个非 shift 修饰键" {
+  assert_eq(global_chord_of("4", true, false, false, true), Some("cmd+shift+4"))
+  assert_eq(
+    global_chord_of("4", false, true, false, true),
+    Some("ctrl+shift+4"),
+  )
+  assert_eq(
+    global_chord_of("Space", false, false, true, false),
+    Some("alt+space"),
+  )
+  // 只有 shift / 没有修饰键 / Esc / 修饰键本身都不收。
+  assert_eq(global_chord_of("4", false, false, false, true), None)
+  assert_eq(global_chord_of("4", false, false, false, false), None)
+  assert_eq(global_chord_of("Escape", true, false, false, false), None)
+  assert_eq(global_chord_of("Shift", true, false, false, true), None)
+  // 存储解析：顺序 / 别名 / 大小写都不挑。
+  assert_eq(parse_global_chord("Shift+Cmd+4"), Some("cmd+shift+4"))
+  assert_eq(parse_global_chord("option+control+a"), Some("ctrl+alt+a"))
+  assert_eq(parse_global_chord("a"), None)
+  assert_eq(parse_global_chord("cmd+"), None)
+  // 显示：修饰键换符号。
+  assert_eq(chord_text("ctrl+alt+cmd+shift+4"), "⌃⌥⌘⇧4")
+}

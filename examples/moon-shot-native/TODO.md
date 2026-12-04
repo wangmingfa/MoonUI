@@ -1808,6 +1808,31 @@ X11 明确不做，诚实缺席）。
 
 ---
 
+## T486 全局截屏快捷键（可配置，默认空）
+
+- **需求**：全局截屏热键要能设，**默认空 = 不注册**。原来是
+  `set_global_hotkeys` 的三枚固定键（⌘⌥Space / ⌘⌥← / ⌘⌥→，播放器示例的键位）：
+  不可配，而且截图工具顺手劫持 ⌘⌥←/→ 不对。
+- **新 ABI**：`moonui_native_hotkey_bind(fn, closure, chord, len, code)`——只装
+  chord 这一枚，按下把 code 投回调，空串撤掉。返回 0 / -1 解析不出 / -2 未初始化
+  / -3 被占 / -4 平台缺席。三端：mac Carbon（注册号 200，与固定三键共用事件
+  handler，HIToolbox 物理键码表 60 颗），Windows / Linux 缺席 -4（Linux portal 的
+  `BindShortcuts` 是"授权会话 + id"另一条交互，不硬凑）。
+- **MoonBit**：`Settings.hotkey`（`hotkey=` 行，默认空）；主页第 6 行「全局截屏
+  快捷键」点进捕获态（Esc 取消 / Delete 清除 / 其余组合装上，至少一个 ⌘/⌃/⌥）；
+  启动按设置装，换键失败把旧键装回来（C 半装新键前先撤旧的）。
+- **判据**：`keymap_wbtest`（规范序 / 别名 / 拒收 / 显示）、`settings_wbtest`
+  （往返 + 默认空）、`main_window_wbtest`（6 行 + Row(5) 命中）、`moon test`
+  221/221；`abi-symbols` 300 个声明三端全有定义；`abi-coverage` 基线
+  mac real +1 / windows absent +1 / linux absent +1；`mock-gtk` 688 项；
+  `gtk4-sysroot` 两套最低口径。
+- **边界**：Windows/Linux 没有自定义全局热键（设置页如实报「本平台暂不支持」，
+  不假装成功）；Carbon 热键不需要辅助功能授权，但组合被占会回 -3 并在状态行
+  提示；探针 `MOON_SHOT_HOTKEY_PROBE` 在没配热键时临时借 ⌘⌥Space 装一枚，只在
+  探针进程里生效。
+
+---
+
 ## 已知边界（写给自己，别当成待办）
 
 - Linux 只做 Wayland；X11 下抓屏返回空 bytes 是**裁决**，不是缺陷。
