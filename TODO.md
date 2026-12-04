@@ -2565,11 +2565,12 @@
   **已收账**：详见 `examples/moon-shot-native/TODO.md` 的 `T462` 条目；续做补了
   已有标注的选中/拖动/删除、22pt 状态行与窄窗单字工具栏、贴图纵向切分/拼合，
   `moon test -p examples/moon-shot-native` 185/185。
-- [ ] `T463` **moon-shot 文字排版补完**。
-  `T459` 只补了字号档；`DrawList::text` 只有 `bold` 一个样式参，没有对齐、自动
-  换行、斜体，`Annot::text` 也只存一行正文与一个字号（`width` 复用为字号）。
-  补法：`Annot` 加 `align`/`wrap_w`，绘制端按 `measure_text` 逐行排——这三项零
-  新 ABI；**斜体要三端 ABI**（`moonui_canvas_draw_text` 一族加参数，C 三份跟着改）。
+- [x] `T463` **moon-shot 文字排版补完**（2026-12-04 完成，三个提交）：
+  `219546b` 多行 + 自动折行（`text_lines`，显式 `\n` + 超图右缘贪心软折，
+  预览/编辑光标/烧入共用同一份）；`ddd4db7` 左中右对齐 + 加粗；`5698520`
+  斜体（三端 `canvas_draw_text` 加参数）。`Annot` 增 `align`/`bold`/`italic`，
+  工具条第 3 排有左/中/右/加粗/斜体按钮，快捷键可切，设置随 `TextEdit` 落章。
+  判据在 `annot_wbtest`（折行/对齐/斜体/边框估算）。
 - [x] `T464` **moon-shot 录屏的应用内开始/停止与裁剪**（2026-12-03 完成；
   2026-12-04 补：录制中藏覆盖窗、托盘/浮条停止、PNG 级去重、帧序修复，
   并新增框架 ABI `moonui_native_window_set_transparent`（mac/Linux 实装、
@@ -2592,11 +2593,12 @@
   （复用 `ScrollSession` 的"ticker 抓帧 + 状态栏计时"形态），停止时按当前选区
   `slice_png` 再编码。有声/摄像头仍缺（要 `AVCaptureDevice` / WASAPI 新 ABI），
   不在本条内。**零新 ABI**。
-- [ ] `T465` **moon-shot 快捷键可配置 + 冲突检测**。
-  设置面板（`T442`）只有颜色/线宽/主题/保存目录；`tool_by_key` 与全局热键都是
-  写死的表。补法：抽 `KeyMap`（默认表 + 存档覆盖），设置面板加一页逐条改键并扫
-  冲突。**零新 ABI**；本机注入不了按键，改键的"按键捕获"只能靠
-  `MOON_SHOT_DEMO_KEYMAP` 验解析与冲突检测，真按仍要辅助功能授权。
+- [x] `T465` **moon-shot 快捷键可配置 + 冲突检测**（2026-12-03 完成）：
+  `keymap.mbt` 的 `KeyMap`（16 工具 + 14 命令的默认表 + 设置文件 `key.<动作>=`
+  覆盖）、改绑、冲突扫描与差量写盘；设置面板第 6 行进入两列键位页，点行捕获
+  新键、冲突/保留键只提示不改。主截图页与贴图窗都改走这份表。零新 ABI；
+  `keymap_wbtest.mbt` 6 条判据。详见 `examples/moon-shot-native/TODO.md` 的
+  `T465` 条。
 - [ ] `T439` 遗留：**拖拽输出**、**跨应用滚动驱动**、**离线 OCR / 二维码 /
   表格 / 翻译 / 文档导出**、**水印**、**打印**、**录屏 WebP** —— 全部卡在新 ABI
   或无推理运行时，见 `examples/moon-shot-native/PARITY.md` 与例内 `TODO.md`
