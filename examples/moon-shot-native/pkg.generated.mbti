@@ -100,7 +100,7 @@ pub fn distribute_annots(Array[Annot], Int32) -> Array[Annot]
 
 pub fn downscale_rgba2x(Bytes, Int32, Int32) -> Bytes
 
-pub fn draw_main_window(@moonui.DrawList, @moonui.PaintEnv, Theme, String, Int32, Int32, String, String, Bool, Bool, String) -> Unit
+pub fn draw_main_window(@moonui.DrawList, @moonui.PaintEnv, Theme, String, Int32, Int32, String, String, Bool, Bool, Double, String) -> Unit
 
 pub fn ease_out_cubic(Double) -> Double
 
@@ -168,9 +168,11 @@ pub fn loupe_sample_box(Double, Double, Int32, Double, Int32, Int32) -> (Int32, 
 
 pub fn magnifier_rect_origin(Double, Double, Double, Double, Double, Double) -> (Double, Double)
 
-pub fn main_window_hit(Double, Double, Double, Double) -> MainHit
+pub fn main_window_hit(Double, Double, Double, Double, scroll_y? : Double) -> MainHit
 
-pub fn main_window_layout(Double, Double) -> MainLayout
+pub fn main_window_layout(Double, Double, scroll_y? : Double) -> MainLayout
+
+pub fn main_window_max_scroll(Double) -> Double
 
 pub fn map_points(Array[(Double, Double)], Double, Double, Double) -> Array[(Int32, Int32)]
 

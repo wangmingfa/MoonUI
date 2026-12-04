@@ -3469,6 +3469,9 @@ fn main raise {
   }
   win_hud.set_content(hud_root)
   win_hud.hide()
+  // 主设置页的滚动位置（`T491`）：窗口矮到放不下整页时，滚轮按这个偏移上移
+  // 内容。画与命中都读它，两边永远同一份坐标。
+  let mut main_scroll = 0.0
   // 主设置窗的独立自绘面：只画设置页、只吃设置页的点击。与截图面分开之后，
   // 两个窗口各自的事件互不串门——设置页的点击不会再漏进框选逻辑，截图页也
   // 不需要在每条手势前面先判"我现在是不是主页面"。
@@ -3494,6 +3497,7 @@ fn main raise {
         },
         settings.shot_cursor,
         settings.rec_cursor,
+        main_scroll,
         shot.status,
       )
     },
@@ -3591,6 +3595,25 @@ fn main raise {
       _ => ()
     }
     println("MAIN_HIDDEN dock=hidden")
+  })
+  // 主页面滚动（`T491`）：滚轮恒报窗口自己（原生后端没有控件级滚轮消费者，
+  // 见 adapter.h 鼠标段的那条裁决），所以订窗口这一条就够。`d.y` 为正是
+  // "向上滚、内容下移"（与 lunamusic 的 `wheel_volume` 同一口径），所以
+  // `main_scroll`（滚过多少）要减去它。
+  let _ = app.on(win_main.target(), fn(ev) { ev is @moonui.Scroll(_, _) }, fn(
+    ev,
+  ) -> Unit raise @moonui.UiError {
+    match ev {
+      @moonui.Scroll(_, d) => {
+        let vp = win_main.size() catch {
+          _ => @moonui.LogicalSize(main_w, main_h)
+        }
+        let max_scroll = main_window_max_scroll(vp.height)
+        main_scroll = clampf(main_scroll - d.y, 0.0, max_scroll)
+        main_face.repaint()
+      }
+      _ => ()
+    }
   })
   let ticker = @moonui.Ticker()
   // 选区过渡的独立节拍（`T472`）：`post_animation` 在同一只 ticker 上只认
@@ -6414,7 +6437,8 @@ fn main raise {
         let vp = win_main.size() catch {
           _ => @moonui.LogicalSize(main_w, main_h)
         }
-        match main_window_hit(vp.width, vp.height, p.x, p.y) {
+        match
+          main_window_hit(vp.width, vp.height, p.x, p.y, scroll_y=main_scroll) {
           Row(row) =>
             if row == 5 {
               // 全局截屏快捷键（`T486`）：进捕获态，下一颗键归它。

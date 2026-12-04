@@ -58,16 +58,43 @@ pub(all) struct MainLayout {
 }
 
 ///|
+/// 内容总高（`T491` 主页面可滚动）：标题区 96 + 卡片 + 脚注区。
+/// 窗口比它矮的部分就是可滚动的行程。
+fn main_content_height() -> Double {
+  let row_h = 44.0
+  let block_h = row_h * 8.0 + 18.0 + 46.0
+  96.0 + block_h + 44.0
+}
+
+///|
+/// 主页面的最大滚动行程（`T491`）：0 = 一屏放得下，不滚。
+pub fn main_window_max_scroll(vh : Double) -> Double {
+  maxf(0.0, main_content_height() - vh)
+}
+
+///|
 /// 布局：一块卡片居中，行序（0 目录 / 1 颜色 / 2 线宽 / 3 主题 / 4 录制格式 /
 /// 5 全局截屏快捷键 / 6 截图包含鼠标 / 7 录屏包含鼠标）。窗口可缩放，整块内容
-/// 随高度居中，但顶部至少留 96pt 给标题。
-pub fn main_window_layout(vw : Double, vh : Double) -> MainLayout {
+/// 随高度居中，但顶部至少留 96pt 给标题。窗口矮到放不下时整块内容改为可滚动，
+/// `scroll_y` 是已经滚过的距离（调用方夹在 `main_window_max_scroll` 内）。
+pub fn main_window_layout(
+  vw : Double,
+  vh : Double,
+  scroll_y~ : Double = 0.0,
+) -> MainLayout {
   let card_w = clampf(vw - 64.0, 280.0, 440.0)
   let x0 = (vw - card_w) / 2.0
-  let row_h = 46.0
+  let row_h = 44.0
   let row_n = 8.0
   let block_h = row_h * row_n + 18.0 + 46.0
-  let top = maxf(96.0, (vh - block_h) / 2.0 + 24.0)
+  let max_scroll = main_window_max_scroll(vh)
+  // 放得下就居中（忽略 scroll，窗口从小拖大时不留空白）；放不下就从标题区
+  // 顶部起排、按 `scroll_y` 上移。上移量在这里夹一次，画与判共用同一份坐标。
+  let top = if max_scroll > 0.0 {
+    96.0 - clampf(scroll_y, 0.0, max_scroll)
+  } else {
+    maxf(96.0, (vh - block_h) / 2.0 + 24.0)
+  }
   let rows : Array[(Double, Double, Double, Double)] = []
   let mut i = 0
   while i.to_double() < row_n {
@@ -114,8 +141,9 @@ pub fn main_window_hit(
   vh : Double,
   x : Double,
   y : Double,
+  scroll_y~ : Double = 0.0,
 ) -> MainHit {
-  let l = main_window_layout(vw, vh)
+  let l = main_window_layout(vw, vh, scroll_y~)
   if main_inside(l.start, x, y) {
     return StartShot
   }
@@ -195,12 +223,13 @@ pub fn draw_main_window(
   hotkey_text : String,
   shot_cursor : Bool,
   rec_cursor : Bool,
+  scroll_y : Double,
   status : String,
 ) -> Unit {
   let w = env.size.width
   let h = env.size.height
   let ui = chrome(theme)
-  let l = main_window_layout(w, h)
+  let l = main_window_layout(w, h, scroll_y~)
   dl.fill_rect(0.0, 0.0, w, h, rgb=ui.bar_bg, alpha=255)
   dl.text(
     "Moon Shot",
@@ -382,6 +411,28 @@ pub fn draw_main_window(
     rgb=ui.dim_text,
   )
   if status.length() > 0 {
-    dl.text(status, l.title_x, h - 30.0, size=11.0, rgb=ui.ok_text)
+    // 状态条（`T491`）：主页可滚动后，底部固定的一行会和滚上来的内容叠字；
+    // 铺一层不透明底把它隔开，读起来仍是"底部状态栏"。
+    dl.fill_rect(0.0, h - 30.0, w, 30.0, rgb=ui.bar_bg)
+    dl.text(status, l.title_x, h - 24.0, size=11.0, rgb=ui.ok_text)
+  }
+  // 滚动指示（`T491`）：窗口放不下整页时右侧画一条细轨与滑块，让用户知道
+  // 下面还有内容、现在滚到了哪。纯视觉，不吃点击。
+  let max_scroll = main_window_max_scroll(h)
+  if max_scroll > 0.0 {
+    let track_x = w - 10.0
+    let track_y = 12.0
+    let track_h = maxf(h - 24.0, 1.0)
+    let thumb_h = maxf(32.0, track_h * h / (h + max_scroll))
+    let ratio = clampf(scroll_y, 0.0, max_scroll) / max_scroll
+    dl.fill_rect(track_x, track_y, 4.0, track_h, radius=2.0, rgb=ui.panel_row)
+    dl.fill_rect(
+      track_x,
+      track_y + (track_h - thumb_h) * ratio,
+      4.0,
+      thumb_h,
+      radius=2.0,
+      rgb=ui.dim_text,
+    )
   }
 }

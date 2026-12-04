@@ -6,7 +6,7 @@ test "T491 main page: 8 行设置 + 开始截图按钮，行宽一致且同列" 
   let l = main_window_layout(700.0, 640.0)
   assert_eq(l.rows.length(), 8)
   let (x0, _, w0, h0) = l.rows[0]
-  assert_eq(h0, 46.0)
+  assert_eq(h0, 44.0)
   let mut i = 1
   while i < l.rows.length() {
     let (xi, yi, wi, hi) = l.rows[i]
@@ -14,7 +14,7 @@ test "T491 main page: 8 行设置 + 开始截图按钮，行宽一致且同列" 
     assert_eq(wi, w0)
     assert_eq(hi, h0)
     let (_, yp, _, _) = l.rows[i - 1]
-    assert_eq(yi, yp + 46.0)
+    assert_eq(yi, yp + 44.0)
     i = i + 1
   }
   let (sx, sy, sw, _) = l.start
@@ -75,7 +75,34 @@ test "T469 main page: 窄窗仍完整排得下（卡宽有下限、行不越界�
   assert_true(y0 >= 0.0)
   let (_, ly, _, lh) = l.rows[7]
   assert_true(ly + lh <= 480.0)
-  assert_eq(h0, 46.0)
+  assert_eq(h0, 44.0)
+}
+
+///|
+test "T491 main page: 放不下时按 scroll_y 上移，滚动行程有上限" {
+  // 556 的内容高，420 的窗：行程 136。
+  assert_eq(main_window_max_scroll(420.0), 136.0)
+  assert_eq(main_window_max_scroll(900.0), 0.0)
+  let l0 = main_window_layout(700.0, 420.0)
+  let l1 = main_window_layout(700.0, 420.0, scroll_y=100.0)
+  let (_, y0, _, _) = l0.rows[0]
+  let (_, y1, _, _) = l1.rows[0]
+  assert_eq(y0, 96.0)
+  assert_eq(y1, -4.0)
+  // 超出上限的 scroll 被夹回 136：首行 96 - 136 = -40。
+  let l2 = main_window_layout(700.0, 420.0, scroll_y=999.0)
+  let (_, y2, _, _) = l2.rows[0]
+  assert_eq(y2, -40.0)
+  // 命中用同一套坐标：滚到 100 后，Row(7) 的中心仍能命中 Row(7)。
+  let (rx, ry, rw, rh) = l1.rows[7]
+  assert_eq(
+    main_window_hit(700.0, 420.0, rx + rw / 2.0, ry + rh / 2.0, scroll_y=100.0),
+    Row(7),
+  )
+  // 窗口放得下时忽略 scroll（从小拖大不留空白）。
+  let l3 = main_window_layout(700.0, 900.0, scroll_y=100.0)
+  let (_, y3, _, _) = l3.rows[0]
+  assert_true(y3 > 96.0)
 }
 
 ///|
