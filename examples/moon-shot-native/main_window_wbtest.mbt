@@ -106,6 +106,37 @@ test "T491 main page: 放不下时按 scroll_y 上移，滚动行程有上限" {
 }
 
 ///|
+test "T491 main page: 滚动条抓取区与拖动映射" {
+  // 420 高的窗：右侧 16pt 是抓取区，靠左不吃。
+  assert_true(main_scroll_hit(700.0, 420.0, 690.0, 200.0))
+  assert_false(main_scroll_hit(700.0, 420.0, 670.0, 200.0))
+  // 一屏放得下时整条右边缘不拦点击。
+  assert_false(main_scroll_hit(700.0, 900.0, 690.0, 200.0))
+  // 拖到轨道顶 = 0，拖到底 = 最大行程；两端都夹住。
+  assert_eq(main_scroll_from_y(420.0, 0.0), 0.0)
+  assert_eq(main_scroll_from_y(420.0, 12.0), 0.0)
+  assert_eq(main_scroll_from_y(420.0, 420.0), 136.0)
+  // 滑块画的位置与拖动读的是同一份几何：顶时贴着轨道顶，底时不出轨道。
+  match main_scroll_thumb(700.0, 420.0, 0.0) {
+    Some((x, y, w, h)) => {
+      assert_eq(x, 690.0)
+      assert_eq(y, 12.0)
+      assert_eq(w, 4.0)
+      assert_true(h >= 32.0)
+    }
+    None => fail("可滚时应当有滑块")
+  }
+  match main_scroll_thumb(700.0, 420.0, 136.0) {
+    Some((_, y, _, h)) => assert_true(y + h <= 420.0 - 12.0 + 0.01)
+    None => fail("可滚时应当有滑块")
+  }
+  match main_scroll_thumb(700.0, 900.0, 0.0) {
+    None => ()
+    Some(_) => fail("一屏放得下时不该有滑块")
+  }
+}
+
+///|
 test "T469 main page: 启动页判定（默认主页面，探针直接进截图页，显式覆盖）" {
   assert_true(start_mode(false, None) is MainPage)
   assert_true(start_mode(true, None) is ShotPage)

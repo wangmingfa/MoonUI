@@ -73,6 +73,66 @@ pub fn main_window_max_scroll(vh : Double) -> Double {
 }
 
 ///|
+/// 滚动条轨道几何（`T491`）：返回 `(轨道 y, 轨道高, 滑块高)`。不可滚时 `None`。
+/// 画、抓、拖三处共用这一份，避免各算各的对不上。
+pub fn main_scroll_metrics(vh : Double) -> (Double, Double, Double)? {
+  let max_scroll = main_window_max_scroll(vh)
+  if max_scroll <= 0.0 {
+    return None
+  }
+  let track_y = 12.0
+  let track_h = maxf(vh - 24.0, 1.0)
+  let thumb_h = maxf(32.0, track_h * vh / (vh + max_scroll))
+  Some((track_y, track_h, thumb_h))
+}
+
+///|
+/// 滑块矩形 `(x, y, w, h)`；不可滚时 `None`。滑块的 y 由滚动位置按比例算。
+pub fn main_scroll_thumb(
+  vw : Double,
+  vh : Double,
+  scroll_y : Double,
+) -> (Double, Double, Double, Double)? {
+  match main_scroll_metrics(vh) {
+    None => None
+    Some((track_y, track_h, thumb_h)) => {
+      let max_scroll = main_window_max_scroll(vh)
+      let ratio = clampf(scroll_y, 0.0, max_scroll) / max_scroll
+      Some((vw - 10.0, track_y + (track_h - thumb_h) * ratio, 4.0, thumb_h))
+    }
+  }
+}
+
+///|
+/// 抓取区（`T491`）：右侧 16pt 整条都算滚动条——4pt 的细条太难点中。只有内容
+/// 真的放不下时才吃这一条，否则右边缘照旧可以被下面的行命中。
+pub fn main_scroll_hit(
+  vw : Double,
+  vh : Double,
+  x : Double,
+  y : Double,
+) -> Bool {
+  main_window_max_scroll(vh) > 0.0 && x >= vw - 16.0 && y >= 0.0 && y <= vh
+}
+
+///|
+/// 按压 / 拖到某个 y 时该滚到哪（`T491`）：滑块中心跟着指针走，两端夹住。
+pub fn main_scroll_from_y(vh : Double, y : Double) -> Double {
+  match main_scroll_metrics(vh) {
+    None => 0.0
+    Some((track_y, track_h, thumb_h)) => {
+      let span = track_h - thumb_h
+      if span <= 0.0 {
+        0.0
+      } else {
+        let ratio = clampf((y - track_y - thumb_h / 2.0) / span, 0.0, 1.0)
+        ratio * main_window_max_scroll(vh)
+      }
+    }
+  }
+}
+
+///|
 /// 布局：一块卡片居中，行序（0 目录 / 1 颜色 / 2 线宽 / 3 主题 / 4 录制格式 /
 /// 5 全局截屏快捷键 / 6 截图包含鼠标 / 7 录屏包含鼠标）。窗口可缩放，整块内容
 /// 随高度居中，但顶部至少留 96pt 给标题。窗口矮到放不下时整块内容改为可滚动，
@@ -416,23 +476,25 @@ pub fn draw_main_window(
     dl.fill_rect(0.0, h - 30.0, w, 30.0, rgb=ui.bar_bg)
     dl.text(status, l.title_x, h - 24.0, size=11.0, rgb=ui.ok_text)
   }
-  // 滚动指示（`T491`）：窗口放不下整页时右侧画一条细轨与滑块，让用户知道
-  // 下面还有内容、现在滚到了哪。纯视觉，不吃点击。
-  let max_scroll = main_window_max_scroll(h)
-  if max_scroll > 0.0 {
-    let track_x = w - 10.0
-    let track_y = 12.0
-    let track_h = maxf(h - 24.0, 1.0)
-    let thumb_h = maxf(32.0, track_h * h / (h + max_scroll))
-    let ratio = clampf(scroll_y, 0.0, max_scroll) / max_scroll
-    dl.fill_rect(track_x, track_y, 4.0, track_h, radius=2.0, rgb=ui.panel_row)
-    dl.fill_rect(
-      track_x,
-      track_y + (track_h - thumb_h) * ratio,
-      4.0,
-      thumb_h,
-      radius=2.0,
-      rgb=ui.dim_text,
-    )
+  // 滚动条（`T491`）：窗口放不下整页时右侧画一条细轨与滑块；滑块可拖动，
+  // 几何与 `main_scroll_thumb` 同一份，画到哪就能抓到哪。
+  match main_scroll_metrics(h) {
+    Some((track_y, track_h, _)) => {
+      let track_x = w - 10.0
+      dl.fill_rect(track_x, track_y, 4.0, track_h, radius=2.0, rgb=ui.panel_row)
+      match main_scroll_thumb(w, h, scroll_y) {
+        Some((_, thumb_y, _, thumb_h)) =>
+          dl.fill_rect(
+            track_x,
+            thumb_y,
+            4.0,
+            thumb_h,
+            radius=2.0,
+            rgb=ui.dim_text,
+          )
+        None => ()
+      }
+    }
+    None => ()
   }
 }

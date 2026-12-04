@@ -3470,8 +3470,10 @@ fn main raise {
   win_hud.set_content(hud_root)
   win_hud.hide()
   // 主设置页的滚动位置（`T491`）：窗口矮到放不下整页时，滚轮按这个偏移上移
-  // 内容。画与命中都读它，两边永远同一份坐标。
+  // 内容。画与命中都读它，两边永远同一份坐标。`main_scroll_drag` 是"正拖着
+  // 滚动条"的会话标记（按下右键条置位、松手清掉）。
   let mut main_scroll = 0.0
+  let mut main_scroll_drag = false
   // 主设置窗的独立自绘面：只画设置页、只吃设置页的点击。与截图面分开之后，
   // 两个窗口各自的事件互不串门——设置页的点击不会再漏进框选逻辑，截图页也
   // 不需要在每条手势前面先判"我现在是不是主页面"。
@@ -3595,25 +3597,6 @@ fn main raise {
       _ => ()
     }
     println("MAIN_HIDDEN dock=hidden")
-  })
-  // 主页面滚动（`T491`）：滚轮恒报窗口自己（原生后端没有控件级滚轮消费者，
-  // 见 adapter.h 鼠标段的那条裁决），所以订窗口这一条就够。`d.y` 为正是
-  // "向上滚、内容下移"（与 lunamusic 的 `wheel_volume` 同一口径），所以
-  // `main_scroll`（滚过多少）要减去它。
-  let _ = app.on(win_main.target(), fn(ev) { ev is @moonui.Scroll(_, _) }, fn(
-    ev,
-  ) -> Unit raise @moonui.UiError {
-    match ev {
-      @moonui.Scroll(_, d) => {
-        let vp = win_main.size() catch {
-          _ => @moonui.LogicalSize(main_w, main_h)
-        }
-        let max_scroll = main_window_max_scroll(vp.height)
-        main_scroll = clampf(main_scroll - d.y, 0.0, max_scroll)
-        main_face.repaint()
-      }
-      _ => ()
-    }
   })
   let ticker = @moonui.Ticker()
   // 选区过渡的独立节拍（`T472`）：`post_animation` 在同一只 ticker 上只认
@@ -6437,75 +6420,102 @@ fn main raise {
         let vp = win_main.size() catch {
           _ => @moonui.LogicalSize(main_w, main_h)
         }
-        match
-          main_window_hit(vp.width, vp.height, p.x, p.y, scroll_y=main_scroll) {
-          Row(row) =>
-            if row == 5 {
-              // 全局截屏快捷键（`T486`）：进捕获态，下一颗键归它。
-              shot.hk_typing = true
-              shot.status = "按下全局截屏快捷键（Esc 取消，Delete 清除）"
-            } else if row == 6 || row == 7 {
-              // 截图 / 录屏是否带鼠标指针（`T491`）：点一下翻转并立刻下发——
-              // 截图那条下一次抓屏就生效，录屏那条起录时才读。
-              if row == 6 {
-                settings.shot_cursor = !settings.shot_cursor
-                shot.status = if settings.shot_cursor {
-                  "截图将包含鼠标"
+        // 压在滚动条上（`T491`）：进拖动会话，滑块中心跟到按下点；这一下不再
+        // 交给行命中。拖动中的移动由下面的 MouseMove 接。
+        if main_scroll_hit(vp.width, vp.height, p.x, p.y) {
+          main_scroll_drag = true
+          main_scroll = main_scroll_from_y(vp.height, p.y)
+        } else {
+          match
+            main_window_hit(vp.width, vp.height, p.x, p.y, scroll_y=main_scroll) {
+            Row(row) =>
+              if row == 5 {
+                // 全局截屏快捷键（`T486`）：进捕获态，下一颗键归它。
+                shot.hk_typing = true
+                shot.status = "按下全局截屏快捷键（Esc 取消，Delete 清除）"
+              } else if row == 6 || row == 7 {
+                // 截图 / 录屏是否带鼠标指针（`T491`）：点一下翻转并立刻下发——
+                // 截图那条下一次抓屏就生效，录屏那条起录时才读。
+                if row == 6 {
+                  settings.shot_cursor = !settings.shot_cursor
+                  shot.status = if settings.shot_cursor {
+                    "截图将包含鼠标"
+                  } else {
+                    "截图不含鼠标"
+                  }
                 } else {
-                  "截图不含鼠标"
+                  settings.rec_cursor = !settings.rec_cursor
+                  shot.status = if settings.rec_cursor {
+                    "录屏将包含鼠标"
+                  } else {
+                    "录屏不含鼠标"
+                  }
                 }
+                // 录制中不动全局档：那一档正被录屏帧使用，改了会让同一段视频
+                // 前后半段的指针忽有忽无；新值下次抓屏 / 起录再生效。
+                if shot.rec is None {
+                  let _ = @native-common.native_screen_capture_cursor(
+                    settings.shot_cursor,
+                  )
+                }
+                persist_settings(settings)
               } else {
-                settings.rec_cursor = !settings.rec_cursor
-                shot.status = if settings.rec_cursor {
-                  "录屏将包含鼠标"
-                } else {
-                  "录屏不含鼠标"
+                match
+                  settings_cycle(
+                    settings,
+                    row,
+                    style_colors().length(),
+                    style_widths().length(),
+                  ) {
+                  Some((c, wd, th, fmt)) => {
+                    settings.color = c
+                    settings.width = wd
+                    settings.theme = th
+                    settings.rec_format = fmt
+                    shot.style_color = c
+                    shot.style_width = wd
+                    shot.theme = th
+                    shot.rec_format = fmt
+                    persist_settings(settings)
+                    shot.status = "已保存：\{settings_path()}"
+                  }
+                  None =>
+                    // 保存目录行：纯回显，末行脚注说了改法（环境变量 / 设置文件）。
+                    // 这里不弹目录框——三端各一条 ABI，留作后续。
+                    shot.status = "保存目录改法：\{settings_path()} 的 save_dir"
                 }
               }
-              // 录制中不动全局档：那一档正被录屏帧使用，改了会让同一段视频
-              // 前后半段的指针忽有忽无；新值下次抓屏 / 起录再生效。
-              if shot.rec is None {
-                let _ = @native-common.native_screen_capture_cursor(
-                  settings.shot_cursor,
-                )
-              }
+            Format(i) => {
+              let fmt = if i == 0 { "mp4" } else { "gif" }
+              settings.rec_format = fmt
+              shot.rec_format = fmt
               persist_settings(settings)
-            } else {
-              match
-                settings_cycle(
-                  settings,
-                  row,
-                  style_colors().length(),
-                  style_widths().length(),
-                ) {
-                Some((c, wd, th, fmt)) => {
-                  settings.color = c
-                  settings.width = wd
-                  settings.theme = th
-                  settings.rec_format = fmt
-                  shot.style_color = c
-                  shot.style_width = wd
-                  shot.theme = th
-                  shot.rec_format = fmt
-                  persist_settings(settings)
-                  shot.status = "已保存：\{settings_path()}"
-                }
-                None =>
-                  // 保存目录行：纯回显，末行脚注说了改法（环境变量 / 设置文件）。
-                  // 这里不弹目录框——三端各一条 ABI，留作后续。
-                  shot.status = "保存目录改法：\{settings_path()} 的 save_dir"
-              }
+              shot.status = "录制格式：\{if i == 0 { "MP4" } else { "GIF" }}"
             }
-          Format(i) => {
-            let fmt = if i == 0 { "mp4" } else { "gif" }
-            settings.rec_format = fmt
-            shot.rec_format = fmt
-            persist_settings(settings)
-            shot.status = "录制格式：\{if i == 0 { "MP4" } else { "GIF" }}"
+            StartShot => enter_capture()
+            Miss => ()
           }
-          StartShot => enter_capture()
-          Miss => ()
         }
+        main_face.repaint()
+      }
+      // 拖滚动条（`T491`）：按下时已经进了会话，这里只把滑块中心跟到指针。
+      @moonui.MouseMove(_, p) =>
+        if main_scroll_drag {
+          let vp = win_main.size() catch {
+            _ => @moonui.LogicalSize(main_w, main_h)
+          }
+          main_scroll = main_scroll_from_y(vp.height, p.y)
+          main_face.repaint()
+        }
+      @moonui.MouseUp(_, _, _, _) => main_scroll_drag = false
+      // 滚轮（`T491`）：落在自绘面身上（`T143`：命中的自绘面优先于窗口），
+      // `d.y` 为正是"向上滚、内容下移"，`main_scroll`（滚过多少）要减去它。
+      @moonui.Scroll(_, d) => {
+        let vp = win_main.size() catch {
+          _ => @moonui.LogicalSize(main_w, main_h)
+        }
+        let max_scroll = main_window_max_scroll(vp.height)
+        main_scroll = clampf(main_scroll - d.y, 0.0, max_scroll)
         main_face.repaint()
       }
       // 主设置页上 Enter 开始截图；Esc 什么都不做——**不退出**。这一页上

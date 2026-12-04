@@ -2584,8 +2584,8 @@
   新 ABI `moonui_native_screen_capture_cursor(on)` 一颗进程级开关（mac 实装
   `showsCursor`，Windows/Linux 抓屏不合成指针、缺席 -2）。设置文件加
   `shot_cursor=off` / `rec_cursor=on`，主设置页第 7/8 行用开关切换；起录按录屏档、
-  截图与保存前重抓按截图档下发，停录切回截图档。主页同时补了滚轮滚动（窗口
-  矮到放不下 8 行时可用，带细滚动条）。详见
+  截图与保存前重抓按截图档下发，停录切回截图档。主页同时补了滚动（窗口矮到
+  放不下 8 行时可用；滚轮订在自绘面上，滚动条可拖）。详见
   `examples/moon-shot-native/TODO.md` 的 `T491` 条。
   `T445` 打通"帧 → GIF/APNG"，但录制仍靠环境变量（`MOON_SHOT_REC_*`）：没有
   应用内起停按钮、没有录制中提示、不能只录选区。补法：`R` 起停 `RecSession`
