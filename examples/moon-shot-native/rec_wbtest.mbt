@@ -15,6 +15,27 @@ test "T464 rec: rgba_equal 逐字节判重" {
 }
 
 ///|
+test "T464 rec: rev_frames 翻成时间正序（偶数/奇数/空）" {
+  let a = Bytes::from_array([1])
+  let b = Bytes::from_array([2])
+  let c = Bytes::from_array([3])
+  let ev : Array[Bytes] = [a, b, c, c]
+  rev_frames(ev)
+  assert_true(rgba_equal(ev[0], c))
+  assert_true(rgba_equal(ev[1], c))
+  assert_true(rgba_equal(ev[2], b))
+  assert_true(rgba_equal(ev[3], a))
+  let od : Array[Bytes] = [a, b, c]
+  rev_frames(od)
+  assert_true(rgba_equal(od[0], c))
+  assert_true(rgba_equal(od[1], b))
+  assert_true(rgba_equal(od[2], a))
+  let empty : Array[Bytes] = []
+  rev_frames(empty)
+  assert_eq(empty.length(), 0)
+}
+
+///|
 test "T464 rec: downscale_rgba2x 2×2 盒式平均与奇数边补齐" {
   // 4×4，每像素 (r,g,b,a)：用坐标编码，便于核对 2×2 平均。
   let src : Array[Byte] = []
@@ -97,6 +118,32 @@ test "T464 rec: crop_rgba 夹取纪律与空结果" {
 }
 
 ///|
+test "T464 rec: 录制浮条落点——贴选区外侧，放不下就贴顶居中" {
+  let (w, h) = rec_hud_size()
+  assert_eq(w, 176.0)
+  assert_eq(h, 34.0)
+  // 没选区：顶部居中。
+  let (x0, y0) = rec_hud_pos(None, 800.0, 600.0)
+  assert_eq(x0, (800.0 - w) / 2.0)
+  assert_eq(y0, 8.0)
+  // 选区在中间、下方放得下：贴选区右下角。
+  let r = Rect::new(100.0, 100.0, 500.0, 300.0)
+  let (x1, y1) = rec_hud_pos(Some(r), 800.0, 600.0)
+  assert_eq(x1, 100.0)
+  assert_eq(y1, 308.0)
+  // 选区贴底：改放上方。
+  let rb = Rect::new(100.0, 400.0, 500.0, 592.0)
+  let (x2, y2) = rec_hud_pos(Some(rb), 800.0, 600.0)
+  assert_eq(x2, 100.0)
+  assert_eq(y2, 400.0 - 8.0 - h)
+  // 选区铺满屏：贴顶居中（mac 上另有窗口排除，不会被拍进成片）。
+  let rf = Rect::new(0.0, 0.0, 800.0, 600.0)
+  let (x3, y3) = rec_hud_pos(Some(rf), 800.0, 600.0)
+  assert_eq(x3, (800.0 - w) / 2.0)
+  assert_eq(y3, 8.0)
+}
+
+///|
 test "T464 rec: 计时文案与会话默认值" {
   assert_eq(rec_label(0), "0:00")
   assert_eq(rec_label(59_000), "0:59")
@@ -112,6 +159,53 @@ test "T464 rec: 计时文案与会话默认值" {
   assert_eq(s.frames.length(), 0)
   // 帧间隔换算成 GIF 延时（百分之一秒）与无人值守那条同口径。
   assert_eq(s.interval / 10, 25)
+  // `T464`：默认按 1:1 抓帧，Retina 起录时由调用方改成 2。
+  assert_eq(s.ds, 1)
+}
+
+///|
+/// `T464`：平台直解 PNG 的矩形口径——裁的是 (x,y) 起的 w×h，行序仍是
+/// 图的自上而下（不是上下颠倒）。Windows/Linux 缺席时返回空包，这里只验
+/// 契约不判失败（调用方会回落画布路径）。
+test "T464 png 直解按矩形裁且行序朝下" {
+  let w = 4
+  let h = 4
+  let c = @native-common.canvas_create() catch { _ => fail("canvas_create") }
+  @native-common.canvas_begin_frame(c, w, h) catch {
+    _ => fail("begin")
+  }
+  let mut y = 0
+  while y < h {
+    let mut x = 0
+    while x < w {
+      let rgb = ((y * 16 + x) * 0x010101 : Int32)
+      @native-common.canvas_fill_rect(c, x, y, 1, 1, rgb~) catch {
+        _ => ()
+      }
+      x = x + 1
+    }
+    y = y + 1
+  }
+  @native-common.canvas_end_frame(c) catch {
+    _ => fail("end")
+  }
+  let png = @native-common.canvas_export_png(c, 0, 0, w, h)
+  let _ = @native-common.canvas_destroy(c) catch { _ => () }
+  let crop = @native-common.native_png_rgba_crop(png, 1, 1, 2, 2)
+  if crop.length() == 0 {
+    return
+  }
+  assert_eq(crop.length(), 16)
+  // 左上 = 图 (1,1)：0x11；右下 = 图 (2,2)：0x22。
+  assert_eq(crop[0].to_int(), 0x11)
+  assert_eq(crop[1].to_int(), 0x11)
+  assert_eq(crop[2].to_int(), 0x11)
+  assert_eq(crop[12].to_int(), 0x22)
+  assert_eq(crop[13].to_int(), 0x22)
+  assert_eq(crop[14].to_int(), 0x22)
+  // alpha 不透明。
+  assert_eq(crop[3].to_int(), 0xFF)
+  assert_eq(crop[15].to_int(), 0xFF)
 }
 
 ///|

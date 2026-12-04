@@ -296,3 +296,18 @@ test "moon-shot GIF：拼进 GIF 的第一帧像素解回来与输入一致" {
     i = i + 1
   }
 }
+
+///|
+/// `T464`：用已压好的帧块拼容器，必须与整批 `gif_encode` 逐字节一致。
+test "T464 gif_assemble 与 gif_encode 同字节" {
+  let w = 4
+  let h = 3
+  let n = w * h
+  let f1 = Bytes::from_array(Array::make(n * 4, (0xFF : Byte)))
+  let f2 = Bytes::from_array(Array::make(n * 4, (0x11 : Byte)))
+  let want = gif_encode(w, h, [f1, f2], 25)
+  let b1 = gif_lzw(gif_indices(f1, w, h), 8)
+  let b2 = gif_lzw(gif_indices(f2, w, h), 8)
+  let got = gif_assemble(w, h, [b1, b2], 25)
+  assert_eq(got, want)
+}

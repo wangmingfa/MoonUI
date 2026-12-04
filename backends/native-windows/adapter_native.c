@@ -15773,6 +15773,121 @@ moonbit_bytes_t moonui_native_screen_capture_display(int index, int x, int y,
  * 让调用方走"藏覆盖窗 → 等一拍 → 抓 → 叫回来"的老路（那是两窗改造之前就
  * 在跑、已验证的路径）。不在这里偷偷藏窗：抓屏是同步调用，藏完立刻抓多半
  * 还抓到没合成完的旧帧，等待时机归调用方的动画节拍管。 */
+/* 按显示器抓屏并缩放输出（`T464` 录屏提速）：与上一条同源，区别只在
+ * 目标 DIB 是 `out_w × out_h`，用 StretchBlt（HALFTONE）一步缩好，避免之后
+ * 再拿整尺寸 PNG 做 CPU 缩放。`exclude_window` 忽略（Windows 抓屏没有排除档），
+ * 与 `..._excluding_window` 的缺席口径一致。 */
+moonbit_bytes_t moonui_native_screen_capture_display_scaled(
+    int index, int x, int y, int w, int h, int out_w, int out_h,
+    moonui_ptr exclude_window) {
+  MoonuiCaptureDisplayCtx ctx;
+  HDC dc;
+  HDC mem;
+  HBITMAP bmp;
+  HBITMAP old;
+  BOOL copied;
+  GpBitmap *gpbmp = 0;
+  IStream *stream = 0;
+  HGLOBAL hg;
+  SIZE_T len;
+  void *raw;
+  moonbit_bytes_t out;
+  CLSID png_clsid = {
+      0x557CF406, 0x1A04, 0x11D3, {0x9A, 0x73, 0x00, 0x00, 0xF8, 0x1E, 0xF3, 0x2E}};
+  (void)exclude_window;
+  TRACE("screen_capture_display_scaled");
+  if (index < 0 || w <= 0 || h <= 0 || out_w <= 0 || out_h <= 0) {
+    return moonbit_make_bytes(0, 0);
+  }
+  ctx.want = index;
+  ctx.seen = 0;
+  ctx.found = 0;
+  memset(&ctx.rect, 0, sizeof(ctx.rect));
+  if (EnumDisplayMonitors(0, 0, moonui_native_capture_display_cb,
+                          (LPARAM)(uintptr_t)&ctx) == 0 ||
+      !ctx.found) {
+    return moonbit_make_bytes(0, 0);
+  }
+  moonui_native_ensure_gdiplus();
+  if (!moonui_native_gdiplus_ready) {
+    return moonbit_make_bytes(0, 0);
+  }
+  dc = GetDC(NULL);
+  if (dc == NULL) {
+    return moonbit_make_bytes(0, 0);
+  }
+  mem = CreateCompatibleDC(dc);
+  bmp = CreateCompatibleBitmap(dc, out_w, out_h);
+  if (mem == NULL || bmp == NULL) {
+    if (bmp != NULL) {
+      DeleteObject(bmp);
+    }
+    if (mem != NULL) {
+      DeleteDC(mem);
+    }
+    ReleaseDC(NULL, dc);
+    return moonbit_make_bytes(0, 0);
+  }
+  old = (HBITMAP)SelectObject(mem, bmp);
+  SetStretchBltMode(mem, HALFTONE);
+  SetBrushOrgEx(mem, 0, 0, NULL);
+  copied = StretchBlt(mem, 0, 0, out_w, out_h, dc, ctx.rect.left + x,
+                      ctx.rect.top + y, w, h, SRCCOPY);
+  SelectObject(mem, old);
+  DeleteDC(mem);
+  ReleaseDC(NULL, dc);
+  if (!copied) {
+    DeleteObject(bmp);
+    return moonbit_make_bytes(0, 0);
+  }
+  out = moonbit_make_bytes(0, 0);
+  if (FAILED(CreateStreamOnHGlobal(NULL, TRUE, &stream))) {
+    DeleteObject(bmp);
+    return out;
+  }
+  if (GdipCreateBitmapFromHBITMAP(bmp, NULL, &gpbmp) != MOONUI_GDIP_OK) {
+    stream->lpVtbl->Release(stream);
+    DeleteObject(bmp);
+    return out;
+  }
+  DeleteObject(bmp);
+  if (GdipSaveImageToStream((GpImage *)gpbmp, stream, &png_clsid, NULL) ==
+      MOONUI_GDIP_OK) {
+    STATSTG stg;
+    memset(&stg, 0, sizeof(stg));
+    len = 0;
+    if (stream->lpVtbl->Stat(stream, &stg, STATFLAG_NONAME) == S_OK) {
+      len = (SIZE_T)stg.cbSize.QuadPart;
+    }
+    hg = NULL;
+    GetHGlobalFromStream(stream, &hg);
+    if (hg != NULL && len > 0) {
+      raw = GlobalLock(hg);
+      if (raw != 0) {
+        out = moonbit_make_bytes((int)len, 0);
+        memcpy(out, raw, (size_t)len);
+        GlobalUnlock(hg);
+      }
+    }
+  }
+  GdipDisposeImage((GpImage *)gpbmp);
+  stream->lpVtbl->Release(stream);
+  return out;
+}
+
+/* PNG 直解矩形（`T464`）：Windows 侧暂未实装，诚实返回空包，调用方回落
+ * 「画布解码 + 裁剪」路径（结果一致，只是慢一些）。见 adapter.h 段注。 */
+moonbit_bytes_t moonui_native_png_rgba_crop(const char *bytes, int len, int x,
+                                            int y, int w, int h) {
+  (void)bytes;
+  (void)len;
+  (void)x;
+  (void)y;
+  (void)w;
+  (void)h;
+  return moonbit_make_bytes(0, 0);
+}
+
 moonbit_bytes_t moonui_native_screen_capture_display_excluding_window(
     int index, int x, int y, int w, int h, moonui_ptr which) {
   (void)index;

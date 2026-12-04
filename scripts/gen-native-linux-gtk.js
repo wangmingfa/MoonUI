@@ -3533,6 +3533,9 @@ ABSENT.set("moonui_native_window_list_excluding_window", `  return moonbit_make_
  * 也不允许客户端读别的应用的内容（安全模型如此，不是没实现）。空包是诚实缺席，
  * 调用方回落到"屏幕抓屏的那块"。 */
 ABSENT.set("moonui_native_window_capture_at", `  return moonbit_make_bytes(0, 0);`);
+/* PNG 直解矩形（`T464` 录屏提速）：只有 macOS 实装（ImageIO 直解）；Linux 与
+ * Windows 同缺席，调用方回落画布解码路径，结果一致只是慢一些。 */
+ABSENT.set("moonui_native_png_rgba_crop", `  return moonbit_make_bytes(0, 0);`);
 /* 全局光标位置（`T440`）：GDK4 没有"无 surface 读全局指针"的口子，Wayland
  * 的安全模型本来也不让客户端问（X11 有 XQueryPointer，但已裁决只做 Wayland）。
  * 返回 INT32_MIN 哨兵（两半都是 0x80000000）——调用方按"不知道"退回主屏。

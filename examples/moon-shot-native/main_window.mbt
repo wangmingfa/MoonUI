@@ -32,19 +32,24 @@ pub fn UiMode::name(self : UiMode) -> String {
 
 ///|
 /// 主设置页上点到了什么。`Row(i)` 是设置行（0 保存目录 / 1 默认颜色 /
-/// 2 默认线宽 / 3 主题），`StartShot` 是开始截图；`Miss` = 空白处。
+/// 2 默认线宽 / 3 主题 / 4 录制格式），`StartShot` 是开始截图；`Miss` = 空白处。
 #derive(Debug, Eq)
 pub(all) enum MainHit {
   Row(Int32)
+  /// 录制格式分段开关（`T464`）：0 = MP4，1 = GIF。
+  Format(Int32)
   StartShot
   Miss
 }
 
 ///|
-/// 主设置页的几何：4 行设置 + 「开始截图」。标题与脚注只给绘制用（不参与
+/// 主设置页的几何：5 行设置 + 「开始截图」。标题与脚注只给绘制用（不参与
 /// 命中）。
 pub(all) struct MainLayout {
   rows : Array[(Double, Double, Double, Double)]
+  /// 录制格式开关的轨道与两格（左 MP4 / 右 GIF），画与判共用。
+  format_track : (Double, Double, Double, Double)
+  formats : Array[(Double, Double, Double, Double)]
   start : (Double, Double, Double, Double)
   title_x : Double
   title_y : Double
@@ -53,23 +58,37 @@ pub(all) struct MainLayout {
 
 ///|
 /// 布局：一块卡片居中，行序与截图页的设置面板一致（0 目录 / 1 颜色 / 2 线宽 /
-/// 3 主题）。窗口可缩放，整块内容随高度居中，但顶部至少留 96pt 给标题。
+/// 3 主题 / 4 录制格式）。窗口可缩放，整块内容随高度居中，但顶部至少留 96pt
+/// 给标题。
 pub fn main_window_layout(vw : Double, vh : Double) -> MainLayout {
   let card_w = clampf(vw - 64.0, 280.0, 440.0)
   let x0 = (vw - card_w) / 2.0
   let row_h = 46.0
-  let block_h = row_h * 4.0 + 18.0 + 46.0
+  let row_n = 5.0
+  let block_h = row_h * row_n + 18.0 + 46.0
   let top = maxf(96.0, (vh - block_h) / 2.0 + 24.0)
   let rows : Array[(Double, Double, Double, Double)] = []
   let mut i = 0
-  while i < 4 {
+  while i.to_double() < row_n {
     rows.push((x0, top + i.to_double() * row_h, card_w, row_h))
     i = i + 1
   }
-  let by = top + row_h * 4.0 + 18.0
+  let by = top + row_h * row_n + 18.0
   let start = (x0, by, card_w, 46.0)
+  // 录制格式左右分段开关：轨道 96×28 靠右，两格各 46×24，间距 2。
+  let (rx, ry, rw, rh) = rows[4]
+  let track_w = 96.0
+  let cell_w = (track_w - 4.0) / 2.0
+  let tx = rx + rw - 12.0 - track_w
+  let ty = ry + (rh - 28.0) / 2.0
+  let formats : Array[(Double, Double, Double, Double)] = [
+    (tx + 2.0, ty + 2.0, cell_w, 24.0),
+    (tx + 2.0 + cell_w, ty + 2.0, cell_w, 24.0),
+  ]
   MainLayout::{
     rows,
+    format_track: (tx, ty, track_w, 28.0),
+    formats,
     start,
     title_x: x0,
     title_y: top - 56.0,
@@ -98,6 +117,13 @@ pub fn main_window_hit(
   let l = main_window_layout(vw, vh)
   if main_inside(l.start, x, y) {
     return StartShot
+  }
+  let mut k = 0
+  while k < l.formats.length() {
+    if main_inside(l.formats[k], x, y) {
+      return Format(k)
+    }
+    k = k + 1
   }
   let mut i = 0
   while i < l.rows.length() {
@@ -164,6 +190,7 @@ pub fn draw_main_window(
   save_dir_text : String,
   color_idx : Int32,
   width_idx : Int32,
+  rec_format : String,
   status : String,
 ) -> Unit {
   let w = env.size.width
@@ -187,7 +214,7 @@ pub fn draw_main_window(
     rgb=ui.dim_text,
   )
   let labels : Array[String] = [
-    "保存目录", "默认颜色", "默认线宽", "主题",
+    "保存目录", "默认颜色", "默认线宽", "主题", "录制格式",
   ]
   let (cx0, cy0, cw0, _) = l.rows[0]
   let (_, cy1, _, ch1) = l.rows[l.rows.length() - 1]
@@ -261,7 +288,7 @@ pub fn draw_main_window(
         radius=minf(2.0, bar / 2.0),
         rgb=ui.bar_text,
       )
-    } else {
+    } else if i == 3 {
       let name = theme.name()
       let (tw, _) = env.measure_text(name, 12.0, true)
       dl.text(
@@ -272,6 +299,30 @@ pub fn draw_main_window(
         bold=true,
         rgb=ui.dim_text,
       )
+    } else {
+      // 录制格式：左右分段开关（选中的一侧填强调色）。
+      let (tx, ty, tw, th) = l.format_track
+      dl.fill_rect(tx, ty, tw, th, radius=6.0, rgb=ui.bar_bg)
+      dl.stroke_rect(tx, ty, tw, th, radius=6.0, width=1.0, rgb=ui.panel_row)
+      let mut k = 0
+      while k < l.formats.length() {
+        let (sx2, sy2, sw2, sh2) = l.formats[k]
+        let on = if k == 0 { rec_format != "gif" } else { rec_format == "gif" }
+        if on {
+          dl.fill_rect(sx2, sy2, sw2, sh2, radius=4.0, rgb=ui.accent)
+        }
+        let txt = if k == 0 { "MP4" } else { "GIF" }
+        let (tw2, th2) = env.measure_text(txt, 11.0, true)
+        dl.text(
+          txt,
+          sx2 + (sw2 - tw2) / 2.0,
+          sy2 + (sh2 - th2) / 2.0,
+          size=11.0,
+          bold=true,
+          rgb=if on { 0xFFFFFF } else { ui.dim_text },
+        )
+        k = k + 1
+      }
     }
     i = i + 1
   }

@@ -311,6 +311,75 @@ moonbit_bytes_t moonui_native_screen_capture_display(int index, int x, int y,
   return out;
 }
 
+/* 按显示器抓屏并缩放输出（`T464` 录屏提速）：与上一条同一份 portal 源，
+ * 区别是目标 surface 直接建成 `out_w × out_h`，用 `cairo_scale` 在采样阶段
+ * 缩好。portal 没有排除档，`which != 0` 时与 `..._excluding_window` 同口径
+ * 诚实返回空包。 */
+moonbit_bytes_t moonui_native_screen_capture_display_scaled(
+    int index, int x, int y, int w, int h, int out_w, int out_h,
+    moonui_ptr which) {
+  GdkDisplay *d;
+  GListModel *mons;
+  GdkMonitor *m;
+  GdkRectangle geo;
+  int scale = 1;
+  cairo_surface_t *whole;
+  cairo_surface_t *surf;
+  cairo_t *cr;
+  GByteArray *bytes;
+  moonbit_bytes_t out;
+  if (which != 0) {
+    return moonbit_make_bytes(0, 0);
+  }
+  if (index < 0 || w <= 0 || h <= 0 || out_w <= 0 || out_h <= 0) {
+    return moonbit_make_bytes(0, 0);
+  }
+  d = gdk_display_get_default();
+  if (d == NULL) {
+    return moonbit_make_bytes(0, 0);
+  }
+  mons = gdk_display_get_monitors(d);
+  if (mons == NULL || (guint)index >= g_list_model_get_n_items(mons)) {
+    return moonbit_make_bytes(0, 0);
+  }
+  m = (GdkMonitor *)g_list_model_get_item(mons, (guint)index);
+  if (m == NULL) {
+    return moonbit_make_bytes(0, 0);
+  }
+  gdk_monitor_get_geometry(m, &geo);
+  scale = gdk_monitor_get_scale_factor(m);
+  if (scale <= 0) scale = 1;
+  g_object_unref(m);
+  whole = moonui_screen_portal_whole();
+  if (whole == 0) {
+    return moonbit_make_bytes(0, 0);
+  }
+  surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, out_w, out_h);
+  cr = cairo_create(surf);
+  /* 先缩放用户坐标，再裁源偏移：源偏移仍是"屏点在桌面的物理位置 + 块内
+   * 物理偏移"，CTM 会把它按 1:1 采样到缩放后的目标上。 */
+  cairo_scale(cr, (double)out_w / (double)w, (double)out_h / (double)h);
+  cairo_set_source_surface(cr, whole, (double)-(geo.x * scale + x),
+                           (double)-(geo.y * scale + y));
+  cairo_paint(cr);
+  cairo_destroy(cr);
+  cairo_surface_destroy(whole);
+  bytes = g_byte_array_new();
+  if (cairo_surface_write_to_png_stream(surf, moonui_screen_write_cb, bytes) !=
+      CAIRO_STATUS_SUCCESS) {
+    g_byte_array_unref(bytes);
+    cairo_surface_destroy(surf);
+    return moonbit_make_bytes(0, 0);
+  }
+  cairo_surface_destroy(surf);
+  out = moonbit_make_bytes((int)bytes->len, 0);
+  if (bytes->len > 0) {
+    memcpy(out, bytes->data, (size_t)bytes->len);
+  }
+  g_byte_array_unref(bytes);
+  return out;
+}
+
 /* "只排除这一只窗"的按显示器抓屏（`T470`）：声明见 adapter.h 段注。
  *
  * portal 的截图没有排除档（它给的是 compositor 合成后的整张屏），所以这里

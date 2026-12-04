@@ -243,14 +243,31 @@ pub fn gif_encode(
   if w <= 0 || h <= 0 || frames.length() == 0 {
     return b""
   }
-  let idxs : Array[Array[Byte]] = []
+  let blocks : Array[Bytes] = []
   for f in frames {
     let idx = gif_indices(f, w, h)
     if idx.length() == w * h {
-      idxs.push(idx)
+      blocks.push(gif_lzw(idx, 8))
     }
   }
-  if idxs.length() == 0 {
+  if blocks.length() == 0 {
+    return b""
+  }
+  gif_assemble(w, h, blocks, delay_cs)
+}
+
+///|
+/// 用**已经压好的每帧 LZW 块**拼一张 GIF（`T464` 录制中增量编码）。
+///
+/// 每帧的块互相独立、全局调色板固定，所以可以在录制过程中一帧一帧压好，
+/// 停止时只剩拼容器这一步（毫秒级）。`blocks` 的顺序就是帧顺序。
+pub fn gif_assemble(
+  w : Int32,
+  h : Int32,
+  blocks : Array[Bytes],
+  delay_cs : Int32,
+) -> Bytes {
+  if w <= 0 || h <= 0 || blocks.length() == 0 {
     return b""
   }
   let out : Array[Byte] = []
@@ -277,7 +294,7 @@ pub fn gif_encode(
   out.push(0x00)
   // 每帧：图形控制扩展（延时）+ 图像描述符 + LZW 数据。
   let delay = if delay_cs < 1 { 1 } else { delay_cs }
-  for idx in idxs {
+  for block in blocks {
     out.push(0x21)
     out.push(0xF9)
     out.push(0x04)
@@ -294,7 +311,7 @@ pub fn gif_encode(
     // packed=0：没有局部调色板、不隔行。
     out.push(0x00)
     out.push(0x08)
-    gif_push_bytes(out, gif_lzw(idx, 8))
+    gif_push_bytes(out, block)
   }
   out.push(0x3B)
   Bytes::from_array(out)

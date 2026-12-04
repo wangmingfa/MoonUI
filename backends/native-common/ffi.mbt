@@ -1183,6 +1183,68 @@ pub fn native_screen_capture_display_excluding_window(
   )
 }
 
+///|
+/// 按显示器抓屏并直接输出 `out_w × out_h`（`T464` 录屏提速）。
+///
+/// 源矩形口径与 `native_screen_capture_display` 相同；`exclude` 为 `None`
+/// 时排除本进程全部窗，`Some(h)` 只排除那一只（Windows / Linux 忽略）。
+/// 空 bytes = 失败 / 平台缺席，调用方回落整尺寸抓屏。
+extern "c" fn c_screen_capture_display_scaled(
+  index : Int32,
+  x : Int32,
+  y : Int32,
+  w : Int32,
+  h : Int32,
+  out_w : Int32,
+  out_h : Int32,
+  exclude : Int64,
+) -> Bytes = "moonui_native_screen_capture_display_scaled"
+
+///|
+/// 见 `c_screen_capture_display_scaled`。
+pub fn native_screen_capture_display_scaled(
+  index : Int32,
+  x : Int32,
+  y : Int32,
+  w : Int32,
+  h : Int32,
+  out_w : Int32,
+  out_h : Int32,
+  exclude~ : @moonui.NativeHandle? = None,
+) -> Bytes raise @moonui.UiError {
+  let raw = match exclude {
+    Some(h) => handles.resolve(h).0
+    None => 0
+  }
+  c_screen_capture_display_scaled(index, x, y, w, h, out_w, out_h, raw)
+}
+
+///|
+/// PNG → 指定矩形的 RGBA（`T464` 录屏提速）。返回 `w × h × 4`，行序与图一致。
+/// 空 bytes = 解码失败 / 矩形越界 / 平台缺席（Windows/Linux 目前缺席）。
+/// 声明见 adapter.h 段注。
+#borrow(data)
+extern "c" fn c_png_rgba_crop(
+  data : Bytes,
+  len : Int32,
+  x : Int32,
+  y : Int32,
+  w : Int32,
+  h : Int32,
+) -> Bytes = "moonui_native_png_rgba_crop"
+
+///|
+/// 见 `c_png_rgba_crop`。
+pub fn native_png_rgba_crop(
+  png : Bytes,
+  x : Int32,
+  y : Int32,
+  w : Int32,
+  h : Int32,
+) -> Bytes {
+  c_png_rgba_crop(png, png.length(), x, y, w, h)
+}
+
 // ---- VideoToolbox H.264 编码（`T464`，仅 macOS）----
 //
 // 录屏 mp4 的原生编码档：macOS 用系统 VideoToolbox，Windows / Linux 的

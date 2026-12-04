@@ -2577,6 +2577,46 @@ fn jpeg_probe_rgba(w : Int32, h : Int32, phase : Int32) -> Array[Byte] {
 }
 
 ///|
+/// 录制浮条（`T464`）：深色小条，红点 + 「录制中 m:ss」+ 右侧红色「停止」。
+///
+/// 整条都是停止热区（点击由窗那侧接）：首击先激活本进程，第二击才落到控件，
+/// 这是 mac 后台窗的常规行为；托盘「停止录制」是不需要激活的那条路。
+fn paint_rec_hud(
+  dl : @moonui.DrawList,
+  env : @moonui.PaintEnv,
+  st : Shot,
+) -> Unit {
+  let w = env.size.width
+  let h = env.size.height
+  dl.fill_rect(0.0, 0.0, w, h, radius=10.0, rgb=0x11161F, alpha=240)
+  dl.stroke_rect(0.0, 0.0, w, h, radius=10.0, width=1.0, rgb=0x2A3240)
+  dl.fill_rect(11.0, h / 2.0 - 4.0, 8.0, 8.0, radius=4.0, rgb=0xE5484D)
+  let label = match st.rec {
+    Some(s) => rec_label(@native-common.native_time_ms() - s.start_ms)
+    None => "0:00"
+  }
+  dl.text(
+    "录制中 " + label,
+    25.0,
+    h / 2.0 - 7.0,
+    size=12.0,
+    bold=true,
+    rgb=0xE8F0FC,
+  )
+  let (bx, by, bw, bh) = rec_hud_stop()
+  dl.fill_rect(bx, by, bw, bh, radius=7.0, rgb=0xE5484D)
+  let (tw, th) = env.measure_text("停止", 11.0, true)
+  dl.text(
+    "停止",
+    bx + (bw - tw) / 2.0,
+    by + (bh - th) / 2.0,
+    size=11.0,
+    bold=true,
+    rgb=0xFFFFFF,
+  )
+}
+
+///|
 fn main raise {
   // 进程形态（`T469`，2026-12-04 用户改口径）：主设置页要亮 Dock 图标，
   // **只有**关掉主窗口收进托盘时才摘；托盘「设置」叫回主窗口时再补上。
@@ -3367,6 +3407,41 @@ fn main raise {
     _ => ()
   }
   win_shot.set_content(root)
+  // 录制浮条（`T464`）：一只独立的小无边框置顶窗，只在录制中显示。录制时
+  // 覆盖窗是藏着的（见 `rec_start`），用户对"还在录吗"的唯一可视回答就是它。
+  // 落点贴着选区外侧（`rec_hud_pos`），锁定选区录制时天然落在帧外；mac 抓屏
+  // 另外把它列进排除集，双保险。整条点击即停止。
+  let (hud_w, hud_h) = rec_hud_size()
+  let win_hud = app.create_window(
+    "Moon Shot 录制",
+    @moonui.LogicalSize(hud_w, hud_h),
+  )
+  @native-common.native_window_set_frameless(win_hud.handle(), true) catch {
+    _ => ()
+  }
+  win_hud.set_size(@moonui.LogicalSize(hud_w, hud_h))
+  @native-common.native_window_set_level(win_hud.handle(), 2) catch {
+    _ => ()
+  }
+  // 整窗拖动会和"点一下停止"抢鼠标——浮条不需要拖动。
+  win_hud.set_drag_band(0.0) catch {
+    _ => ()
+  }
+  let hud_face = @moonui.Widget::custom(
+    b,
+    @moonui.LogicalSize(hud_w, hud_h),
+    fn(dl, env) { paint_rec_hud(dl, env, shot) },
+    focusable=true,
+  )
+  hud_face.set_expand(true) catch {
+    _ => ()
+  }
+  let hud_root = @moonui.Widget::stack(b, [hud_face])
+  hud_root.set_expand(true) catch {
+    _ => ()
+  }
+  win_hud.set_content(hud_root)
+  win_hud.hide()
   // 主设置窗的独立自绘面：只画设置页、只吃设置页的点击。与截图面分开之后，
   // 两个窗口各自的事件互不串门——设置页的点击不会再漏进框选逻辑，截图页也
   // 不需要在每条手势前面先判"我现在是不是主页面"。
@@ -3381,6 +3456,7 @@ fn main raise {
         save_dir(),
         shot.style_color,
         shot.style_width,
+        shot.rec_format,
         shot.status,
       )
     },
@@ -4001,6 +4077,10 @@ fn main raise {
   // 录屏收尾槽（`T464`）：`exit_capture` 定义在 `rec_stop` 之前，与
   // `leave_capture_slot` 同一招——先占位，`rec_stop` 定义完再指过去。
   let mut rec_stop_slot : () -> Unit raise @moonui.UiError = fn() { () }
+  // 托盘菜单重建槽（`T464`）：录制中第一项要换成「停止录制」——覆盖窗在录制
+  // 时是藏着的，托盘是用户点得到的唯一入口。托盘本体在文件末尾才装，这里先
+  // 占位，与上面两招同一条纪律。
+  let mut tray_refresh_slot : () -> Unit = fn() { () }
   // 保存收尾：烧入与回落两条路共用这一段。
   //
   // 常驻（`T469` 起是默认态）：存完不退出，也不藏窗——回到**主设置页**，
@@ -5648,19 +5728,22 @@ fn main raise {
   // 实现就位：保存收尾（`finish`，定义在形态量之前）走占位槽。其余调用点
   // 直接调上面的 `exit_capture`。
   leave_capture_slot = exit_capture
-  // 应用内录屏（`T464`）：⌘R 起停。录制中覆盖窗留在屏上——mac 走
-  // `capture_excludes_own` 把自己从抓屏内容里摘掉（与热键重抓同一条路），
-  // 用户看着选区、按 ⌘R 停；Windows / Linux 没有排除这一档，抓屏会把覆盖窗
-  // 自己拍进去（抓到的帧里有一层界面），这是如实边界，不静默装作没有。
-  // 节拍用**另一只** Ticker：`post_animation` 在同一只 ticker 上只认一条链。
-  // 一条链两段——录制中抓帧；停止后每拍解码 + 裁剪**一帧**再报进度。编码
-  // 放节拍链而不是按键回调里：全屏一帧 8M 像素，十几帧挤在一次回调里，
-  // 主线程一卡就是好几秒（真机上按 ⌘R 鼠标转圈）。
+  // 应用内录屏（`T464`）：⌘R 起录。**录制中整屏覆盖窗是藏起来的**——那一窗
+  // 盖的是启动快照 + 选区边框的静态画面，留着它用户看不见也点不到真实桌面
+  // （实测被当成"录屏时画面不动"）。藏起来之后录的是真桌面，三端都干净
+  // （不再依赖 `capture_excludes_own` 那条 mac 独有的窗口排除）；停止入口是
+  // 托盘第一项「停止录制」（菜单随录制状态重建）与全局热键，都是盖窗之外
+  // 的通道。节拍用**另一只** Ticker：`post_animation` 在同一只 ticker 上只认
+  // 一条链。一条链两段——录制中抓帧；停止后每拍解码 + 裁剪**一帧**再报进度。
+  // 编码放节拍链而不是按键回调里：全屏一帧 8M 像素，十几帧挤在一次回调里，
+  // 主线程一卡就是好几秒（真机上按停止会看到鼠标转圈）。
   let rec_ticker = @moonui.Ticker()
   // 编码态：`rec_enc` = 停下来的会话（帧还挂在上面，从尾部弹）；其余是
   // rec_stop 定下的裁剪参数与攒好的 RGBA 帧。`None` = 没有编码在跑。
   let mut rec_enc : RecSession? = None
   let enc_rgba : Array[Bytes] = []
+  // GIF 录制中已压好的每帧 LZW 块（`T464`）：非空时停止只拼容器。
+  let enc_blocks : Array[Bytes] = []
   let mut enc_w = 0
   let mut enc_h = 0
   let mut enc_x = 0
@@ -5675,6 +5758,10 @@ fn main raise {
   // 屏幕录制里静态画面很常见（实测一段 11 帧的录屏只有 4 帧不同），
   // 这一步同时省体积和编码时间。
   let mut enc_last : Bytes = b""
+  // 上一张**已收下**的帧 PNG（`T464`）：与 `enc_last` 同一含义，但比的是压缩
+  // 字节而不是解出来的 RGBA。静态桌面上相邻两帧的 PNG 常常逐字节相同，先比
+  // 它就能跳过整帧解码——13 秒录屏 45 帧里常态只有几帧真有变化。
+  let mut enc_last_png : Bytes = b""
   let enc_durs : Array[Int32] = []
   // H.264 同步帧标记（与 `enc_rgba` 一一对应，只给 `mp4_encode_h264` 用）。
   let enc_keys : Array[Bool] = []
@@ -5689,6 +5776,9 @@ fn main raise {
   // 保证 H.264 的 PTS 与 stts 的时长同一条时间线。
   let mut enc_pts = 0
   let mut enc_done = 0
+  // 编码进度的重绘节流：一次整面重绘是全屏量级（~40ms），进度条每 ~150ms
+  // 刷一次就够，把时间留给解码。
+  let mut enc_paint_ms = 0
   let _ = app.post_animation(rec_ticker, 50, fn(
     _f,
   ) -> Bool raise @moonui.UiError {
@@ -5699,30 +5789,105 @@ fn main raise {
         if now - s.last_ms >= s.interval {
           s.last_ms = now
           let bytes = if display_index >= 0 {
-            if capture_excludes_own {
-              @native-common.native_screen_capture_display_excluding_window(
-                display_index,
-                0,
-                0,
-                pw,
-                ph,
-                win_shot.handle(),
-              ) catch {
-                _ => b""
-              }
+            // 录制中覆盖窗藏着；要排除的是浮条——它就在选区外侧，正常情况下
+            // 也落在帧外，这里再兜一层（mac 的抓屏支持窗口排除）。
+            let exclude = if capture_excludes_own {
+              Some(win_hud.handle())
             } else {
-              @native-common.native_screen_capture_display(
-                display_index, 0, 0, pw, ph,
-              )
+              None
+            }
+            match s.cap {
+              // 起录时锁定的选区：每帧只抓这一块（帧即最终画面）。
+              Some(cap) =>
+                @native-common.native_screen_capture_display_scaled(
+                  display_index,
+                  cap.x,
+                  cap.y,
+                  cap.w,
+                  cap.h,
+                  cap.out_w,
+                  cap.out_h,
+                  exclude~,
+                )
+              None => {
+                // Retina 按逻辑分辨率抓（`T464`）：PNG 只有整尺寸的 1/4，
+                // 之后解码与编码一起降；平台缺席时回落整尺寸并把 ds 改回 1。
+                let scaled = if s.ds > 1 {
+                  @native-common.native_screen_capture_display_scaled(
+                    display_index,
+                    0,
+                    0,
+                    pw,
+                    ph,
+                    (pw + s.ds - 1) / s.ds,
+                    (ph + s.ds - 1) / s.ds,
+                    exclude~,
+                  )
+                } else {
+                  b""
+                }
+                if scaled.length() > 0 {
+                  scaled
+                } else {
+                  if s.ds > 1 {
+                    s.ds = 1
+                  }
+                  if capture_excludes_own {
+                    @native-common.native_screen_capture_display_excluding_window(
+                      display_index,
+                      0,
+                      0,
+                      pw,
+                      ph,
+                      win_shot.handle(),
+                    ) catch {
+                      _ => b""
+                    }
+                  } else {
+                    @native-common.native_screen_capture_display(
+                      display_index, 0, 0, pw, ph,
+                    )
+                  }
+                }
+              }
             }
           } else {
             @native-common.native_screen_capture(0, 0, pw, ph)
           }
           if bytes.length() > 0 {
             s.frames.push(bytes)
+            // GIF 增量编码（`T464`）：锁定选区时帧就是输出，直接压成 LZW
+            // 块；停止时只剩拼容器。压不出来就置错，停止回落整批编码。
+            if s.pre_on {
+              let fw = png_w(bytes)
+              let fh = png_h(bytes)
+              let fast = @native-common.native_png_rgba_crop(
+                bytes, 0, 0, fw, fh,
+              )
+              let rgba = if fast.length() == fw * fh * 4 {
+                fast
+              } else {
+                gif_frame_rgba(bytes)
+              }
+              if rgba.length() == fw * fh * 4 {
+                let idx = gif_indices(rgba, fw, fh)
+                if idx.length() == fw * fh {
+                  s.pre_blocks.push(gif_lzw(idx, 8))
+                } else {
+                  s.pre_err = true
+                }
+              } else {
+                s.pre_err = true
+              }
+            }
           }
-          shot.status = "录制中 \{rec_label(now - s.start_ms)}（⌘R 停止）"
-          face.repaint()
+          let lock = match s.cap {
+            Some(_) => "，选区已锁定"
+            None => ""
+          }
+          shot.status = "录制中 \{rec_label(now - s.start_ms)}（托盘「停止录制」\{lock}）"
+          // 覆盖窗录制时是藏着的（`rec_start`）：不重绘整屏，只刷浮条上的计时。
+          hud_face.repaint()
         }
         return true
       }
@@ -5733,12 +5898,26 @@ fn main raise {
     // 那一步。
     match rec_enc {
       Some(s) => {
-        // 一拍内按 ~20ms 预算尽量多推进几帧：单帧本来就慢时仍是一拍一帧，
-        // 界面照常刷新；单帧变快之后也不会把总时长拖成「帧数 × 50ms」。
+        // 一拍内按 ~45ms 预算尽量多推进几帧（节拍本身 50ms）：单帧 25ms 时
+        // 一拍两帧，总时长接近「帧数 × 单帧耗时」，而不是「帧数 × 50ms」；
+        // 单帧本来就慢时仍是一拍一帧，界面照常刷新。
         let t0 = @native-common.native_time_ms()
-        while s.frames.length() > 0 && @native-common.native_time_ms() - t0 < 20 {
+        while s.frames.length() > 0 && @native-common.native_time_ms() - t0 < 45 {
           let f = s.frames[s.frames.length() - 1]
           let _ = s.frames.pop()
+          // 整帧 PNG 与上一张逐字节相同 → 画面必然相同：连解码都不用，直接
+          // 把这一拍并进上一帧的时长（GIF 每帧都要，不走这条）。
+          if shot.rec_format != "gif" &&
+            enc_last_png.length() == f.length() &&
+            rgba_equal(f, enc_last_png) {
+            let last = enc_durs.length() - 1
+            if last >= 0 {
+              enc_durs[last] = enc_durs[last] + enc_delay * 10
+            }
+            enc_pts = enc_pts + enc_delay * 10
+            enc_done = enc_done + 1
+            continue
+          }
           // 解码时就按 1/enc_ds 原生缩放、按输出坐标裁：Retina 整屏省掉
           // 全尺寸 RGBA 回读与纯 MoonBit 降采样；ds=1 时走原样裁剪。
           let decoded = if enc_ds > 1 {
@@ -5761,11 +5940,25 @@ fn main raise {
               }
             }
           } else {
-            let r = gif_frame_rgba(f)
-            if r.length() == enc_w * enc_h * 4 {
-              crop_rgba(r, enc_w, enc_h, enc_x, enc_y, enc_cw, enc_ch)
+            // ds=1：优先平台直解（mac ImageIO 一次解码直接写进返回缓冲），
+            // 其它平台给空包；都失败再回落画布路径。
+            let fast = @native-common.native_png_rgba_crop(
+              f, enc_x, enc_y, enc_ow, enc_oh,
+            )
+            if fast.length() == enc_ow * enc_oh * 4 {
+              fast
             } else {
-              b""
+              let scaled = frame_rgba_scaled(f, 1, enc_x, enc_y, enc_ow, enc_oh)
+              if scaled.length() == enc_ow * enc_oh * 4 {
+                scaled
+              } else {
+                let r = gif_frame_rgba(f)
+                if r.length() == enc_w * enc_h * 4 {
+                  crop_rgba(r, enc_w, enc_h, enc_x, enc_y, enc_cw, enc_ch)
+                } else {
+                  b""
+                }
+              }
             }
           }
           // 缩放后的自然尺寸；H.264 要求偶数，可能还要再裁掉一列/行。
@@ -5781,49 +5974,68 @@ fn main raise {
           }
           if c.length() == enc_ow * enc_oh * 4 {
             enc_done = enc_done + 1
+            // 收下这一帧后，后续"与它逐字节相同"的 PNG 就能走上面的快路径。
+            // 去重并进上一帧时也记它：上一帧与它像素等价，记谁都不影响后续比较。
+            enc_last_png = f
             if shot.rec_format == "gif" {
               enc_rgba.push(c)
-            } else if enc_done > 1 && rgba_equal(c, enc_last) {
-              // 与上一拍完全相同：延长上一帧时长即可，不重复编码。
-              let last = enc_durs.length() - 1
-              if last >= 0 {
-                enc_durs[last] = enc_durs[last] + enc_delay * 10
-              }
-              enc_pts = enc_pts + enc_delay * 10
             } else {
-              // MP4：macOS 走 VideoToolbox H.264，其余落回 MJPEG。解码时
-              // 已按输出尺寸缩好（`enc_ds`），这里不再二次降采样。
-              if enc_vt != 0 {
-                let packet = @native-common.native_vt_encode(enc_vt, c, enc_pts)
-                if packet.length() > 0 {
-                  enc_rgba.push(packet)
-                  enc_keys.push(@native-common.native_vt_last_key(enc_vt) != 0)
+              let same = enc_done > 1 && rgba_equal(c, enc_last)
+              if same {
+                // 与上一拍完全相同：延长上一帧时长即可，不重复编码。
+                let last = enc_durs.length() - 1
+                if last >= 0 {
+                  enc_durs[last] = enc_durs[last] + enc_delay * 10
                 }
-                // 无论这一拍有没有样本都记一拍时长：Windows 的 MFT 会攒帧，
-                // 迟到的样本在末尾 flush 里补；真丢帧由末尾对齐并进上一帧。
-                enc_durs.push(enc_delay * 10)
-                enc_last = c
+                enc_pts = enc_pts + enc_delay * 10
               } else {
-                let payload = jpeg_encode_rgba(enc_ow, enc_oh, c)
-                if payload.length() > 0 {
-                  enc_rgba.push(payload)
+                // MP4：macOS 走 VideoToolbox H.264，其余落回 MJPEG。解码时
+                // 已按输出尺寸缩好（`enc_ds`），这里不再二次降采样。
+                if enc_vt != 0 {
+                  let packet = @native-common.native_vt_encode(
+                    enc_vt, c, enc_pts,
+                  )
+                  if packet.length() > 0 {
+                    enc_rgba.push(packet)
+                    enc_keys.push(
+                      @native-common.native_vt_last_key(enc_vt) != 0,
+                    )
+                  }
+                  // 无论这一拍有没有样本都记一拍时长：Windows 的 MFT 会攒帧，
+                  // 迟到的样本在末尾 flush 里补；真丢帧由末尾对齐并进上一帧。
                   enc_durs.push(enc_delay * 10)
                   enc_last = c
+                } else {
+                  let payload = jpeg_encode_rgba(enc_ow, enc_oh, c)
+                  if payload.length() > 0 {
+                    enc_rgba.push(payload)
+                    enc_durs.push(enc_delay * 10)
+                    enc_last = c
+                  }
                 }
+                enc_pts = enc_pts + enc_delay * 10
               }
-              enc_pts = enc_pts + enc_delay * 10
             }
           }
         }
         if s.frames.length() > 0 {
-          shot.status = "编码中 \{enc_done}/\{s.frames.length() + enc_done} 帧…"
-          face.repaint()
+          // 编码期间一次整面重绘是全屏量级（~40ms）：进度条不必每帧刷，
+          // 每 ~150ms 刷一次，把时间留给解码。
+          let now2 = @native-common.native_time_ms()
+          if now2 - enc_paint_ms >= 150 {
+            enc_paint_ms = now2
+            shot.status = "编码中 \{enc_done}/\{s.frames.length() + enc_done} 帧…"
+            face.repaint()
+          }
           return true
         }
         rec_enc = None
         // GIF：LZW 编一整个动画；MP4：H.264 走 `avc1` 轨，否则 MJPEG。
         let encoded = if shot.rec_format == "gif" {
-          if enc_rgba.length() > 0 {
+          if enc_blocks.length() > 0 {
+            // 录制中已经逐帧压好（锁定选区）：只剩拼容器。
+            gif_assemble(enc_ow, enc_oh, enc_blocks, enc_delay)
+          } else if enc_rgba.length() > 0 {
             gif_encode(enc_ow, enc_oh, enc_rgba, enc_delay)
           } else {
             b""
@@ -5900,9 +6112,80 @@ fn main raise {
       Some(_) => ()
       None => {
         let now = @native-common.native_time_ms()
-        shot.rec = Some(RecSession::new(now))
-        shot.status = "录制开始（⌘R 停止）"
-        println("REC start interval=\{REC_INTERVAL_MS}ms")
+        let s = RecSession::new(now)
+        // Retina 起录按逻辑分辨率抓帧（`T464` 录屏提速）；非 Retina / 缩放
+        // 抓屏缺席时保持 1:1。
+        s.ds = if shot.scale >= 1.9 { 2 } else { 1 }
+        // 锁定选区（`T464`）：起录那一刻的选区就是最终取景，只抓这一块。
+        // 帧因此直接是输出尺寸，停止后不用再裁；没有选区仍抓整屏。
+        if display_index >= 0 && shot.has_region {
+          let dw = png_w(shot.full).to_int()
+          let dh = png_h(shot.full).to_int()
+          let sc = shot.scale
+          let rw = shot.rect.x1 - shot.rect.x0
+          let rh = shot.rect.y1 - shot.rect.y0
+          let mut sx = (shot.rect.x0 * sc).to_int()
+          let mut sy = (shot.rect.y0 * sc).to_int()
+          let mut sw = (rw * sc).to_int()
+          let mut sh = (rh * sc).to_int()
+          if sx < 0 {
+            sw = sw + sx
+            sx = 0
+          }
+          if sy < 0 {
+            sh = sh + sy
+            sy = 0
+          }
+          if sx + sw > dw {
+            sw = dw - sx
+          }
+          if sy + sh > dh {
+            sh = dh - sy
+          }
+          let ow = (sw.to_double() / sc + 0.5).to_int()
+          let oh = (sh.to_double() / sc + 0.5).to_int()
+          if sw >= 2 && sh >= 2 && ow >= 2 && oh >= 2 {
+            s.cap = Some(RecCapture::{
+              x: sx,
+              y: sy,
+              w: sw,
+              h: sh,
+              out_w: ow,
+              out_h: oh,
+            })
+          }
+        }
+        // GIF 且锁定选区：录制中逐帧压好（`T464`），停止只拼容器。
+        if shot.rec_format == "gif" {
+          match s.cap {
+            Some(_) => s.pre_on = true
+            None => ()
+          }
+        }
+        shot.rec = Some(s)
+        // 录制中把整屏覆盖窗藏起来：那一窗盖的是启动快照 + 选区边框的静态
+        // 画面，留着它就看不见也点不到真实桌面（用户看到的"屏幕"是一张
+        // 不动的图）。藏起来之后录的是真桌面，鼠标也能正常操作；停止入口
+        // 换成托盘「停止录制」与全局热键。
+        win_shot.hide()
+        // 浮条贴选区外侧摆（`rec_hud_pos`）：锁定选区时它就在帧外，不会被
+        // 录进去；三端都没有"排除自家窗口"的地方（只有 mac 有），靠贴外侧
+        // 让录制画面保持干净。
+        let (hx, hy) = rec_hud_pos(
+          if shot.has_region {
+            Some(shot.rect)
+          } else {
+            None
+          },
+          lw,
+          lh,
+        )
+        win_hud.set_position(@moonui.LogicalPoint(disp_x + hx, disp_y + hy))
+        win_hud.show()
+        hud_face.repaint()
+        tray_refresh_slot()
+        shot.status = "录制中（托盘「停止录制」或点浮条停止）"
+        println("REC start interval=\{REC_INTERVAL_MS}ms overlay=hidden")
         // 起录立刻收放大镜（显隐条件里已有录制闸门，这里不等下一拍）。
         loupe_bolt()
         face.repaint()
@@ -5915,6 +6198,11 @@ fn main raise {
       None => return
     }
     shot.rec = None
+    // 浮条收起、覆盖窗叫回来：编码进度、成片状态都在截图层上给用户看；
+    // 托盘菜单也换回「截取」。
+    win_hud.hide()
+    win_shot.show()
+    tray_refresh_slot()
     if s.frames.length() == 0 {
       shot.status = "录制结束：一帧也没抓到（授权？）"
       face.repaint()
@@ -5924,12 +6212,19 @@ fn main raise {
     // 这里只定参数，解码 / 裁剪 / 编码都在 rec_ticker 里一帧一帧走。
     let w0 = png_w(s.frames[0]).to_int()
     let h0 = png_h(s.frames[0]).to_int()
+    // 锁定选区抓的帧已经是最终画面（`T464`）；否则按 `scale / ds` 把逻辑
+    // 选区换算成帧内像素。
+    let framed = match s.cap {
+      Some(_) => true
+      None => false
+    }
+    let frame_scale = if framed { 1.0 } else { shot.scale / s.ds.to_double() }
     let mut cx = 0
     let mut cy = 0
     let mut cw = w0
     let mut ch = h0
-    if shot.has_region {
-      let (rx, ry, rw, rh) = region_px(shot.rect, shot.scale, w0, h0)
+    if !framed && shot.has_region {
+      let (rx, ry, rw, rh) = region_px(shot.rect, frame_scale, w0, h0)
       if rw > 0 && rh > 0 {
         cx = rx
         cy = ry
@@ -5944,7 +6239,13 @@ fn main raise {
     enc_cw = cw
     enc_ch = ch
     enc_delay = if s.interval / 10 < 1 { 1 } else { s.interval / 10 }
-    enc_ds = if shot.scale >= 1.5 && cw >= 1920 { 2 } else { 1 }
+    enc_ds = if framed {
+      1
+    } else if frame_scale >= 1.5 && cw >= 1920 {
+      2
+    } else {
+      1
+    }
     // 落盘尺寸：降采样后的宽高。H.264 要求偶数，先按偶数试建会话——建成功
     // 就用偶数尺寸；建不出来（非 mac / 系统拒绝）保持原尺寸走 MJPEG。
     let ow0 = (cw + enc_ds - 1) / enc_ds
@@ -5975,16 +6276,41 @@ fn main raise {
       }
     }
     enc_rgba.clear()
+    enc_blocks.clear()
     enc_durs.clear()
     enc_keys.clear()
     enc_last = b""
+    enc_last_png = b""
     enc_pts = 0
     enc_done = 0
+    enc_paint_ms = 0
+    // 录制中已逐帧压好的 GIF：跳过停止后的解码循环，直接拼容器。
+    if s.pre_on &&
+      !s.pre_err &&
+      s.pre_blocks.length() == s.frames.length() &&
+      shot.rec_format == "gif" {
+      enc_blocks.clear()
+      for b in s.pre_blocks {
+        enc_blocks.push(b)
+      }
+      s.frames.clear()
+    }
+    // 帧按时序 push、编码从尾部 pop；先翻成时间正序，否则成片倒放（去重
+    // 也会把时长并到时间上更晚的那一帧）。
+    rev_frames(s.frames)
     rec_enc = Some(s)
     shot.status = "编码中 0/\{s.frames.length()} 帧…"
     face.repaint()
   }
   rec_stop_slot = rec_stop
+  // 浮条整条点击即停止（`T464`）：放在 `rec_stop` 定义之后接，避免先把
+  // 未赋值的收尾槽抓进来。
+  let _ = hud_face.on_any(fn(ev) -> Unit raise @moonui.UiError {
+    match ev {
+      @moonui.MouseDown(_, @moonui.Left, _, _) => rec_stop_slot()
+      _ => ()
+    }
+  })
   // 主设置窗的点击（`T470`）：点行轮换设置、点「开始截图」进截图层、其余不吃。
   // 这一页没有任何画布手势，所以它的事件处理与截图面完全分开——两个窗各吃
   // 各的点击。
@@ -6020,6 +6346,13 @@ fn main raise {
                 // 这里不弹目录框——三端各一条 ABI，留作后续。
                 shot.status = "保存目录改法：\{settings_path()} 的 save_dir"
             }
+          Format(i) => {
+            let fmt = if i == 0 { "mp4" } else { "gif" }
+            settings.rec_format = fmt
+            shot.rec_format = fmt
+            persist_settings(settings)
+            shot.status = "录制格式：\{if i == 0 { "MP4" } else { "GIF" }}"
+          }
           StartShot => enter_capture()
           Miss => ()
         }
@@ -7359,8 +7692,15 @@ fn main raise {
   let hb = app.backend()
   hb.set_global_hotkeys(fn(code) {
     println("HOTKEY code=\{code}")
-    // 热键的语义是"随时抓一张"（`T470`）：在主页面上按下就先进截图层，已经
-    // 在截图层里就只重抓。跟 Snow Shot 一致——不必先点「开始截图」。
+    // 录制中热键的语义是「停止」（`T464`）：覆盖窗藏着，这是键盘上的唯一
+    // 入口。其余时间才是"随时抓一张"（`T470`）——在主页面上按下就先进
+    // 截图层，已经在截图层里就只重抓。跟 Snow Shot 一致。
+    if shot.rec is Some(_) {
+      rec_stop_slot() catch {
+        _ => ()
+      }
+      return
+    }
     if shot.mode is MainPage {
       enter_capture() catch {
         _ => ()
@@ -7386,16 +7726,22 @@ fn main raise {
   // 入口，没有它用户就再也叫不回来。只有脚本链（`scripted`）不装：那些探针
   // 跑完必须退出，托盘留着反而多一个悬空入口。
   let tray_on = !scripted
-  let m_capture = @moonui.MenuItem(tray_label(Capture))
-  let m_settings = @moonui.MenuItem(tray_label(Settings))
-  let m_quit = @moonui.MenuItem(tray_label(Quit))
+  // 当前的三个菜单项（`T464` 起菜单随录制状态重建）：`MOON_SHOT_TRAY_CLICK`
+  // 取证开关要拿**最新**那一份去 `fire`，所以对象存放在外面，重建时就地换。
+  let mut tray_item_capture = @moonui.MenuItem(tray_label(Capture))
+  let mut tray_item_settings = @moonui.MenuItem(tray_label(Settings))
+  let mut tray_item_quit = @moonui.MenuItem(tray_label(Quit))
   let tray_action = fn(action : TrayAction) -> Unit raise @moonui.UiError {
     println("TRAY_ACTION action=\{action.name()}")
     match action {
       Capture =>
         // 截取：进截图层并重抓一帧。`enter_capture` 在同页时会早退，所以这里
         // 先无条件把覆盖窗叫到前面——托盘点的意思就是"现在抓一张"。
-        if shot.mode is MainPage {
+        // 录制中这一项换成「停止录制」（`T464`）：覆盖窗藏着，托盘是用户
+        // 点得到的入口。
+        if shot.rec is Some(_) {
+          rec_stop_slot()
+        } else if shot.mode is MainPage {
           enter_capture()
         } else {
           win_shot.show()
@@ -7413,10 +7759,51 @@ fn main raise {
       }
     }
   }
+  // 装/重建菜单：录制状态变了就重来一次（`T464`），第一项在「截取」与
+  // 「停止录制」之间换。菜单项每次重建都新建——原生侧只认传进去的那份。
+  let tray_install = fn() -> Bool {
+    if !tray_on {
+      return false
+    }
+    let rec_on = match shot.rec {
+      Some(_) => true
+      None => false
+    }
+    tray_item_capture = @moonui.MenuItem(
+      if rec_on {
+        "停止录制"
+      } else {
+        tray_label(Capture)
+      },
+    )
+    tray_item_settings = @moonui.MenuItem(tray_label(Settings))
+    tray_item_quit = @moonui.MenuItem(tray_label(Quit))
+    let _ = tray_item_capture.on(fn(_) {
+      tray_action(Capture) catch {
+        _ => ()
+      }
+    })
+    let _ = tray_item_settings.on(fn(_) {
+      tray_action(Settings) catch {
+        _ => ()
+      }
+    })
+    let _ = tray_item_quit.on(fn(_) { tray_action(Quit) catch { _ => () } })
+    let mut ok = true
+    @platform-services.set_tray_menu(
+      app,
+      @moonui.Menu("Moon Shot", [
+        @moonui.MenuNode::Item(tray_item_capture),
+        Item(tray_item_settings),
+        Separator,
+        Item(tray_item_quit),
+      ]),
+    ) catch {
+      _ => ok = false
+    }
+    ok
+  }
   if tray_on {
-    let _ = m_capture.on(fn(_) { tray_action(Capture) catch { _ => () } })
-    let _ = m_settings.on(fn(_) { tray_action(Settings) catch { _ => () } })
-    let _ = m_quit.on(fn(_) { tray_action(Quit) catch { _ => () } })
     // 安装读数：`set_tray_icon` / `set_tray_menu` 失败才 raise，所以这里记
     // "有没有抛"；真正"装上了没有"读 `native_tray_probe`（原生对象自己的
     // 状态：位 0 建起来了 / 位 1 图标 / 位 2 菜单 / 8..23 顶层项数）。
@@ -7424,23 +7811,13 @@ fn main raise {
     @platform-services.set_tray_icon(app, "assets/logo/moonshot") catch {
       _ => icon_ok = false
     }
-    let mut menu_ok = true
-    @platform-services.set_tray_menu(
-      app,
-      @moonui.Menu("Moon Shot", [
-        @moonui.MenuNode::Item(m_capture),
-        Item(m_settings),
-        Separator,
-        Item(m_quit),
-      ]),
-    ) catch {
-      _ => menu_ok = false
-    }
+    let menu_ok = tray_install()
     let (built, has_icon, has_menu, n_items) = @native-common.native_tray_probe()
     println(
       "TRAY icon_call=\{icon_ok} menu_call=\{menu_ok} built=\{built} icon=\{has_icon} menu=\{has_menu} items=\{n_items} resident=\{resident}",
     )
   }
+  tray_refresh_slot = fn() { let _ = tray_install() }
   // 取证开关（`T443`）：`MOON_SHOT_TRAY_CLICK=<动作名>` 启动后隔一拍走一次
   // 菜单项**自己的回调**（与真点同一段 `tray_action`）。本机注入不了托盘点击
   // （辅助功能授权），这与 `T91⑥` 的 `click_tray_item` 是同一条边界：那条走
@@ -7462,9 +7839,9 @@ fn main raise {
             println("TRAY_CLICK \{name}")
             // 走菜单项对象自己的 `fire`（不经原生树）：验 Core 侧回调。
             let _ = match action {
-              Capture => m_capture.fire()
-              Settings => m_settings.fire()
-              Quit => m_quit.fire()
+              Capture => tray_item_capture.fire()
+              Settings => tray_item_settings.fire()
+              Quit => tray_item_quit.fire()
             }
             // 这一钩只跑一遍。`capture` 的重抓链是异步的（藏窗 180ms 再抓），
             // 立刻退会把读数截掉——给 1.2s 再把应用收掉；`quit` 动作自己已经

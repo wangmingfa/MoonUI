@@ -3012,6 +3012,11 @@ int moonui_native_snapshot_all(const char *dir, int dir_len) {
   return -3;
 }
 
+moonbit_bytes_t moonui_native_png_rgba_crop(const char *bytes, int len, int x,
+                                            int y, int w, int h) {
+  return moonbit_make_bytes(0, 0);
+}
+
 void moonui_native_window_set_level(moonui_ptr w, int level) {
 
 }
@@ -3934,6 +3939,8 @@ moonbit_bytes_t moonui_native_screen_capture_display(int index, int x, int y,
 moonbit_bytes_t moonui_native_screen_capture_display_excluding_window(int index, int x, int y,
                                                       int w, int h,
                                                       moonui_ptr which) { return 0; }
+moonbit_bytes_t moonui_native_screen_capture_display_scaled(int index, int x, int y, int w, int h, int out_w, int out_h,
+    moonui_ptr exclude_window) { return 0; }
 int64_t moonui_native_screen_work_area(void) { return 0; }
 int64_t moonui_native_screen_bounds(void) { return 0; }
 int64_t moonui_native_screen_work_area_origin(void) { return 0; }

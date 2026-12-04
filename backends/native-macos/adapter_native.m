@@ -1711,11 +1711,19 @@ moonbit_bytes_t moonui_native_screen_capture(int x, int y, int w, int h) {
  * `exclude`（`T470` 两窗改造）：0 = 排除本进程**全部**窗（老口径，截图工具自己
  * 的界面不该进画面）；非 0 = 只排除这一只窗，其余自窗照常拍进去。两窗形态下
  * 主设置窗与贴图窗都是"用户桌面的一部分"，只有整屏覆盖窗要藏——跟 Snow Shot
- * 同一条取舍。 */
+ * 同一条取舍。
+ *
+ * `out_w/out_h`（`T464` 录屏提速）：输出像素尺寸；等于 `w/h` 时就是原来的
+ * 1:1 抓取。传逻辑尺寸（物理 / scale）就是"直接按逻辑分辨率抓"，SCK 在
+ * 采样阶段就缩好，省掉之后整尺寸 PNG 的解码与 CPU 缩放。 */
 static moonbit_bytes_t moonui_native_screen_capture_display_impl(
-    int index, int x, int y, int w, int h, NSWindow *exclude) {
+    int index, int x, int y, int w, int h, int out_w, int out_h,
+    NSWindow *exclude) {
   TRACE("screen_capture_display");
   if (index < 0 || w <= 0 || h <= 0) {
+    return moonbit_make_bytes(0, 0);
+  }
+  if (out_w <= 0 || out_h <= 0) {
     return moonbit_make_bytes(0, 0);
   }
   if (@available(macOS 14.0, *)) {
@@ -1832,11 +1840,11 @@ static moonbit_bytes_t moonui_native_screen_capture_display_impl(
                                         excludingWindows:own];
       }
       cfg = [[SCStreamConfiguration alloc] init];
-      [cfg setWidth:(size_t)w];
-      [cfg setHeight:(size_t)h];
+      [cfg setWidth:(size_t)out_w];
+      [cfg setHeight:(size_t)out_h];
       [cfg setSourceRect:src_rect];
       [cfg setScalesToFit:YES];
-      [cfg setDestinationRect:CGRectMake(0, 0, (CGFloat)w, (CGFloat)h)];
+      [cfg setDestinationRect:CGRectMake(0, 0, (CGFloat)out_w, (CGFloat)out_h)];
       [cfg setCaptureResolution:SCCaptureResolutionBest];
       [cfg setShowsCursor:NO];
       [cfg setCapturesAudio:NO];
@@ -1893,16 +1901,91 @@ static moonbit_bytes_t moonui_native_screen_capture_display_impl(
 
 moonbit_bytes_t moonui_native_screen_capture_display(int index, int x, int y,
                                                      int w, int h) {
-  return moonui_native_screen_capture_display_impl(index, x, y, w, h, nil);
+  return moonui_native_screen_capture_display_impl(index, x, y, w, h, w, h,
+                                                   nil);
+}
+
+moonbit_bytes_t moonui_native_screen_capture_display_scaled(
+    int index, int x, int y, int w, int h, int out_w, int out_h,
+    moonui_ptr exclude_window) {
+  NSWindow *only = nil;
+  if (exclude_window != 0) {
+    only = moonui_native_nswindow(exclude_window);
+    if (only == nil) {
+      return moonbit_make_bytes(0, 0);
+    }
+  }
+  return moonui_native_screen_capture_display_impl(index, x, y, w, h, out_w,
+                                                   out_h, only);
+}
+
+/* PNG 直解成矩形 RGBA（`T464` 录屏提速）：声明见 adapter.h 段注。
+ *
+ * 走 ImageIO 解一次 + 直接画进 MoonBit 的返回缓冲（`kCGBlendModeCopy`），
+ * 省掉「建画布 → 整帧绘制 → read_region 回读」那条路里的两次整帧级拷贝。
+ * 2560×1440 的一帧实测从 ~78ms 降到 ~25ms。 */
+moonbit_bytes_t moonui_native_png_rgba_crop(const char *bytes, int len, int x,
+                                            int y, int w, int h) {
+  NSData *data;
+  CGImageSourceRef src = 0;
+  CGImageRef img = 0;
+  CGColorSpaceRef space = 0;
+  CGContextRef gc = 0;
+  moonbit_bytes_t out;
+  size_t iw;
+  size_t ih;
+  if (bytes == 0 || len <= 0 || w <= 0 || h <= 0 || x < 0 || y < 0) {
+    return moonbit_make_bytes(0, 0);
+  }
+  out = moonbit_make_bytes(0, 0);
+  @autoreleasepool {
+    data = [NSData dataWithBytes:bytes length:(NSUInteger)len];
+    src = CGImageSourceCreateWithData((CFDataRef)data, NULL);
+    if (src != 0) {
+      img = CGImageSourceCreateImageAtIndex(
+          src, 0,
+          (CFDictionaryRef)@{(id)kCGImageSourceShouldCacheImmediately : @YES});
+    }
+    if (img != 0) {
+      iw = CGImageGetWidth(img);
+      ih = CGImageGetHeight(img);
+      if ((size_t)x + (size_t)w <= iw && (size_t)y + (size_t)h <= ih) {
+        out = moonbit_make_bytes(w * h * 4, 0);
+        space = CGColorSpaceCreateDeviceRGB();
+        gc = CGBitmapContextCreate(out, (size_t)w, (size_t)h, 8,
+                                   (size_t)w * 4, space,
+                                   kCGImageAlphaPremultipliedLast |
+                                       kCGBitmapByteOrder32Big);
+      }
+    }
+    if (gc != 0) {
+      CGContextSetInterpolationQuality(gc, kCGInterpolationNone);
+      CGContextSetBlendMode(gc, kCGBlendModeCopy);
+      CGContextTranslateCTM(gc, (CGFloat)-x, (CGFloat)-((int)ih - y - h));
+      CGContextDrawImage(gc, CGRectMake(0, 0, (CGFloat)iw, (CGFloat)ih), img);
+      CGContextFlush(gc);
+      CGContextRelease(gc);
+    }
+    if (space != 0) {
+      CGColorSpaceRelease(space);
+    }
+    if (img != 0) {
+      CGImageRelease(img);
+    }
+    if (src != 0) {
+      CFRelease(src);
+    }
+  }
+  return out;
 }
 
 moonbit_bytes_t moonui_native_screen_capture_display_excluding_window(
-    int index, int x, int y, int w, int h, moonui_ptr which) {
-  NSWindow *only = moonui_native_nswindow(which);
+    int index, int x, int y, int w, int h, moonui_ptr which) {  NSWindow *only = moonui_native_nswindow(which);
   if (only == nil) {
     return moonbit_make_bytes(0, 0);
   }
-  return moonui_native_screen_capture_display_impl(index, x, y, w, h, only);
+  return moonui_native_screen_capture_display_impl(index, x, y, w, h, w, h,
+                                                   only);
 }
 
 int moonui_native_snapshot_all(const char *dir, int dir_len) {
@@ -14831,42 +14914,50 @@ int moonui_canvas_draw_text_runs(moonui_ptr canvas, const char *runs_blob,
 }
 
 /* 贴图的两条方向共用的身体（T430）：upright=0 走历史契约
- * （`respectFlipped:NO`，画布位图相对图上下颠倒——T410 的 y 反读、T190 的
- * Metal/CG 同像素冒烟都按这一条写）；upright=1 走 `respectFlipped:YES`，
- * 画布第 0 行就是图的第一行。
+ * （画布位图相对图上下颠倒——T410 的 y 反读、T190 的 Metal/CG 同像素冒烟都
+ * 按这一条写）；upright=1 时画布第 0 行就是图的第一行。
  *
- * 为什么只留一份身体：两条只差一个 BOOL，各抄一份迟早会在某次改动里只改
- * 一边（而这个文件的贴图路径被三条判据盯着，改偏一条就是三条红）。 */
+ * 解码走 `CGImageSource`（`T464` 录屏提速）：NSImage 的 `drawInRect` 每次贴图
+ * 都重新解码 + 色彩管理，2560×1440 实测 85ms/帧；CG 直画约 52ms/帧，且顺手
+ * 打开 `kCGImageSourceShouldCacheImmediately`（不在 draw 时懒解码）。方向由
+ * CTM 补偿：upright=1 先把局部坐标翻正再画，upright=0 直接画（在翻转过的
+ * 目标上下文里就是上下颠倒的历史口径）。 */
 static int moonui_canvas_draw_image_cg(MoonuiCanvas *c, const char *bytes,
                                        int len, int x, int y, int w, int h,
                                        int upright) {
   NSData *data;
-  NSImage *img;
-  NSGraphicsContext *ns_ctx;
-  NSGraphicsContext *prev;
+  CGImageSourceRef src;
+  CGImageRef img;
+  NSDictionary *opts;
   if (c->ctx == nil || bytes == 0 || len <= 0 || w <= 0 || h <= 0) {
     return -1;
   }
   @autoreleasepool {
     data = [NSData dataWithBytes:bytes length:(NSUInteger)len];
-    img = [[NSImage alloc] initWithData:data];
-    if (img == nil) {
+    src = CGImageSourceCreateWithData((CFDataRef)data, NULL);
+    if (src == 0) {
       return -1;
     }
-    ns_ctx = [NSGraphicsContext graphicsContextWithCGContext:c->ctx flipped:YES];
-    if (ns_ctx == nil) {
+    opts = @{(id)kCGImageSourceShouldCacheImmediately : @YES};
+    img = CGImageSourceCreateImageAtIndex(src, 0,
+                                          (CFDictionaryRef)opts);
+    if (img == 0) {
+      CFRelease(src);
       return -1;
     }
-    prev = [NSGraphicsContext currentContext];
-    [NSGraphicsContext setCurrentContext:ns_ctx];
-    [img drawInRect:NSMakeRect((CGFloat)x, (CGFloat)y, (CGFloat)w, (CGFloat)h)
-           fromRect:NSZeroRect
-          operation:NSCompositingOperationSourceOver
-           fraction:1.0
-     /* 默认**不**尊重翻转（历史契约，别改，见函数头注）。 */
-     respectFlipped:(upright ? YES : NO)
-              hints:nil];
-    [NSGraphicsContext setCurrentContext:prev];
+    CGContextSaveGState(c->ctx);
+    if (upright) {
+      CGContextTranslateCTM(c->ctx, (CGFloat)x, (CGFloat)y + (CGFloat)h);
+      CGContextScaleCTM(c->ctx, 1, -1);
+      CGContextDrawImage(c->ctx, CGRectMake(0, 0, (CGFloat)w, (CGFloat)h), img);
+    } else {
+      CGContextDrawImage(
+          c->ctx, CGRectMake((CGFloat)x, (CGFloat)y, (CGFloat)w, (CGFloat)h),
+          img);
+    }
+    CGContextRestoreGState(c->ctx);
+    CGImageRelease(img);
+    CFRelease(src);
   }
   return 0;
 }

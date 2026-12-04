@@ -2569,7 +2569,9 @@
   换行、斜体，`Annot::text` 也只存一行正文与一个字号（`width` 复用为字号）。
   补法：`Annot` 加 `align`/`wrap_w`，绘制端按 `measure_text` 逐行排——这三项零
   新 ABI；**斜体要三端 ABI**（`moonui_canvas_draw_text` 一族加参数，C 三份跟着改）。
-- [ ] `T464` **moon-shot 录屏的应用内开始/停止与裁剪**。
+- [x] `T464` **moon-shot 录屏的应用内开始/停止与裁剪**（2026-12-03 完成；
+  2026-12-04 补：录制中藏覆盖窗、托盘/浮条停止、PNG 级去重、帧序修复。
+  详见 `examples/moon-shot-native/TODO.md` 的 `T464` 条）。
   `T445` 打通"帧 → GIF/APNG"，但录制仍靠环境变量（`MOON_SHOT_REC_*`）：没有
   应用内起停按钮、没有录制中提示、不能只录选区。补法：`R` 起停 `RecSession`
   （复用 `ScrollSession` 的"ticker 抓帧 + 状态栏计时"形态），停止时按当前选区

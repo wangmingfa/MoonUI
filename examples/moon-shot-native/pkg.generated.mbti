@@ -100,7 +100,7 @@ pub fn distribute_annots(Array[Annot], Int32) -> Array[Annot]
 
 pub fn downscale_rgba2x(Bytes, Int32, Int32) -> Bytes
 
-pub fn draw_main_window(@moonui.DrawList, @moonui.PaintEnv, Theme, String, Int32, Int32, String) -> Unit
+pub fn draw_main_window(@moonui.DrawList, @moonui.PaintEnv, Theme, String, Int32, Int32, String, String) -> Unit
 
 pub fn ease_out_cubic(Double) -> Double
 
@@ -121,6 +121,8 @@ pub fn font_picker_hit(FontPickerLayout, Double, Double, Int32) -> FontHit
 pub fn font_picker_layout(Double, Double) -> FontPickerLayout
 
 pub fn frame_rgba_scaled(Bytes, Int32, Int32, Int32, Int32, Int32) -> Bytes
+
+pub fn gif_assemble(Int32, Int32, Array[Bytes], Int32) -> Bytes
 
 pub fn gif_encode(Int32, Int32, Array[Bytes], Int32) -> Bytes
 
@@ -260,6 +262,12 @@ pub fn png_w(Bytes) -> Int32
 
 pub fn point_seg_dist(Double, Double, Double, Double, Double, Double) -> Double
 
+pub fn rec_hud_pos(Rect?, Double, Double) -> (Double, Double)
+
+pub fn rec_hud_size() -> (Double, Double)
+
+pub fn rec_hud_stop() -> (Double, Double, Double, Double)
+
 pub fn rec_label(Int32) -> String
 
 pub fn recent_add(Array[RecentEntry], RecentEntry, Int32) -> Array[RecentEntry]
@@ -285,6 +293,8 @@ pub fn region_display_px(Rect, Double, Int32, Int32) -> (Int32, Int32, Int32, In
 pub fn region_informative(Array[Int32], Int32, Int32, Int32, Int32) -> Bool
 
 pub fn region_px(Rect, Double, Int32, Int32) -> (Int32, Int32, Int32, Int32)
+
+pub fn rev_frames(Array[Bytes]) -> Unit
 
 pub fn rgba_equal(Bytes, Bytes) -> Bool
 
@@ -575,12 +585,15 @@ pub fn KeyMap::resolve(Self, String, Bool, Bool) -> KeyAction?
 #derive(Eq, @debug.Debug)
 pub(all) enum MainHit {
   Row(Int32)
+  Format(Int32)
   StartShot
   Miss
 }
 
 pub(all) struct MainLayout {
   rows : Array[(Double, Double, Double, Double)]
+  format_track : (Double, Double, Double, Double)
+  formats : Array[(Double, Double, Double, Double)]
   start : (Double, Double, Double, Double)
   title_x : Double
   title_y : Double
@@ -642,11 +655,25 @@ pub(all) struct PngDiff {
   mismatched : Int32
 }
 
+pub struct RecCapture {
+  x : Int32
+  y : Int32
+  w : Int32
+  h : Int32
+  out_w : Int32
+  out_h : Int32
+}
+
 pub struct RecSession {
   frames : Array[Bytes]
   start_ms : Int32
   mut last_ms : Int32
   interval : Int32
+  mut ds : Int32
+  mut cap : RecCapture?
+  pre_blocks : Array[Bytes]
+  mut pre_on : Bool
+  mut pre_err : Bool
 }
 pub fn RecSession::new(Int32) -> Self
 

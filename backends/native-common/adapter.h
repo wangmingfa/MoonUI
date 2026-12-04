@@ -342,6 +342,33 @@ moonui_native_screen_capture_display_excluding_window(int index, int x, int y,
                                                       int w, int h,
                                                       moonui_ptr which);
 
+/* 按显示器抓屏，并按 `out_w × out_h` 缩放输出（`T464` 录屏提速）。
+ *
+ * 源矩形口径与 `moonui_native_screen_capture_display` 完全相同（`x/y/w/h`
+ * 是这块屏自己的物理像素），区别只在输出像素尺寸：抓到的图直接是
+ * `out_w × out_h`，不用先拿整尺寸 PNG 再在 CPU 侧缩放。录屏按逻辑分辨率
+ * （Retina 的一半）抓帧就是靠它——每帧 PNG 小 4 倍，解码/编码一起降。
+ *
+ * `exclude_window`：0 = 按老口径排除本进程全部窗；非 0 = 只排除这一只窗
+ * （与 `..._excluding_window` 同一条语义）。Windows / Linux 的抓屏没有排除
+ * 档，忽略该参数。
+ *
+ * 空 bytes = index 越界 / 尺寸非法 / 平台缺席 / 抓取失败。 */
+moonbit_bytes_t moonui_native_screen_capture_display_scaled(
+    int index, int x, int y, int w, int h, int out_w, int out_h,
+    moonui_ptr exclude_window);
+
+/* 把一张 PNG 直接解成指定矩形区域的 RGBA（`T464` 录屏提速）。
+ *
+ * 返回 `w × h × 4` 字节，行序与图一致（第 0 行是图的第 `y` 行），
+ * RGBA / 预乘 alpha。空 bytes = 解码失败 / 矩形越界 / 平台缺席。
+ *
+ * 只给 macOS 实装：录屏停止后的逐帧解码是唯一热点，ImageIO 直解比
+ * 「建画布 → NSImage/CG 绘制 → 回读」省掉两次整帧级拷贝。Windows / Linux
+ * 目前缺席，调用方回落到画布路径（结果一致，只是慢一些）。 */
+moonbit_bytes_t moonui_native_png_rgba_crop(const char *bytes, int len, int x,
+                                            int y, int w, int h);
+
 /* 窗口层级：0 = 普通，1 = 浮动（压在其他普通窗之上），2 = 屏保级（全屏截图
  * 覆盖窗用，高于浮动）。找不到窗口是空操作。
  *
