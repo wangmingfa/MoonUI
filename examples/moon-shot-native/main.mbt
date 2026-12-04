@@ -5740,6 +5740,31 @@ fn main raise {
     }
     shot.mode = ShotPage
     shot.status = ""
+    // 每次进截图层都从**干净会话**开始：上一次画到一半按 Esc 退出（或保存后
+    // 回主页再进）时，历史里的箭头/矩形还挂在 `shot.hist` 上，重进就会被
+    // 重新画出来——用户看到的是"上次的涂鸦又冒出来了"。底图另由 `recapture`
+    // 重抓；这里清的是会话状态（历史 / 正在画的 / 选中集 / 文字编辑 / 手势 /
+    // 选区 / 面板）。工具与样式是用户偏好，保留。
+    shot.hist = History::new()
+    shot.pending = None
+    shot.pen_pts = []
+    shot.sel = []
+    shot.sel_bases = []
+    shot.sel_preview = Rect::new(0.0, 0.0, 0.0, 0.0)
+    shot.bubble = None
+    shot.edit = None
+    shot.drag = Drag::Idle
+    shot.tool = Tool::Select
+    shot.has_region = false
+    shot.auto = false
+    shot.anim = None
+    shot.saved = false
+    shot.baked = false
+    shot.settings_open = false
+    shot.recent_open = false
+    shot.pinmgr_open = false
+    shot.split.open = false
+    shot.wm_typing = false
     // 窗口列表在建窗之后才存在，进图层时重查一次（`T471`）。
     refresh_windows()
     println("MODE capture")
