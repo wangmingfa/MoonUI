@@ -53,8 +53,10 @@ X11 明确不做，诚实缺席）。
 `T479`（水印颜色：色板 9 档可轮换，面板行尾带色块，设置文件写 `watermark_color`，
 零新 ABI）、
 `T480`（水印透明度：文字命令加 alpha（1 条新 ABI），6 档 25%~100%，
-预览与烧入同一份；设置文件写 `watermark_alpha`）。
-后续条目取新号（下一条 `T481`；`T466` 不进 Dock/任务栏、`T467` 放大镜跟随延迟、
+预览与烧入同一份；设置文件写 `watermark_alpha`）、
+`T481`（水印字体：文字命令加 family，4 档默认/无衬线/衬线/等宽，
+三端映射到本机可用的族；设置文件写 `watermark_font`，零新 ABI）。
+后续条目取新号（下一条 `T482`；`T466` 不进 Dock/任务栏、`T467` 放大镜跟随延迟、
 `T469` 主设置页 + 托盘常驻、`T470` 两窗改造、`T471` 悬停框选自有窗、`T472` 选区
 过渡动画、`T473` 过渡卡顿的帧内光栅、`T474` 悬停换框闪、`T475` `T474` 判据过紧
 废掉自动框选，已在主清单「真后端：Demo 覆盖」节收账，别复用这九个号）。
@@ -1209,15 +1211,16 @@ X11 明确不做，诚实缺席）。
   设置面板加第 7 行「水印」，页内 7 行（开关/颜色/透明度/角度/字号/间距/文字），
   文字行进入 ASCII 键盘输入（Enter/Esc 结束并写盘）；设置文件新增
   `watermark` / `watermark_text` / `watermark_color` / `watermark_alpha` /
-  `watermark_angle` / `watermark_size` / `watermark_gap` 七行。
-  **判据**：`watermark_wbtest.mbt` 8 条（默认值/档位轮换/平铺覆盖与错行/
-  间距下限/透明度/色板/面板布局与命中/窄窗最小卡宽）+ `settings_wbtest` 的
-  解析写回与往返（水印字段、7 行布局、入口行不轮换）。`moon test --target
-  native examples/moon-shot-native` 210/210；`mock-gtk-check.sh` 688 项、
+  `watermark_font` / `watermark_angle` / `watermark_size` / `watermark_gap`
+  八行。
+  **判据**：`watermark_wbtest.mbt` 9 条（默认值/档位轮换/平铺覆盖与错行/
+  间距下限/透明度/色板/字体/面板布局与命中/窄窗最小卡宽）+ `settings_wbtest`
+  的解析写回与往返（水印字段、8 行布局、入口行不轮换）。`moon test --target
+  native examples/moon-shot-native` 211/211；`mock-gtk-check.sh` 688 项、
   `canvas-pixel-check.sh` 82 条、`abi-symbols.sh` 三份 295 个声明全有定义。
-  **边界**：①透明度见 `T480`；②字体不可选（跟随文字默认字体）；③颜色见
-  `T479`；④文字输入只收 ASCII，中文要 IME，不在本期；⑤没选区时保存改走
-  烧入路径（否则水印只出现在预览）。
+  **边界**：①透明度见 `T480`；②字体见 `T481`；③颜色见 `T479`；④文字输入
+  只收 ASCII，中文要 IME，不在本期；⑤没选区时保存改走烧入路径（否则水印只
+  出现在预览）。
 
 - [x] **水印颜色可选**（`T479`，2026-12-04）
   `wm_colors` 9 档（默认浅灰 + 白/黑/红/橙/黄/绿/蓝/紫），面板第 2 行轮换，
@@ -1239,7 +1242,20 @@ X11 明确不做，诚实缺席）。
   **判据**：`watermark_wbtest` 增加档位/百分比/轮换与越界；重放层加
   `TextAlpha` 一条（防 `replay` 漏臂静默丢字）；`settings_wbtest` 的往返加
   `watermark_alpha`。`moon test --target native examples/moon-shot-native`
-  210/210；`abi-symbols.sh` 295 个声明全有定义。
+  211/211；`abi-symbols.sh` 295 个声明全有定义。
+
+- [x] **水印字体选择**（`T481`，2026-12-04）
+  给 `TextAlpha` / `text_alpha` / `moonui_canvas_draw_text_alpha` 补尾参
+  `family`（0 默认 / 1 无衬线 / 2 衬线 / 3 等宽，零新 ABI——符号还是那一条，
+  只是多一参）。三端映射：mac `Helvetica Neue` / `Times New Roman` / `Menlo`，
+  Windows `Segoe UI` / `Georgia→Times New Roman` / `Consolas→Courier New`，
+  Linux `DejaVu Sans` / `DejaVu Serif` / `DejaVu Sans Mono`；取不到族就回默认，
+  粗/斜仍按 weight 位掩码叠加。面板第 6 行「字体」，`watermark_font=0..3`
+  写进设置文件，越界在绘制侧回默认。
+  **判据**：`watermark_wbtest` 增加 4 档/名字对应/下标轮换；重放层 `TextAlpha`
+  的期望串带 `f2`，证明 family 真穿到画笔；`settings_wbtest` 往返加
+  `watermark_font`。`moon test --target native examples/moon-shot-native`
+  211/211；GTK 真头零警告、`abi-symbols.sh` 295 个声明全有定义。
 
 ## 阶段 4：进阶（上游有、本轮不做）
 

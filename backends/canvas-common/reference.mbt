@@ -349,7 +349,8 @@ pub impl Painter for RefCanvas with fn text(self, text, x, y, size, bold, rgb) -
 }
 
 ///|
-/// 半透明文本（`T480`）：与 `text` 同一矩形近似，只把 alpha 交给 blend。
+/// 半透明文本（`T480`/`T481`）：与 `text` 同一矩形近似，只把 alpha 交给
+/// blend；参考器不解析字形，`family` 不影响矩形（只证明"画了、在哪、什么色"）。
 pub impl Painter for RefCanvas with fn text_alpha(
   self,
   text,
@@ -359,6 +360,7 @@ pub impl Painter for RefCanvas with fn text_alpha(
   bold,
   rgb,
   alpha,
+  _family,
 ) -> Unit raise @moonui.UiError {
   let bh = px(size)
   let bw = if bold { (size * 0.8).to_int() + 1 } else { px(size * 0.6) }

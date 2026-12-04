@@ -1054,6 +1054,43 @@ static PangoLayout *moonui_gtk_layout(const char *utf8, int len,
   return l;
 }
 
+/* T481：按字体档位建 layout。0 默认；1 无衬线 / 2 衬线 / 3 等宽。字体名交给
+ * fontconfig 匹配，缺字族会自然回退到本机近似族（截图水印是装饰，不因此
+ * 整段消失）。 */
+static PangoLayout *moonui_gtk_layout_family(const char *utf8, int len,
+                                             int font_permille, int weight,
+                                             int family) {
+  PangoLayout *l = moonui_gtk_layout(utf8, len, font_permille, weight);
+  const PangoFontDescription *d;
+  PangoFontDescription *copy;
+  const char *name = NULL;
+  if (l == NULL || family <= 0) {
+    return l;
+  }
+  if (family == 1) {
+    name = "DejaVu Sans";
+  } else if (family == 2) {
+    name = "DejaVu Serif";
+  } else if (family == 3) {
+    name = "DejaVu Sans Mono";
+  }
+  if (name == NULL) {
+    return l;
+  }
+  d = pango_layout_get_font_description(l);
+  if (d == NULL) {
+    return l;
+  }
+  copy = pango_font_description_copy(d);
+  if (copy == NULL) {
+    return l;
+  }
+  pango_font_description_set_family(copy, name);
+  pango_layout_set_font_description(l, copy);
+  pango_font_description_free(copy);
+  return l;
+}
+
 /* T414：带字距（letter-spacing）的 layout。kern_permille 是每字推进补偿
  * （千分 px，负值收紧）；用 PangoAttrLetterSpacing 把整段包一层。 */
 static PangoLayout *moonui_gtk_layout_kern(const char *utf8, int len,
@@ -1119,10 +1156,11 @@ int moonui_canvas_draw_text(moonui_ptr canvas, const char *utf8, int len, int x,
   return 0;
 }
 
-/* T480：带透明度的文本。cairo 的 source 用 rgba，alpha 直接进颜色。 */
+/* T480/T481：带透明度与字体档位的文本。cairo 的 source 用 rgba，alpha 直接
+ * 进颜色；family 选字族。 */
 int moonui_canvas_draw_text_alpha(moonui_ptr canvas, const char *utf8, int len,
                                   int x, int y, int font_permille, int weight,
-                                  int64_t rgb, int alpha) {
+                                  int64_t rgb, int alpha, int family) {
   MoonuiCanvasGtk *c = moonui_canvas_gtk_of(canvas);
   PangoLayout *l;
   if (c == NULL || c->cr == NULL || utf8 == NULL || len <= 0) {
@@ -1134,7 +1172,7 @@ int moonui_canvas_draw_text_alpha(moonui_ptr canvas, const char *utf8, int len,
   if (alpha > 255) {
     alpha = 255;
   }
-  l = moonui_gtk_layout(utf8, len, font_permille, weight);
+  l = moonui_gtk_layout_family(utf8, len, font_permille, weight, family);
   if (l == NULL) {
     return -1;
   }

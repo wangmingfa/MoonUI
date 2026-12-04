@@ -240,6 +240,7 @@ pub impl @canvas-common.Painter for CanvasPainter with fn text_alpha(
   bold,
   rgb,
   alpha,
+  family,
 ) -> Unit raise @moonui.UiError {
   canvas_draw_text_alpha(
     self.canvas,
@@ -250,6 +251,7 @@ pub impl @canvas-common.Painter for CanvasPainter with fn text_alpha(
     bold~,
     rgb~,
     alpha~,
+    family~,
   )
 }
 

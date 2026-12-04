@@ -16348,6 +16348,52 @@ static GpFont *moonui_canvas_font_of(int font_permille, int weight) {
   return font;
 }
 
+/* T481：水印字体档位。0 默认（应用族/系统字）；1 无衬线、2 衬线、3 等宽。
+ * 取不到的族回默认——截图水印的字体是装饰，不该因为缺字族整段消失。 */
+static GpFontFamily *moonui_canvas_font_family_named(int family) {
+  static GpFontFamily *cache[4];
+  static int tried[4];
+  if (family <= 0 || family > 3) {
+    return moonui_canvas_font_family();
+  }
+  if (!tried[family]) {
+    tried[family] = 1;
+    if (family == 1) {
+      cache[family] = moonui_canvas_try_family(L"Segoe UI");
+    } else if (family == 2) {
+      cache[family] = moonui_canvas_try_family(L"Georgia");
+      if (cache[family] == 0) {
+        cache[family] = moonui_canvas_try_family(L"Times New Roman");
+      }
+    } else {
+      cache[family] = moonui_canvas_try_family(L"Consolas");
+      if (cache[family] == 0) {
+        cache[family] = moonui_canvas_try_family(L"Courier New");
+      }
+    }
+    if (cache[family] == 0) {
+      cache[family] = moonui_canvas_font_family();
+    }
+  }
+  return cache[family];
+}
+
+static GpFont *moonui_canvas_font_of_family(int font_permille, int weight,
+                                            int family) {
+  GpFontFamily *fam = moonui_canvas_font_family_named(family);
+  GpFont *font = 0;
+  int style = ((weight & 2) ? MOONUI_GDIP_FONTSTYLE_BOLD : 0) |
+              ((weight & 4) ? MOONUI_GDIP_FONTSTYLE_ITALIC : 0);
+  if (fam == 0) {
+    return 0;
+  }
+  if (GdipCreateFont(fam, (REAL)((double)font_permille / 1000.0), style,
+                     MOONUI_GDIP_UNIT_PIXEL, &font) != MOONUI_GDIP_OK) {
+    return 0;
+  }
+  return font;
+}
+
 moonui_ptr moonui_canvas_create(void) {
   MoonuiCanvas *c;
   TRACE("canvas_create");
@@ -16947,10 +16993,11 @@ int moonui_canvas_draw_text(moonui_ptr canvas, const char *utf8, int len,
   return 0;
 }
 
-/* T480：带透明度的文本。GDI+ 的 brush 用 ARGB，alpha 直接进颜色。 */
+/* T480/T481：带透明度与字体档位的文本。GDI+ 的 brush 用 ARGB，alpha 直接
+ * 进颜色；family 选字族。 */
 int moonui_canvas_draw_text_alpha(moonui_ptr canvas, const char *utf8, int len,
                                   int x, int y, int font_permille, int weight,
-                                  int64_t rgb, int alpha) {
+                                  int64_t rgb, int alpha, int family) {
   MoonuiCanvas *c = moonui_canvas_of(canvas);
   GpFont *font;
   GpBrush *brush = 0;
@@ -16967,7 +17014,7 @@ int moonui_canvas_draw_text_alpha(moonui_ptr canvas, const char *utf8, int len,
   if (alpha > 255) {
     alpha = 255;
   }
-  font = moonui_canvas_font_of(font_permille, weight);
+  font = moonui_canvas_font_of_family(font_permille, weight, family);
   w = moonui_native_utf16_of(utf8, len);
   if (font == 0 || w == 0) {
     if (font != 0) {

@@ -400,6 +400,10 @@ pub fn wm_color_names() -> Array[String]
 
 pub fn wm_colors() -> Array[Int32]
 
+pub fn wm_font_names() -> Array[String]
+
+pub fn wm_fonts() -> Array[Int32]
+
 pub fn wm_gaps() -> Array[Int32]
 
 pub fn wm_next(Int32, Array[Int32]) -> Int32
@@ -754,6 +758,7 @@ pub(all) struct Watermark {
   mut text : String
   mut color : Int32
   mut alpha : Int32
+  mut font : Int32
   mut angle : Int32
   mut size : Int32
   mut gap : Int32

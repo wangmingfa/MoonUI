@@ -19,6 +19,8 @@ pub(all) struct Watermark {
   mut color : Int32
   /// 透明度 0..255（255 = 不透明）。
   mut alpha : Int32
+  /// 字体档位（`T481`）：0 默认 / 1 无衬线 / 2 衬线 / 3 等宽。
+  mut font : Int32
   /// 角度（度，顺时针为正）。
   mut angle : Int32
   /// 字号（逻辑点）。
@@ -34,6 +36,7 @@ pub fn Watermark::default() -> Watermark {
     text: "moon-shot",
     color: 0,
     alpha: 96,
+    font: 0,
     angle: 30,
     size: 24,
     gap: 200,
@@ -107,6 +110,18 @@ pub fn wm_alphas() -> Array[Int32] {
 }
 
 ///|
+/// 字体档位（`T481`）：4 档，后端映射到本机可用的族，取不到回默认。
+pub fn wm_fonts() -> Array[Int32] {
+  [0, 1, 2, 3]
+}
+
+///|
+/// 字体档位名字（面板行尾回显；顺序与 `wm_fonts` 一一对应）。
+pub fn wm_font_names() -> Array[String] {
+  ["默认", "无衬线", "衬线", "等宽"]
+}
+
+///|
 /// alpha → 面板显示的百分比（四舍五入到整数）。
 pub fn wm_alpha_percent(alpha : Int32) -> Int32 {
   let a = if alpha < 0 { 0 } else if alpha > 255 { 255 } else { alpha }
@@ -156,16 +171,16 @@ pub fn watermark_centers(
 }
 
 ///|
-/// 水印页布局：一张居中的卡，7 行 × 36pt（0 开关 / 1 颜色 / 2 透明度 /
-/// 3 角度 / 4 字号 / 5 间距 / 6 文字）。与其它面板同一条纪律：画与判共用
-/// 这一份坐标。
+/// 水印页布局：一张居中的卡，8 行 × 36pt（0 开关 / 1 颜色 / 2 透明度 /
+/// 3 角度 / 4 字号 / 5 字体 / 6 间距 / 7 文字）。与其它面板同一条纪律：
+/// 画与判共用这一份坐标。
 pub fn watermark_layout(
   vw : Double,
   vh : Double,
 ) -> Array[(Double, Double, Double, Double)] {
   let card_w = clampf(vw - 80.0, 320.0, 460.0)
   let row_h = 36.0
-  let rows = 7
+  let rows = 8
   let card_h = row_h * rows.to_double() + 16.0
   let x0 = (vw - card_w) / 2.0
   let y0 = (vh - card_h) / 2.0

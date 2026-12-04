@@ -6,6 +6,7 @@ test "T478 watermark: 默认关、浅灰、档位有默认值" {
   assert_eq(wm.text, "moon-shot")
   assert_eq(wm.color, 0)
   assert_eq(wm.alpha, 96)
+  assert_eq(wm.font, 0)
   assert_eq(wm.angle, 30)
   assert_eq(wm.size, 24)
   assert_eq(wm.gap, 200)
@@ -14,6 +15,24 @@ test "T478 watermark: 默认关、浅灰、档位有默认值" {
   wm.enabled = true
   wm.text = ""
   assert_false(wm_active(wm))
+}
+
+///|
+test "T481 watermark: 字体 4 档、名字一一对应、下标轮换" {
+  let fonts = wm_fonts()
+  let names = wm_font_names()
+  assert_eq(fonts.length(), 4)
+  assert_eq(names.length(), fonts.length())
+  // 档位值就是后端 family（0..3），名字索引一一对应。
+  let mut i = 0
+  while i < fonts.length() {
+    assert_eq(fonts[i], i)
+    i = i + 1
+  }
+  // 面板用下标轮换：0 → 1 → … → 3 → 0；越界先落回 0。
+  assert_eq(wm_next_index(0, fonts.length()), 1)
+  assert_eq(wm_next_index(3, fonts.length()), 0)
+  assert_eq(wm_next_index(9, fonts.length()), 1)
 }
 
 ///|
@@ -123,9 +142,9 @@ test "T478 watermark: 间距有下限（40），不会铺出无限点" {
 }
 
 ///|
-test "T480 watermark: 面板 7 行、行距 36、命中与页外" {
+test "T481 watermark: 面板 8 行、行距 36、命中与页外" {
   let cells = watermark_layout(1000.0, 800.0)
-  assert_eq(cells.length(), 7)
+  assert_eq(cells.length(), 8)
   let (x0, y0, w0, h0) = cells[0]
   assert_eq(h0, 36.0)
   let mut i = 1
@@ -157,7 +176,7 @@ test "T480 watermark: 面板 7 行、行距 36、命中与页外" {
 ///|
 test "T478 watermark: 窗口再小也有可点的卡（最小 320 宽）" {
   let cells = watermark_layout(360.0, 300.0)
-  assert_eq(cells.length(), 7)
+  assert_eq(cells.length(), 8)
   let (_, _, w0, _) = cells[0]
   assert_eq(w0, 320.0 - 16.0)
 }

@@ -284,16 +284,13 @@ test "重放：Rotate 落到画笔的 rotate（T478）" {
 }
 
 ///|
-/// 重放层：`TextAlpha` 落到画笔的 `text_alpha`（`T480`，半透明文字）。
-///
-/// 与 `StrokeArc` 那条同一条理由：`replay` 是唯一一处对 `DrawCmd` 做穷尽匹配
-/// 的地方，漏一条臂不会编译错，只会让半透明文字在两条后端上同时静默消失。
+/// 重放层：`TextAlpha` 落到画笔的 `text_alpha`（`T480`/`T481`，半透明 + 字体）。
 test "重放：TextAlpha 落到画笔的 text_alpha（T480）" {
   let p = @canvas-common.RecordCanvas()
   let dl = @moonui.DrawList()
-  dl.text_alpha("wm", 10.0, 20.0, size=24.0, rgb=0x9AA6B2, alpha=96)
+  dl.text_alpha("wm", 10.0, 20.0, size=24.0, rgb=0x9AA6B2, alpha=96, family=2)
   @canvas-common.replay(p, dl)
-  assert_eq(p.lines(), ["text_alpha \"wm\" 10 20 s24 regular #9aa6b2 a96"])
+  assert_eq(p.lines(), ["text_alpha \"wm\" 10 20 s24 regular #9aa6b2 a96 f2"])
 }
 
 ///|

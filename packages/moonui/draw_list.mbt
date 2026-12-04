@@ -57,12 +57,13 @@ pub(all) enum DrawCmd {
   /// `replay` 对 `DrawCmd` 是唯一一处穷尽匹配，改签名要动几十处测试/实现
   /// 匹配；加变体只多一臂，存量匹配（含 `_ =>`）不动。
   TextItalic(String, Double, Double, Double, Bool, Int32)
-  /// 带透明度的文本（`T480`）：内容, x, y（顶边）, 字号, 粗体, rgb, alpha(0..255)。
+  /// 带透明度的文本（`T480`/`T481`）：内容, x, y（顶边）, 字号, 粗体, rgb,
+  /// alpha(0..255), family(字体档位，0 = 默认)。
   ///
   /// 单开一条而不是给 `Text` 加参数：`replay` 对 `DrawCmd` 是唯一一处穷尽
-  /// 匹配，加变体只多一臂，存量匹配（含 `_ =>`）不动。透明度目前只与水印
-  /// 组合（旋转 + 半透明），不与斜体/等宽/字距叠加。
-  TextAlpha(String, Double, Double, Double, Bool, Int32, Int32)
+  /// 匹配，加变体只多一臂，存量匹配（含 `_ =>`）不动。透明度与字体目前只与
+  /// 水印组合（旋转 + 半透明 + 换字），不与斜体/等宽/字距叠加。
+  TextAlpha(String, Double, Double, Double, Bool, Int32, Int32, Int32)
   /// 等宽数字文本（`T419`）：内容, x, y（顶边）, 字号, 粗体, rgb——数字同宽
   /// （网页 `.tabular-nums`），字母与 CJK 不动。真实现把数字逐字按 "0" 的宽
   /// 摆（`@canvas-common.tabular_runs`），不靠平台的字体特性。
@@ -268,8 +269,9 @@ pub fn DrawList::text(
 }
 
 ///|
-/// 带透明度的文本（`T480`）：alpha 0..255，255 与 `text` 逐像素一致。
-/// 水印用它在旋转坐标系里画半透明文字；后端不认 alpha 的按 `text` 画。
+/// 带透明度的文本（`T480`/`T481`）：alpha 0..255，`family` 是字体档位
+/// （0 = 默认，见各后端的 `font_family` 映射）。水印用它在旋转坐标系里画
+/// 半透明、可换字的文字；后端不认 alpha/字体时按最接近的默认画。
 pub fn DrawList::text_alpha(
   self : DrawList,
   text : String,
@@ -279,8 +281,9 @@ pub fn DrawList::text_alpha(
   bold~ : Bool = false,
   rgb~ : Int32,
   alpha~ : Int32,
+  family~ : Int32 = 0,
 ) -> Unit {
-  self.cmds.push(TextAlpha(text, x, y, size, bold, rgb, alpha))
+  self.cmds.push(TextAlpha(text, x, y, size, bold, rgb, alpha, family))
 }
 
 ///|

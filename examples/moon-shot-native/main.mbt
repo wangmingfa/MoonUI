@@ -1350,6 +1350,7 @@ fn paint(dl : @moonui.DrawList, env : @moonui.PaintEnv, st : Shot) -> Unit {
         size=st.wm.size.to_double(),
         rgb=wm_color(st.wm),
         alpha=st.wm.alpha,
+        family=st.wm.font,
       )
       dl.restore()
     }
@@ -1698,7 +1699,7 @@ fn draw_pinmgr_panel(
 }
 
 ///|
-/// 水印页（`T478`/`T479`/`T480`）：开关 / 颜色 / 透明度 / 角度 / 字号 /
+/// 水印页（`T478`~`T481`）：开关 / 颜色 / 透明度 / 角度 / 字号 / 字体 /
 /// 间距 / 文字。文字行点击进入键盘输入（ASCII），Enter 或 Esc 结束；其余行
 /// 点一下换下一档。
 fn draw_watermark_panel(
@@ -1759,12 +1760,17 @@ fn draw_watermark_panel(
     rgb=ui.bar_text,
   )
   let labels : Array[String] = [
-    "开关", "颜色", "透明度", "角度", "字号", "间距", "文字",
+    "开关", "颜色", "透明度", "角度", "字号", "字体", "间距", "文字",
   ]
   let color_idx = if st.wm.color < 0 || st.wm.color >= wm_colors().length() {
     0
   } else {
     st.wm.color
+  }
+  let font_idx = if st.wm.font < 0 || st.wm.font >= wm_font_names().length() {
+    0
+  } else {
+    st.wm.font
   }
   let values : Array[String] = [
     if st.wm.enabled {
@@ -1776,6 +1782,7 @@ fn draw_watermark_panel(
     "\{wm_alpha_percent(st.wm.alpha)}%",
     "\{st.wm.angle}°",
     "\{st.wm.size} pt",
+    wm_font_names()[font_idx],
     "\{st.wm.gap} pt",
     if st.wm_typing {
       // ASCII 输入：末尾画一条竖线当光标。文字过长时只显示尾部（输入时
@@ -1796,7 +1803,7 @@ fn draw_watermark_panel(
   let mut i = 0
   while i < cells.length() {
     let (cx, cy, cw, ch) = cells[i]
-    if i == 6 && st.wm_typing {
+    if i == 7 && st.wm_typing {
       dl.fill_rect(cx, cy, cw, ch, radius=5.0, rgb=ui.accent, alpha=60)
     }
     dl.text(
@@ -5973,13 +5980,16 @@ fn main raise {
                 shot.wm.size = wm_next(shot.wm.size, wm_sizes())
                 shot.status = "水印字号：\{shot.wm.size} pt"
               } else if row == 5 {
+                shot.wm.font = wm_next_index(shot.wm.font, wm_fonts().length())
+                shot.status = "水印字体：\{wm_font_names()[shot.wm.font]}"
+              } else if row == 6 {
                 shot.wm.gap = wm_next(shot.wm.gap, wm_gaps())
                 shot.status = "水印间距：\{shot.wm.gap} pt"
               } else {
                 shot.wm_typing = true
                 shot.status = "输入水印文字（ASCII）· Enter 完成 · Esc 结束"
               }
-              if row != 6 {
+              if row != 7 {
                 shot.wm_typing = false
               }
               settings.wm = shot.wm

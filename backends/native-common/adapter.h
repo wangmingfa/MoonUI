@@ -712,12 +712,14 @@ int64_t moonui_canvas_measure_text(const char *utf8, int len,
 int moonui_canvas_draw_text(moonui_ptr canvas, const char *utf8, int len,
                             int x, int y, int font_permille, int weight,
                             int64_t rgb);
-/* T480：带透明度的文本绘制。与 `draw_text` 同一套字与度量，尾参 alpha
- * 0..255（255 与不带 alpha 的版本逐像素一致）。三端各自交给平台的文字着色：
- * Metal 顶点色 / CG 的 NSColor / GDI+ 的 ARGB / cairo 的 rgba。 */
+/* T480/T481：带透明度与字体档位的文本绘制。与 `draw_text` 同一套度量，尾参
+ * alpha 0..255（255 与不带 alpha 的版本逐像素一致）、family 0..3 字体档位
+ * （0 默认，1 无衬线，2 衬线，3 等宽；各端映射到本机可用的族，取不到回默认）。
+ * alpha 交给平台的文字着色：Metal 顶点色 / CG 的 NSColor / GDI+ 的 ARGB /
+ * cairo 的 rgba。 */
 int moonui_canvas_draw_text_alpha(moonui_ptr canvas, const char *utf8, int len,
                                   int x, int y, int font_permille, int weight,
-                                  int64_t rgb, int alpha);
+                                  int64_t rgb, int alpha, int family);
 /* T415：带字距（letter-spacing）的文本。kern_permille 是每字推进补偿
  * （千分 px，负值收紧）；kern_permille=0 与不带 kern 的版本逐位一致。
  * 画布 ABI 加尾参，既有调用方不受影响。 */

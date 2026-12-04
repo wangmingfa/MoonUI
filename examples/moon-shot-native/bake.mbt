@@ -609,6 +609,7 @@ fn draw_watermark_baked(
       px_size,
       rgb=wm_color(wm),
       alpha=wm.alpha,
+      family=wm.font,
     )
     @native-common.canvas_restore(c)
   }
