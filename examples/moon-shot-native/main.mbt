@@ -3436,6 +3436,99 @@ fn main raise {
     _ => ()
   }
   win_shot.set_content(root)
+  // 其余屏幕的压暗遮罩（`T440` 补 ④）：「开始截图」时应该一眼看到**所有**
+  // 屏幕都进了截图态，而不是只有光标那块变暗。做法是一屏一只无边框透明窗，
+  // 整块铺 `0x0B0D12 alpha=110`（与截图页"还没框选"时的整屏压暗同一档），
+  // 层级 1（浮动）压在覆盖窗（层级 2）**下面**——切屏时不用挪/显隐遮罩，
+  // 覆盖窗落到哪块，哪块的遮罩就被不透明的底图盖住。只在截图层显示；录制
+  // 时藏起来（否则录进去的画面是暗的）；`snapshot_all` 抓屏前也会先藏、
+  // 抓完再亮，免得把自家遮罩拍进缓存图。透明窗建不出来的平台（部分
+  // Windows / Linux）退化成之前的行为：不铺遮罩。层级 1 还有个副作用是
+  // `native_window_list_excluding_window` 只收 layer 0 的窗，遮罩不会被
+  // 悬停框选当成"光标下的窗口"。
+  let masks : Array[@moonui.Window[@native-common.NativeBackend]?] = Array::make(
+    displays.length(),
+    None,
+  )
+  let mut masks_on = false
+  // 只 mac 铺：Windows / Linux 的窗口枚举没有"按层级过滤"这一档，铺满整屏的
+  // 遮罩窗会被悬停框选当成"光标下的窗口"；那两端保持之前的行为（只有覆盖窗）。
+  if @native-common.native_host_platform() == 1 {
+    let mut i = 0
+    while i < displays.length() {
+      let d = displays[i]
+      let mw = maxf(1.0, d.w.to_double())
+      let mh = maxf(1.0, d.h.to_double())
+      let w = app.create_window("Moon Shot Mask", @moonui.LogicalSize(mw, mh))
+      let transparent = @native-common.native_window_set_transparent(
+        w.handle(),
+        true,
+      ) catch {
+        _ => false
+      }
+      if transparent {
+        @native-common.native_window_set_frameless(w.handle(), true) catch {
+          _ => ()
+        }
+        @native-common.native_window_set_movable(w.handle(), false) catch {
+          _ => ()
+        }
+        @native-common.native_window_set_level(w.handle(), 1) catch {
+          _ => ()
+        }
+        w.set_drag_band(0.0) catch {
+          _ => ()
+        }
+        w.set_size(@moonui.LogicalSize(mw, mh))
+        w.set_position(@moonui.LogicalPoint(d.x.to_double(), d.y.to_double()))
+        let mask_face = @moonui.Widget::custom(b, @moonui.LogicalSize(mw, mh), fn(
+          dl,
+          env,
+        ) {
+          dl.fill_rect(
+            0.0,
+            0.0,
+            env.size.width,
+            env.size.height,
+            rgb=0x0B0D12,
+            alpha=110,
+          )
+        })
+        mask_face.set_expand(true) catch {
+          _ => ()
+        }
+        let mask_root = @moonui.Widget::stack(b, [mask_face])
+        mask_root.set_expand(true) catch {
+          _ => ()
+        }
+        w.set_content(mask_root)
+        w.hide()
+        masks[i] = Some(w)
+      }
+      i = i + 1
+    }
+  }
+  // 遮罩整组显隐。`show()` 走的是 `makeKeyAndOrderFront`，会把遮罩变成 key；
+  // 所以亮完必须再 `win_shot.show()` 把键盘焦点还给覆盖窗（Enter / Esc /
+  // 文字工具的输入法都靠它）。
+  let set_masks = fn(on : Bool) -> Unit raise @moonui.UiError {
+    let changed = masks_on != on
+    masks_on = on
+    if changed {
+      println("MASKS on=\{on} n=\{masks.length()}")
+    }
+    let mut i = 0
+    while i < masks.length() {
+      match masks[i] {
+        Some(w) => if on { w.show() } else { w.hide() }
+        None => ()
+      }
+      i = i + 1
+    }
+    if on {
+      win_shot.show()
+    }
+  }
   // 录制浮条（`T464`）：一只独立的小无边框置顶窗，只在录制中显示。录制时
   // 覆盖窗是藏着的（见 `rec_start`），用户对"还在录吗"的唯一可视回答就是它。
   // 落点贴着选区外侧（`rec_hud_pos`），锁定选区录制时天然落在帧外；mac 抓屏
@@ -3544,8 +3637,18 @@ fn main raise {
   // Snow Shot「开始截图即全屏快照」）。当前屏的覆盖窗要排除（mac 独有口子；
   // Win / Linux 的调用方已经把窗藏了），其余屏上没有覆盖窗，用不排除那条。
   // `display_index < 0`（枚举缺席）退回原来的整屏抓。
-  let snapshot_all = fn() -> Bytes {
+  let snapshot_all = fn() -> Bytes raise @moonui.UiError {
+    // 抓屏前先把自家遮罩藏起来（否则遮罩会被拍进缓存图，切过去就是"暗上
+    // 加暗"）；抓完按原状恢复。刚进截图层时遮罩还没亮（`masks_on=false`），
+    // 这里就是空操作。
+    let masks_were_on = masks_on
+    if masks_were_on {
+      set_masks(false)
+    }
     if display_index < 0 {
+      if masks_were_on {
+        set_masks(true)
+      }
       return @native-common.native_screen_capture(0, 0, pw, ph)
     }
     let exclude_active = @native-common.native_host_platform() == 1
@@ -3574,6 +3677,9 @@ fn main raise {
         active = b
       }
       i = i + 1
+    }
+    if masks_were_on {
+      set_masks(true)
     }
     println(
       "SNAPSHOT_ALL n=\{displays.length()} active=\{display_index} bytes=\{active.length()}",
@@ -4416,6 +4522,9 @@ fn main raise {
       display_index >= 0
     // 保存前重抓也是"截图"（`T491`）：按截图口径设，别把录屏的档带过来。
     let _ = @native-common.native_screen_capture_cursor(settings.shot_cursor)
+    // 回落重抓也不该把自家遮罩拍进去（mac 只排除覆盖窗）；保存收尾要么回主页、
+    // 要么退出，都不需要把遮罩再亮回来。
+    set_masks(false)
     if !capture_excludes_own {
       win_shot.hide()
     }
@@ -5779,7 +5888,9 @@ fn main raise {
       // 上去。反过来的话，覆盖窗显示的那一帧里主设置窗已经在自己底图里了，
       // 但顺序无关紧要——排除集合里只有覆盖窗本身。
       if shot.mode is ShotPage {
-        win_shot.show()
+        // 遮罩先亮、覆盖窗后亮：`show()` 会抢 key，覆盖窗最后亮就把键盘焦点
+        // 收回来（`set_masks` 内部已经按这个顺序做过一次）。
+        set_masks(true)
       }
       false
     })
@@ -5830,6 +5941,7 @@ fn main raise {
     shot.mode = MainPage
     shot.status = ""
     win_shot.hide()
+    set_masks(false)
     win_main.show()
     // 回到主设置页就把 Dock 图标补回来（补修⑨：主窗口在 ↔ 图标在）。
     app.set_dock_visible(true) catch {
@@ -6283,6 +6395,9 @@ fn main raise {
         // 不动的图）。藏起来之后录的是真桌面，鼠标也能正常操作；停止入口
         // 换成托盘「停止录制」与全局热键。
         win_shot.hide()
+        // 遮罩也一起藏：录的是真桌面，留在别的屏上会被录进画面（变暗），
+        // 留在本屏则会把整段录制压暗。
+        set_masks(false)
         // 浮条贴选区外侧摆（`rec_hud_pos`）：锁定选区时它就在帧外，不会被
         // 录进去；三端都没有"排除自家窗口"的地方（只有 mac 有），靠贴外侧
         // 让录制画面保持干净。
@@ -6321,9 +6436,10 @@ fn main raise {
     // 停录切回截图口径（`T491`）：否则下一次截屏会沿用录屏那一档。
     let _ = @native-common.native_screen_capture_cursor(settings.shot_cursor)
     // 浮条收起、覆盖窗叫回来：编码进度、成片状态都在截图层上给用户看；
-    // 托盘菜单也换回「截取」。
+    // 托盘菜单也换回「截取」。遮罩跟着回来（`set_masks` 收尾会把覆盖窗
+    // 重新设为 key）。
     win_hud.hide()
-    win_shot.show()
+    set_masks(true)
     tray_refresh_slot()
     if s.frames.length() == 0 {
       shot.status = "录制结束：一帧也没抓到（授权？）"
