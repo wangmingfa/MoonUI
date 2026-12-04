@@ -285,6 +285,22 @@ X11 明确不做，诚实缺席）。
   **边界**：Windows 的 `mouse_global` 走 `GetCursorPos`（虚拟屏绝对坐标，副屏在
   左时为负）本机只做了源码级核对；Linux Wayland 的显示器枚举走 GDK4 monitors，
   本机编不了 GTK4。判据可整段复制，差的是真机环境。
+  **跟随光标切屏（2026-12-04 补）**：在 A 屏进入截图层后把鼠标移到 B，覆盖窗
+  自动迁到 B 并重抓一帧——80ms 轮询 `native_mouse_global`，用 `pick_display`
+  求光标所在屏，与当前屏不同就迁。只在没有选区 / 手势 / 录屏 / 面板与文字
+  编辑、且底图来自抓屏（`from_capture`）时迁；`MOON_SHOT_DISPLAY` 显式选屏时
+  关掉（否则取证窗口 80ms 就被迁回去）。`lw/lh/pw/ph` 改为可换，迁移刷新
+  `display_index/scale/pw/ph/disp_x/disp_y`、窗口尺寸与位置、底图与画布、
+  窗口列表与放大镜。
+  **边界**：一次拖选跨两块屏仍不支持（单屏覆盖的固有取舍：一只窗口只有一个
+  backing scale）；迁移用独立 `switching` 防重入，Windows / Linux 走"藏窗 →
+  180ms → 抓 → 亮窗"，mac 原地按显示器抓 + 排除覆盖窗。
+  **证据**：`moon check --deny-warn` + `moon test` 223/223；mac 双屏真跑：
+  `MOON_SHOT_START=capture MOON_SHOT_SMOKE_MS=5000` 启动在主屏（5120×2880，
+  `pos=(0,0)`），用 `CGWarpMouseCursorPosition` 把光标挪到副屏 `(3000,700)` 后，
+  5s 到点的 `SMOKE` 读到 `disp=1 view=2560x1440 content=2560x1440
+  pos=(2560,0)`——覆盖窗确实迁到副屏并重抓。`MOON_SHOT_DISPLAY=1` 下同一读数
+  在 1.2s 后仍是 `disp=1`，证明显式选屏时跟随已关。
 
 ## 阶段 2：标注工具
 

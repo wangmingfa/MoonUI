@@ -2756,10 +2756,12 @@ fn main raise {
       ph = sh
     }
   }
-  let pw = maxi(1, pw)
-  let ph = maxi(1, ph)
-  let lw = pw.to_double() / scale
-  let lh = ph.to_double() / scale
+  let mut pw = maxi(1, pw)
+  let mut ph = maxi(1, ph)
+  // 可换：跟随光标切屏（`T440` 补）会把整块覆盖窗迁到另一块屏，逻辑尺寸
+  // 与物理尺寸一起换（见后面的 `switch_display_to`）。
+  let mut lw = pw.to_double() / scale
+  let mut lh = ph.to_double() / scale
   // 一张图两个身份：显示底图与"没选框时原样落盘"的整屏图现在是同一块像素
   // （窗口盖住的就是整屏）。`png_full` 留名是给落盘那条分支一个明确的读数。
   let mut png = if display_index >= 0 {
@@ -8255,6 +8257,159 @@ fn main raise {
                 _ => ()
               }
             }
+          }
+        None => ()
+      }
+    }
+    true
+  })
+  // 跟随光标切屏（`T440` 补）：在 A 屏开始截图后把鼠标移到 B，覆盖窗自动
+  // 迁到 B 并重抓一帧，用户不必退出重进。这是"单屏覆盖"取舍下的补丁——
+  // **一次拖选跨两块屏仍不支持**（一只窗口只有一个 backing scale，见 `T440`
+  // 段注）：手势进行中不迁，空闲且光标落到另一块屏时才迁。
+  //
+  // 条件刻意收得紧，任何一条不满足都保持不动：
+  // - `follow_cursor`：`MOON_SHOT_DISPLAY` 显式选屏时关掉。取证开关把窗口
+  //   钉在副屏上，真光标却在主屏——不关的话 80ms 后就被迁回来，读数全丢。
+  // - 没有选区 / 没有手势 / 没在录屏 / 没有面板与文字编辑：这些状态下换屏
+  //   会把正在进行的操作落到另一套坐标上。
+  // - `from_capture`：`⌘O` 打开的图是在编辑既有图片，换屏等于把它换成桌面。
+  let follow_cursor = @env.get_env_var("MOON_SHOT_DISPLAY") is None
+  let switch_ticker = @moonui.Ticker()
+  let mut switching = false
+  // 把新抓的一帧收进会话。与 `recapture` 收敛到同一组字段，另外清掉旧屏上
+  // 的选区/过渡——它们按旧屏口径算出来，留着会画在错误的位置。
+  let apply_switched_capture = fn(bytes : Bytes) -> Unit raise @moonui.UiError {
+    shot.scale = scale
+    if bytes.length() == 0 {
+      shot.status = "切换显示器后重抓失败（仍是旧图）"
+    } else {
+      shot.image = bytes
+      shot.full = bytes
+      shot.from_capture = true
+      shot.img = decode_png(bytes)
+      shot.iw = if bytes.length() >= 24 { be32(bytes, 16) } else { 0 }
+      shot.ih = if bytes.length() >= 24 { be32(bytes, 20) } else { 0 }
+      // 底图控件也得换，否则画布停在旧屏那张（与 `recapture` 同一个坑）。
+      bg.set_image_bytes(bytes) catch {
+        _ => ()
+      }
+      shot.status = ""
+    }
+    shot.has_region = false
+    shot.auto = false
+    shot.anim = None
+    shot.drag = Drag::Idle
+    shot.rect = Rect::new(0.0, 0.0, 0.0, 0.0)
+    shot.sel = []
+    shot.sel_bases = []
+    shot.sel_preview = Rect::new(0.0, 0.0, 0.0, 0.0)
+    shot.pending = None
+    shot.pen_pts = []
+    shot.hover_ms = 0
+    // 窗口列表按新屏的原点与 scale 重算（`relocate_window_list`）；放大镜
+    // 的取样源与落点也换到新底图。光标按新屏本地坐标重填，否则迁移后的
+    // 第一帧放大镜会停在旧位置或干脆不画。
+    refresh_windows() catch {
+      _ => ()
+    }
+    match @native-common.native_mouse_global() {
+      Some((cx, cy)) => {
+        let lx = cx.to_double() - disp_x
+        let ly = cy.to_double() - disp_y
+        shot.cursor = if lx >= 0.0 && lx <= lw && ly >= 0.0 && ly <= lh {
+          Some((lx, ly))
+        } else {
+          None
+        }
+      }
+      None => shot.cursor = None
+    }
+    loupe_bolt()
+    face.repaint()
+  }
+  let switch_display_to = fn(idx : Int32) -> Unit raise @moonui.UiError {
+    if switching || idx < 0 || idx >= displays.length() || idx == display_index {
+      return
+    }
+    switching = true
+    let d = displays[idx]
+    // 先换全局口径（抓屏尺寸/坐标都按它），再挪窗口。`scale_pm` 异常时退回
+    // 系统 DPI，与启动选屏同一条纪律。
+    display_index = idx
+    scale = if d.scale_pm > 0 {
+      d.scale_pm.to_double() / 1000.0
+    } else {
+      sys_scale
+    }
+    pw = maxi(1, display_px_wide(d))
+    ph = maxi(1, display_px_high(d))
+    disp_x = d.x.to_double()
+    disp_y = d.y.to_double()
+    lw = pw.to_double() / scale
+    lh = ph.to_double() / scale
+    win_shot.set_size(@moonui.LogicalSize(lw, lh))
+    win_shot.set_position(@moonui.LogicalPoint(disp_x, disp_y))
+    // mac：按显示器抓屏可以只排掉覆盖窗、原地抓；Windows / Linux 没有排除
+    // 档，要先把覆盖窗藏起来、等 compositor 撤掉再抓（与 `recapture` 同一
+    // 条纪律，节拍也用独立的 Ticker）。
+    if @native-common.native_host_platform() == 1 {
+      let bytes = @native-common.native_screen_capture_display_excluding_window(
+        idx,
+        0,
+        0,
+        pw,
+        ph,
+        win_shot.handle(),
+      ) catch {
+        _ => b""
+      }
+      apply_switched_capture(bytes)
+      switching = false
+    } else {
+      win_shot.hide()
+      let start = @native-common.native_time_ms()
+      let _ = app.post_animation(switch_ticker, 60, fn(
+        _f,
+      ) -> Bool raise @moonui.UiError {
+        if @native-common.native_time_ms() - start < 180 {
+          return true
+        }
+        let bytes = @native-common.native_screen_capture_display(
+          idx, 0, 0, pw, ph,
+        )
+        win_shot.show()
+        apply_switched_capture(bytes)
+        switching = false
+        false
+      })
+    }
+  }
+  let screen_ticker = @moonui.Ticker()
+  let _ = app.post_animation(screen_ticker, 80, fn(
+    _first,
+  ) -> Bool raise @moonui.UiError {
+    if follow_cursor &&
+      shot.mode is ShotPage &&
+      !switching &&
+      !recapturing &&
+      !shot.has_region &&
+      shot.drag is Drag::Idle &&
+      shot.rec is None &&
+      shot.from_capture &&
+      shot.image.length() > 0 &&
+      !shot.settings_open &&
+      !shot.recent_open &&
+      !shot.pinmgr_open &&
+      !shot.split.open &&
+      !shot.keys_open &&
+      !shot.wm_open &&
+      !shot.fonts_open {
+      match @native-common.native_mouse_global() {
+        Some((cx, cy)) =>
+          match pick_display(displays, Some((cx, cy))) {
+            Some(idx) => if idx != display_index { switch_display_to(idx) }
+            None => ()
           }
         None => ()
       }
