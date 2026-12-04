@@ -1,0 +1,17 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "wangmingfa/MoonUI/examples/tachometer-native"
+
+// Values
+
+// Errors
+
+// Types and methods
+type Engine
+
+type Gauge
+
+type Pedal
+
+// Type aliases
+
+// Traits

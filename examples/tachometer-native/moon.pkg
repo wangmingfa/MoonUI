@@ -1,0 +1,20 @@
+import {
+  "wangmingfa/MoonUI/packages/moonui",
+  "wangmingfa/MoonUI/packages/moonui-app",
+  "wangmingfa/MoonUI/backends/native-common",
+  "moonbitlang/core/math",
+  "moonbitlang/core/buffer",
+}
+
+pkgtype(kind: "executable")
+
+// 自绘能力验证示例（跑车油门仪表盘）：整窗一块 Widget::custom 自绘面，
+// 刻度 / 红区 / 指针旋转 / 数字全是 DrawList 命令，不碰任何框架代码。
+// 走 @moonui-app 前台门拿 NativeBackend，三端同一份代码；@native-common
+// 取单调时钟做帧间隔，并借用音频 ABI 播运行时合成的引擎轰鸣。
+// 带 -native 后缀，CI 的 core/wasm 清单自动排除。
+// `moon` 命令须在仓库根跑（链接参数按 cwd 展开）。
+
+options(
+  targets: { "main.mbt": [ "native" ] },
+)
