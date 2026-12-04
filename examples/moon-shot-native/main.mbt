@@ -8279,6 +8279,18 @@ fn main raise {
   let follow_cursor = @env.get_env_var("MOON_SHOT_DISPLAY") is None
   let switch_ticker = @moonui.Ticker()
   let mut switching = false
+  // 放大镜画布的延迟解码（切屏提速）：解码一整帧是这次切换里仅次于系统抓屏的
+  // 大头（实测 5120×2880 约 170–200ms，2560×1440 约 40–80ms）。它只服务放大
+  // 镜取色，选框跟随完全不需要，所以先把它挪出同步链，等光标停稳再解——别在
+  // 用户正拖着框的时候冻主线程。
+  // 每次切换换一个代号：期间又切屏就把旧请求作废，避免把旧屏的画布装回来。
+  let mut decode_gen = 0
+  let mut decode_bytes : Bytes = b""
+  // 光标静止检测（延迟解码用）：位置与上次比较，`<= 2` 点算没动（手抖）。
+  let mut last_mx = 0
+  let mut last_my = 0
+  let mut last_mouse_seen = false
+  let mut still_ms = 0
   // 把新抓的一帧收进会话。与 `recapture` 收敛到同一组字段，另外清掉旧屏上
   // 的选区/过渡——它们按旧屏口径算出来，留着会画在错误的位置。
   let apply_switched_capture = fn(bytes : Bytes) -> Unit raise @moonui.UiError {
@@ -8289,13 +8301,19 @@ fn main raise {
       shot.image = bytes
       shot.full = bytes
       shot.from_capture = true
-      shot.img = decode_png(bytes)
       shot.iw = if bytes.length() >= 24 { be32(bytes, 16) } else { 0 }
       shot.ih = if bytes.length() >= 24 { be32(bytes, 20) } else { 0 }
       // 底图控件也得换，否则画布停在旧屏那张（与 `recapture` 同一个坑）。
       bg.set_image_bytes(bytes) catch {
         _ => ()
       }
+      // 放大镜画布延迟解码（见上面变量段注）。这一段窗口里 `shot.img` 是
+      // None，放大镜不画，但选框/暗化/标注都正常；复位静止计时，让解码
+      // 至少等光标停稳 140ms 再动手。
+      shot.img = None
+      decode_gen = decode_gen + 1
+      decode_bytes = bytes
+      still_ms = @native-common.native_time_ms()
       shot.status = ""
     }
     shot.has_region = false
@@ -8371,20 +8389,18 @@ fn main raise {
         "DISPLAY_SWITCH idx=\{display_index} view=\{lw.to_int()}x\{lh.to_int()} pos=\{disp_x.to_int()},\{disp_y.to_int()} img=\{shot.iw}x\{shot.ih} bytes=\{bytes.length()} cap_ms=\{cap_ms} apply_ms=\{t2 - t1} total_ms=\{t2 - t0}",
       )
     }
-    // mac：按显示器抓屏可以只排掉覆盖窗、原地抓；Windows / Linux 没有排除
-    // 档，要先把覆盖窗藏起来、等 compositor 撤掉再抓（与 `recapture` 同一
-    // 条纪律，节拍也用独立的 Ticker）。
+    // mac：按显示器抓屏。
+    //
+    // 这里用**不排除窗口**的那条口子（`native_screen_capture_display`）而不是
+    // `..._excluding_window`：抓屏发生在挪窗**之前**，覆盖窗还压在旧屏上，
+    // 目标屏上没有它；排除档只是多拼一份窗口过滤器。主设置窗与贴图窗本来就
+    // 该留在画面里（`T470`），不排除正合适。Windows / Linux 没有排除档，要
+    // 先把覆盖窗藏起来、等 compositor 撤掉再抓（与 `recapture` 同一纪律，
+    // 节拍也用独立的 Ticker）。
     if @native-common.native_host_platform() == 1 {
-      let bytes = @native-common.native_screen_capture_display_excluding_window(
-        idx,
-        0,
-        0,
-        next_pw,
-        next_ph,
-        win_shot.handle(),
-      ) catch {
-        _ => b""
-      }
+      let bytes = @native-common.native_screen_capture_display(
+        idx, 0, 0, next_pw, next_ph,
+      )
       finish(bytes, @native-common.native_time_ms() - t0)
     } else {
       win_shot.hide()
@@ -8406,15 +8422,44 @@ fn main raise {
     }
   }
   let screen_ticker = @moonui.Ticker()
-  // 边界防抖：光标要在另一块屏上**待满** `pending_need_ms` 才搬窗。同步抓屏
-  // 实测 ~230ms（`DISPLAY_SWITCH cap_ms`），没有这一条的话用户在屏幕接缝上
-  // 来回挪几下，每跨一次都冻结主线程一次，手感就是"一碰就卡"。
-  let mut pending_idx = -1
-  let mut pending_ms = 0
-  let pending_need_ms = 80
+  // 切屏防抖靠**光标深度**而不是停留计时：`pick_display_inside` 在屏幕接缝
+  // 两侧各留 24 点死区，光标在死区里保持当前屏，真正探进另一块屏才切。这样
+  // 正常跨屏几乎无额外延迟，又不会因为接缝上的一像素抖动反复触发同步抓屏
+  // （实测一次 ~120–280ms，来回抖就是"一碰一卡"）。
+  let switch_margin = 24
   let _ = app.post_animation(screen_ticker, 33, fn(
     _first,
   ) -> Bool raise @moonui.UiError {
+    let now = @native-common.native_time_ms()
+    let mouse = @native-common.native_mouse_global()
+    // 光标静止跟踪：位移 ≤2 点算没动（手抖不重置计时）。静止多久用
+    // `still_ms` 记，供延迟解码挑一个"用户没在拖"的时机。
+    match mouse {
+      Some((mx, my)) =>
+        if !last_mouse_seen ||
+          absf(mx.to_double() - last_mx.to_double()) +
+          absf(my.to_double() - last_my.to_double()) >
+          2.0 {
+          last_mx = mx
+          last_my = my
+          last_mouse_seen = true
+          still_ms = now
+        }
+      None => ()
+    }
+    // 延迟的放大镜画布（见 `decode_gen` 段注）：切完屏先让选框跟手，等光标
+    // 停稳 140ms（或已经落了选区、不再拖）再把那一帧解出来。离开截图层就
+    // 作废，别在主页面解一张屏图。
+    if decode_gen > 0 {
+      if !(shot.mode is ShotPage) {
+        decode_gen = 0
+      } else if shot.has_region || now - still_ms >= 140 {
+        decode_gen = 0
+        shot.img = decode_png(decode_bytes)
+        loupe_bolt()
+        face.repaint()
+      }
+    }
     let ready = follow_cursor &&
       shot.mode is ShotPage &&
       !switching &&
@@ -8437,29 +8482,15 @@ fn main raise {
       !shot.keys_open &&
       !shot.wm_open &&
       !shot.fonts_open
-    if !ready {
-      pending_idx = -1
-      return true
-    }
-    match @native-common.native_mouse_global() {
-      Some((cx, cy)) =>
-        match pick_display(displays, Some((cx, cy))) {
-          Some(idx) =>
-            if idx == display_index {
-              pending_idx = -1
-            } else {
-              let now = @native-common.native_time_ms()
-              if pending_idx != idx {
-                pending_idx = idx
-                pending_ms = now
-              } else if now - pending_ms >= pending_need_ms {
-                pending_idx = -1
-                switch_display_to(idx)
-              }
-            }
-          None => pending_idx = -1
-        }
-      None => pending_idx = -1
+    if ready {
+      match mouse {
+        Some((cx, cy)) =>
+          match pick_display_inside(displays, (cx, cy), switch_margin) {
+            Some(idx) => if idx != display_index { switch_display_to(idx) }
+            None => ()
+          }
+        None => ()
+      }
     }
     true
   })

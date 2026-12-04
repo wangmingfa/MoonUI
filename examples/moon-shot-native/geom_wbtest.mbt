@@ -654,6 +654,43 @@ test "pick_display 光标优先，其次主屏" {
 }
 
 ///|
+/// `pick_display_inside`（切屏防抖）：接缝两侧各 `margin` 宽的死区返回 None，
+/// 真正探进去才给下标；屏比两边留白还小时不加边。
+test "pick_display_inside 接缝死区" {
+  let mons = @native-common.native_display_list_from_bytes(
+    pack_display_list([
+      (0, 0, 1920, 1080, 1000, 1),
+      (1920, 0, 2560, 1440, 2000, 0),
+    ]),
+  )
+  // 主屏深处、副屏深处：各给各的。
+  match pick_display_inside(mons, (400, 400), 24) {
+    Some(i) => assert_eq(i, 0)
+    None => fail("主屏深处应命中 0")
+  }
+  match pick_display_inside(mons, (3000, 700), 24) {
+    Some(i) => assert_eq(i, 1)
+    None => fail("副屏深处应命中 1")
+  }
+  // 接缝两侧的死区（1920±24）都不给答案——保持当前屏。
+  assert_true(pick_display_inside(mons, (1910, 400), 24) is None)
+  assert_true(pick_display_inside(mons, (1930, 400), 24) is None)
+  // 刚探进副屏 24 点就给。
+  match pick_display_inside(mons, (1944, 400), 24) {
+    Some(i) => assert_eq(i, 1)
+    None => fail("探进副屏 24 点应命中 1")
+  }
+  // 比 2×margin 还小的屏不加边：50×50 的小屏中心仍然命中。
+  let tiny = @native-common.native_display_list_from_bytes(
+    pack_display_list([(0, 0, 50, 50, 1000, 1)]),
+  )
+  match pick_display_inside(tiny, (25, 25), 24) {
+    Some(i) => assert_eq(i, 0)
+    None => fail("小屏不该被留白吃光")
+  }
+}
+
+///|
 /// 显示器物理像素尺寸 = 逻辑点 × scale_pm/1000（四舍五入）。
 test "display_px_wide/high 按 scale_pm 换算" {
   let mons = @native-common.native_display_list_from_bytes(

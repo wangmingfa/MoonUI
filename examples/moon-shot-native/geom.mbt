@@ -570,6 +570,39 @@ pub fn pick_display(
 }
 
 ///|
+/// 光标落在哪块屏的**收缩矩形**里（`T440` 补：切屏防抖）。
+///
+/// 与 `pick_display` 同一套逻辑点、半开区间，只是每块屏的四边各让 `margin`：
+/// 屏幕接缝两侧各有一条 `margin` 宽的死区，光标在死区里返回 `None`（调用方
+/// 保持当前屏），必须真正探进另一块屏 `margin` 才算切过去。
+///
+/// 为什么不用"停留 N 毫秒"：停留是**固定**延迟（每次跨屏都白等），而按光标
+/// 深度判只需要多挪 `margin` 点——正常跨屏几乎无感，接缝上的一像素抖动却
+/// 正好被挡掉。屏比 `2 × margin` 还小时不加边（否则整块屏都是死区）。
+pub fn pick_display_inside(
+  displays : Array[@native-common.DisplayInfo],
+  cursor : (Int32, Int32),
+  margin : Int32,
+) -> Int32? {
+  let (cx, cy) = cursor
+  let mut i = 0
+  while i < displays.length() {
+    let d = displays[i]
+    if d.w > 0 && d.h > 0 {
+      let m = if d.w > margin * 2 && d.h > margin * 2 { margin } else { 0 }
+      if cx >= d.x + m &&
+        cx < d.x + d.w - m &&
+        cy >= d.y + m &&
+        cy < d.y + d.h - m {
+        return Some(i)
+      }
+    }
+    i = i + 1
+  }
+  None
+}
+
+///|
 /// 显示器宽（物理像素）= 逻辑点 × scale_pm / 1000。四舍五入，避免 1.25x 这类
 /// 非整数倍缩放截断少一格。
 pub fn display_px_wide(d : @native-common.DisplayInfo) -> Int32 {
