@@ -2480,13 +2480,74 @@ fn configured_save_dir() -> String {
 }
 
 ///|
+/// XDG 桌面目录（Linux）：读 `~/.config/user-dirs.dirs` 里的
+/// `XDG_DESKTOP_DIR`，按 `$HOME` 展开成绝对路径。Fedora 中文环境桌面是
+/// `~/桌面`，写死 `~/Desktop` 会让保存静默失败（目录不存在）。读不到 /
+/// 解析不出返回 None，调用方退回 `~/Desktop`。
+fn xdg_desktop_dir(home : String) -> String? {
+  if @env.get_env_var("USERPROFILE") is Some(_) &&
+    @env.get_env_var("HOME") is None {
+    return None // Windows：无 XDG 这套，保持 ~/Desktop
+  }
+  let text = @moonui.Fs::read_text(home + "/.config/user-dirs.dirs") catch {
+    _ => None
+  }
+  let text = match text {
+    Some(t) => t
+    None => return None
+  }
+  for raw in text.split("\n") {
+    let line = raw.trim().to_owned()
+    if line.has_prefix("#") || !line.contains("XDG_DESKTOP_DIR") {
+      continue
+    }
+    // 值形如 "…/桌面"（带引号）或 $HOME/桌面；取 = 后那一段。
+    let parts = line.split("=").collect()
+    if parts.length() < 2 {
+      continue
+    }
+    let v = parts[parts.length() - 1].trim().to_owned()
+    let v = if v.has_prefix("\"") || v.has_prefix("'") {
+      v[1:].to_owned()
+    } else {
+      v
+    }
+    let v = if v.has_suffix("\"") || v.has_suffix("'") {
+      v[:v.length() - 1].to_owned()
+    } else {
+      v
+    }
+    if v.length() == 0 {
+      continue
+    }
+    let expanded = if v.has_prefix("$HOME/") {
+      // "$HOME/" 是 6 个字符，[6:] 已把斜杠切掉，要自己补回分隔符。
+      home + path_sep() + v[6:].to_owned()
+    } else if v == "$HOME" {
+      home
+    } else if v.has_prefix("/") {
+      v
+    } else {
+      ""
+    }
+    if expanded.length() > 0 {
+      return Some(expanded)
+    }
+  }
+  None
+}
+
+///|
 fn default_save_dir() -> String {
   let home = home_dir()
   if home.length() == 0 {
     return @moonui.Fs::temp_dir()
   }
   let sep = path_sep()
-  home + sep + "Desktop"
+  match xdg_desktop_dir(home) {
+    Some(d) => d
+    None => home + sep + "Desktop"
+  }
 }
 
 ///|
