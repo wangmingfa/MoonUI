@@ -97,7 +97,9 @@ pub fn downscale_rgba2x(rgba : Bytes, w : Int32, h : Int32) -> Bytes {
   }
   let ow = (w + 1) / 2
   let oh = (h + 1) / 2
-  let out : Array[Byte] = []
+  // 预分配 + 下标写：原来逐字节 `push` 要一路扩容并做边界检查，全屏一帧
+  // 一千多万次 push 是录屏编码里最重的一段。固定长度后每次只做一次检查。
+  let out : Array[Byte] = Array::make(ow * oh * 4, 0)
   let mut oy = 0
   while oy < oh {
     let sy0 = oy * 2
@@ -110,13 +112,14 @@ pub fn downscale_rgba2x(rgba : Bytes, w : Int32, h : Int32) -> Bytes {
       let b = (sy0 * w + sx1) * 4
       let c = (sy1 * w + sx0) * 4
       let d = (sy1 * w + sx1) * 4
+      let at = (oy * ow + ox) * 4
       let mut k = 0
       while k < 4 {
         let sum = rgba[a + k].to_int() +
           rgba[b + k].to_int() +
           rgba[c + k].to_int() +
           rgba[d + k].to_int()
-        out.push((sum / 4).to_byte())
+        out[at + k] = (sum / 4).to_byte()
         k = k + 1
       }
       ox = ox + 1
@@ -127,20 +130,77 @@ pub fn downscale_rgba2x(rgba : Bytes, w : Int32, h : Int32) -> Bytes {
 }
 
 ///|
+/// 解码 PNG 时直接按 `1/ds` 原生缩放，再按输出坐标裁出 `(x, y)` 起 `ow×oh`。
+///
+/// 比"整帧解成 RGBA → 纯 MoonBit 裁剪 → 纯 MoonBit 降采样"少回读 3/4 的
+/// 像素；`ds > 1`（Retina 整屏）时编码单帧的主要开销就从这条路上消失了。
+/// 缩放交给平台画布（CG / GDI+ / cairo），本函数只做一块矩形回读。
+pub fn frame_rgba_scaled(
+  png : Bytes,
+  ds : Int32,
+  x : Int32,
+  y : Int32,
+  ow : Int32,
+  oh : Int32,
+) -> Bytes {
+  let fw = png_w(png)
+  let fh = png_h(png)
+  if fw <= 0 || fh <= 0 || ds <= 0 || ow <= 0 || oh <= 0 {
+    return b""
+  }
+  let sw = (fw + ds - 1) / ds
+  let sh = (fh + ds - 1) / ds
+  if ow > sw || oh > sh {
+    return b""
+  }
+  let mut sx = x / ds
+  let mut sy = y / ds
+  if sx < 0 {
+    sx = 0
+  }
+  if sy < 0 {
+    sy = 0
+  }
+  if sx > sw - ow {
+    sx = sw - ow
+  }
+  if sy > sh - oh {
+    sy = sh - oh
+  }
+  let c = @native-common.canvas_create() catch { _ => return b"" }
+  @native-common.canvas_begin_frame(c, sw, sh) catch {
+    _ => {
+      @native-common.canvas_destroy(c) catch {
+        _ => ()
+      }
+      return b""
+    }
+  }
+  let mut drawn = true
+  @native-common.canvas_draw_image_upright(c, png, 0, 0, sw, sh) catch {
+    _ => drawn = false
+  }
+  @native-common.canvas_end_frame(c) catch {
+    _ => ()
+  }
+  let rgba = if drawn {
+    @native-common.canvas_read_region(c, sx, sy, ow, oh, 1)
+  } else {
+    b""
+  }
+  @native-common.canvas_destroy(c) catch {
+    _ => ()
+  }
+  rgba
+}
+
+///|
 /// 逐字节相等。录屏去重靠它判断"这一拍画面与上一帧完全相同"（静态画面
 /// 不重复编码，省体积也省编码时间）。
 pub fn rgba_equal(a : Bytes, b : Bytes) -> Bool {
-  if a.length() != b.length() {
-    return false
-  }
-  let mut i = 0
-  while i < a.length() {
-    if a[i] != b[i] {
-      return false
-    }
-    i = i + 1
-  }
-  true
+  // `Bytes` 的 Eq 是内建整块比较（编译到 memcmp 一类），比 MoonBit 里
+  // 逐字节循环快一个量级——录屏每帧都要拿一整屏和上一帧比。
+  a == b
 }
 
 ///|

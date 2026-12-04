@@ -120,6 +120,8 @@ pub fn font_picker_hit(FontPickerLayout, Double, Double, Int32) -> FontHit
 
 pub fn font_picker_layout(Double, Double) -> FontPickerLayout
 
+pub fn frame_rgba_scaled(Bytes, Int32, Int32, Int32, Int32, Int32) -> Bytes
+
 pub fn gif_encode(Int32, Int32, Array[Bytes], Int32) -> Bytes
 
 pub fn gif_frame_count(Bytes) -> Int32

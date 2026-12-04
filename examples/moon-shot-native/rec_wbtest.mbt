@@ -113,3 +113,30 @@ test "T464 rec: 计时文案与会话默认值" {
   // 帧间隔换算成 GIF 延时（百分之一秒）与无人值守那条同口径。
   assert_eq(s.interval / 10, 25)
 }
+
+///|
+test "T484 rec: 解码即缩放（frame_rgba_scaled）尺寸与边界" {
+  // 4×4 纯红：缩放后仍是同色，避免依赖具体平台的插值核。
+  let rgba : Array[Byte] = []
+  let mut i = 0
+  while i < 4 * 4 {
+    rgba.push(255)
+    rgba.push(0)
+    rgba.push(0)
+    rgba.push(255)
+    i = i + 1
+  }
+  let png = apng_rgba_png(4, 4, Bytes::from_array(rgba))
+  let half = frame_rgba_scaled(png, 2, 0, 0, 2, 2)
+  assert_eq(half.length(), 2 * 2 * 4)
+  assert_eq(half[0], 255)
+  assert_eq(half[1], 0)
+  assert_eq(half[3], 255)
+  // 裁右下角 1×1，尺寸正确。
+  assert_eq(frame_rgba_scaled(png, 2, 1, 1, 1, 1).length(), 4)
+  // 要的比缩放后的帧还大 → 空包（不越界读）。
+  assert_eq(frame_rgba_scaled(png, 2, 0, 0, 3, 2).length(), 0)
+  // 坏输入：空 PNG / 非正缩放比。
+  assert_eq(frame_rgba_scaled(b"", 2, 0, 0, 1, 1).length(), 0)
+  assert_eq(frame_rgba_scaled(png, 0, 0, 0, 1, 1).length(), 0)
+}

@@ -5728,70 +5728,94 @@ fn main raise {
       }
       None => ()
     }
-    // 第二段：停止后的编码。每拍只解码 + 裁剪一帧（mp4 格式再顺带做该帧的
-    // JPEG 压缩），单次阻塞控制在一帧的量级，状态栏的进度能真的画出来
-    // （`rec_enc` 置 None 才落编码那一步）。
+    // 第二段：停止后的编码。一拍里按 ~20ms 预算尽量多推几帧（单帧本来就
+    // 慢时仍是一拍一帧），状态栏的进度照常画；`rec_enc` 置 None 才落封装
+    // 那一步。
     match rec_enc {
       Some(s) => {
-        if s.frames.length() > 0 {
+        // 一拍内按 ~20ms 预算尽量多推进几帧：单帧本来就慢时仍是一拍一帧，
+        // 界面照常刷新；单帧变快之后也不会把总时长拖成「帧数 × 50ms」。
+        let t0 = @native-common.native_time_ms()
+        while s.frames.length() > 0 && @native-common.native_time_ms() - t0 < 20 {
           let f = s.frames[s.frames.length() - 1]
           let _ = s.frames.pop()
-          let r = gif_frame_rgba(f)
-          if r.length() == enc_w * enc_h * 4 {
-            let c = crop_rgba(r, enc_w, enc_h, enc_x, enc_y, enc_cw, enc_ch)
-            if c.length() == enc_cw * enc_ch * 4 {
-              enc_done = enc_done + 1
-              if shot.rec_format == "gif" {
-                enc_rgba.push(c)
-              } else if enc_done > 1 && rgba_equal(c, enc_last) {
-                // 与上一拍完全相同：延长上一帧时长即可，不重复编码。
-                let last = enc_durs.length() - 1
-                if last >= 0 {
-                  enc_durs[last] = enc_durs[last] + enc_delay * 10
-                }
-                enc_pts = enc_pts + enc_delay * 10
+          // 解码时就按 1/enc_ds 原生缩放、按输出坐标裁：Retina 整屏省掉
+          // 全尺寸 RGBA 回读与纯 MoonBit 降采样；ds=1 时走原样裁剪。
+          let decoded = if enc_ds > 1 {
+            let scaled = frame_rgba_scaled(
+              f, enc_ds, enc_x, enc_y, enc_ow, enc_oh,
+            )
+            if scaled.length() == enc_ow * enc_oh * 4 {
+              scaled
+            } else {
+              // 原生重采样失败（平台缺席/解码异常）时退回整帧路径：解码 →
+              // 裁剪 → 纯 MoonBit 降采样，保证任何后端都能出片。
+              let r = gif_frame_rgba(f)
+              if r.length() == enc_w * enc_h * 4 {
+                let c0 = crop_rgba(
+                  r, enc_w, enc_h, enc_x, enc_y, enc_cw, enc_ch,
+                )
+                downscale_rgba2x(c0, enc_cw, enc_ch)
               } else {
-                // MP4：macOS 走 VideoToolbox H.264，其余落回 MJPEG；GIF 在
-                // 上一支攒紧打包 RGBA。降采样只做一次，两条编码路径共用。
-                let d = if enc_ds > 1 {
-                  downscale_rgba2x(c, enc_cw, enc_ch)
-                } else {
-                  c
-                }
-                if enc_vt != 0 {
-                  let dw = (enc_cw + enc_ds - 1) / enc_ds
-                  let dh = (enc_ch + enc_ds - 1) / enc_ds
-                  // H.264 要偶数宽高：落盘尺寸取偶后，右/下各裁掉至多一列。
-                  let frame = if dw != enc_ow || dh != enc_oh {
-                    crop_rgba(d, dw, dh, 0, 0, enc_ow, enc_oh)
-                  } else {
-                    d
-                  }
-                  let packet = @native-common.native_vt_encode(
-                    enc_vt, frame, enc_pts,
-                  )
-                  if packet.length() > 0 {
-                    enc_rgba.push(packet)
-                    enc_keys.push(
-                      @native-common.native_vt_last_key(enc_vt) != 0,
-                    )
-                  }
-                  // 无论这一拍有没有样本都记一拍时长：Windows 的 MFT 会攒帧，
-                  // 迟到的样本在末尾 flush 里补；真丢帧由末尾对齐并进上一帧。
-                  enc_durs.push(enc_delay * 10)
-                  enc_last = c
-                } else {
-                  let payload = jpeg_encode_rgba(enc_ow, enc_oh, d)
-                  if payload.length() > 0 {
-                    enc_rgba.push(payload)
-                    enc_durs.push(enc_delay * 10)
-                    enc_last = c
-                  }
-                }
-                enc_pts = enc_pts + enc_delay * 10
+                b""
               }
             }
+          } else {
+            let r = gif_frame_rgba(f)
+            if r.length() == enc_w * enc_h * 4 {
+              crop_rgba(r, enc_w, enc_h, enc_x, enc_y, enc_cw, enc_ch)
+            } else {
+              b""
+            }
           }
+          // 缩放后的自然尺寸；H.264 要求偶数，可能还要再裁掉一列/行。
+          let ow0 = (enc_cw + enc_ds - 1) / enc_ds
+          let oh0 = (enc_ch + enc_ds - 1) / enc_ds
+          let c = if decoded.length() == enc_ow * enc_oh * 4 {
+            decoded
+          } else if decoded.length() == ow0 * oh0 * 4 &&
+            (ow0 != enc_ow || oh0 != enc_oh) {
+            crop_rgba(decoded, ow0, oh0, 0, 0, enc_ow, enc_oh)
+          } else {
+            b""
+          }
+          if c.length() == enc_ow * enc_oh * 4 {
+            enc_done = enc_done + 1
+            if shot.rec_format == "gif" {
+              enc_rgba.push(c)
+            } else if enc_done > 1 && rgba_equal(c, enc_last) {
+              // 与上一拍完全相同：延长上一帧时长即可，不重复编码。
+              let last = enc_durs.length() - 1
+              if last >= 0 {
+                enc_durs[last] = enc_durs[last] + enc_delay * 10
+              }
+              enc_pts = enc_pts + enc_delay * 10
+            } else {
+              // MP4：macOS 走 VideoToolbox H.264，其余落回 MJPEG。解码时
+              // 已按输出尺寸缩好（`enc_ds`），这里不再二次降采样。
+              if enc_vt != 0 {
+                let packet = @native-common.native_vt_encode(enc_vt, c, enc_pts)
+                if packet.length() > 0 {
+                  enc_rgba.push(packet)
+                  enc_keys.push(@native-common.native_vt_last_key(enc_vt) != 0)
+                }
+                // 无论这一拍有没有样本都记一拍时长：Windows 的 MFT 会攒帧，
+                // 迟到的样本在末尾 flush 里补；真丢帧由末尾对齐并进上一帧。
+                enc_durs.push(enc_delay * 10)
+                enc_last = c
+              } else {
+                let payload = jpeg_encode_rgba(enc_ow, enc_oh, c)
+                if payload.length() > 0 {
+                  enc_rgba.push(payload)
+                  enc_durs.push(enc_delay * 10)
+                  enc_last = c
+                }
+              }
+              enc_pts = enc_pts + enc_delay * 10
+            }
+          }
+        }
+        if s.frames.length() > 0 {
           shot.status = "编码中 \{enc_done}/\{s.frames.length() + enc_done} 帧…"
           face.repaint()
           return true
@@ -5800,7 +5824,7 @@ fn main raise {
         // GIF：LZW 编一整个动画；MP4：H.264 走 `avc1` 轨，否则 MJPEG。
         let encoded = if shot.rec_format == "gif" {
           if enc_rgba.length() > 0 {
-            gif_encode(enc_cw, enc_ch, enc_rgba, enc_delay)
+            gif_encode(enc_ow, enc_oh, enc_rgba, enc_delay)
           } else {
             b""
           }
@@ -5851,8 +5875,8 @@ fn main raise {
           enc_vt = 0
         }
         let ext = if shot.rec_format == "gif" { "gif" } else { "mp4" }
-        let out_w = if ext == "mp4" { enc_ow } else { enc_cw }
-        let out_h = if ext == "mp4" { enc_oh } else { enc_ch }
+        let out_w = enc_ow
+        let out_h = enc_oh
         if encoded.length() > 0 {
           let path = rec_path(ext)
           @moonui.Fs::write_bytes_atomic(path, encoded) catch {
