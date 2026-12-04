@@ -172,6 +172,26 @@ int moonui_native_request_window_close(const char *title, int title_len) {
  * 给摆位算点，算完再交给同后端的 set_position（那一条在 Linux 是空操作）。
  * ========================================================================= */
 
+/* monitor 的分数缩放真值：125% 报 1.25，整数 API 会取整成 2。
+ * gdk_monitor_get_scale 是 4.14 的接口；仓库最低口径是 4.6（见
+ * adapter_native_gtk.c 的 GDK_VERSION_MIN_REQUIRED 段注），老 GTK 回落整数
+ * API——没有分数缩放协议的合成器上，整数读数在那个语境里本来就成立。 */
+static double moonui_monitor_scale_frac(GdkMonitor *m) {
+#if GTK_CHECK_VERSION(4, 14, 0)
+  /* 上面这行编译闸保证只在 4.14+ 才引用这个符号；MIN_REQUIRED=4.6 的口径
+   * 下编译器仍会刷弃用警告，这里局部压掉（老版本走 #else 的整数 API）。 */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+  double s = gdk_monitor_get_scale(m);
+#pragma GCC diagnostic pop
+  if (s > 0) return s;
+  return 1.0;
+#else
+  int s = gdk_monitor_get_scale_factor(m);
+  return s > 0 ? (double)s : 1.0;
+#endif
+}
+
 /* 窗口所在 monitor 的整屏 geometry（逻辑点）与该屏 scale（分数，125% 报
  * 1.25 而不是整数 API 取整出的 2—— GDK 的 scale_factor 是 int，Wayland
  * 分数缩放下会向上取整，× 几何得到的"物理像素"凭空多出 60%，抓屏整条链
@@ -210,8 +230,8 @@ static void moonui_p67_monitor_geometry(GtkWidget *win, GdkRectangle *geo,
   }
   if (m != NULL) {
     gdk_monitor_get_geometry(m, geo);
-    /* 分数缩放真值（GTK 4.14+）：125% 报 1.25；整数 API 会报 2。 */
-    *scale = gdk_monitor_get_scale(m);
+    /* 分数缩放真值（GTK 4.14+），整数 API 会把 1.25 取整成 2。 */
+    *scale = moonui_monitor_scale_frac(m);
     if (*scale <= 0) *scale = 1.0;
     if (full_ref) g_object_unref(m);
   }
@@ -277,7 +297,7 @@ moonbit_bytes_t moonui_native_display_list(void) {
     /* 分数缩放真值（GTK 4.14+），按 per-mille 上报：125% → 1250。
      * 整数 API gdk_monitor_get_scale_factor 会把 1.25 取整成 2。 */
     {
-      double fs = gdk_monitor_get_scale(m);
+      double fs = moonui_monitor_scale_frac(m);
       if (fs <= 0) fs = 1.0;
       MWRITE32(geo.x);
       MWRITE32(geo.y);

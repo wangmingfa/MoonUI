@@ -280,7 +280,7 @@ moonbit_bytes_t moonui_native_screen_capture_display(int index, int x, int y,
   /* 分数缩放真值（125% → 1.25）：portal 图是物理像素，逻辑点 × 它才是物理
    * 偏移；整数 API 会把 1.25 取整成 2，偏移凭空放大。 */
   {
-    double fs = gdk_monitor_get_scale(m);
+    double fs = moonui_monitor_scale_frac(m);
     if (fs <= 0) fs = 1.0;
     scale = fs;
   }
@@ -353,7 +353,7 @@ moonbit_bytes_t moonui_native_screen_capture_display_scaled(
   gdk_monitor_get_geometry(m, &geo);
   /* 分数缩放真值，同上一条。 */
   {
-    double fs = gdk_monitor_get_scale(m);
+    double fs = moonui_monitor_scale_frac(m);
     if (fs <= 0) fs = 1.0;
     scale = fs;
   }
