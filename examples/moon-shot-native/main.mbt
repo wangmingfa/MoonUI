@@ -1348,7 +1348,7 @@ fn paint(dl : @moonui.DrawList, env : @moonui.PaintEnv, st : Shot) -> Unit {
         -tw / 2.0,
         -th / 2.0,
         size=st.wm.size.to_double(),
-        rgb=wm_rgb(),
+        rgb=wm_color(st.wm),
       )
       dl.restore()
     }
@@ -1697,8 +1697,8 @@ fn draw_pinmgr_panel(
 }
 
 ///|
-/// 水印页（`T478`）：开关 / 角度 / 字号 / 间距 / 文字。文字行点击进入键盘
-/// 输入（ASCII），Enter 或 Esc 结束；其余行点一下换下一档。
+/// 水印页（`T478`/`T479`）：开关 / 颜色 / 角度 / 字号 / 间距 / 文字。文字行
+/// 点击进入键盘输入（ASCII），Enter 或 Esc 结束；其余行点一下换下一档。
 fn draw_watermark_panel(
   dl : @moonui.DrawList,
   env : @moonui.PaintEnv,
@@ -1757,14 +1757,20 @@ fn draw_watermark_panel(
     rgb=ui.bar_text,
   )
   let labels : Array[String] = [
-    "开关", "角度", "字号", "间距", "文字",
+    "开关", "颜色", "角度", "字号", "间距", "文字",
   ]
+  let color_idx = if st.wm.color < 0 || st.wm.color >= wm_colors().length() {
+    0
+  } else {
+    st.wm.color
+  }
   let values : Array[String] = [
     if st.wm.enabled {
       "开"
     } else {
       "关"
     },
+    wm_color_names()[color_idx],
     "\{st.wm.angle}°",
     "\{st.wm.size} pt",
     "\{st.wm.gap} pt",
@@ -1787,7 +1793,7 @@ fn draw_watermark_panel(
   let mut i = 0
   while i < cells.length() {
     let (cx, cy, cw, ch) = cells[i]
-    if i == 4 && st.wm_typing {
+    if i == 5 && st.wm_typing {
       dl.fill_rect(cx, cy, cw, ch, radius=5.0, rgb=ui.accent, alpha=60)
     }
     dl.text(
@@ -1799,14 +1805,37 @@ fn draw_watermark_panel(
     )
     let shown = values[i]
     let (tw, _) = env.measure_text(shown, 12.0, true)
+    // 颜色行：名字左边留出一枚 12×12 色块的位置，色块自己画（与名字一起
+    // 回显，只看名字不够直观）。
+    let swatch = i == 1
+    let right = if swatch { cx + cw - 8.0 - 20.0 } else { cx + cw - 8.0 }
     dl.text(
       shown,
-      cx + cw - 8.0 - tw,
+      right - tw,
       cy + ch / 2.0 - 7.0,
       size=12.0,
       bold=true,
       rgb=if i == 0 && st.wm.enabled { ui.ok_text } else { ui.dim_text },
     )
+    if swatch {
+      dl.fill_rect(
+        cx + cw - 20.0,
+        cy + ch / 2.0 - 6.0,
+        12.0,
+        12.0,
+        radius=3.0,
+        rgb=wm_color(st.wm),
+      )
+      dl.stroke_rect(
+        cx + cw - 20.0,
+        cy + ch / 2.0 - 6.0,
+        12.0,
+        12.0,
+        radius=3.0,
+        width=1.0,
+        rgb=ui.dim_text,
+      )
+    }
     i = i + 1
   }
   let hint = if st.wm_typing {
@@ -5926,19 +5955,25 @@ fn main raise {
                   "水印：关"
                 }
               } else if row == 1 {
+                shot.wm.color = wm_next_index(
+                  shot.wm.color,
+                  wm_colors().length(),
+                )
+                shot.status = "水印颜色：\{wm_color_names()[shot.wm.color]}"
+              } else if row == 2 {
                 shot.wm.angle = wm_next(shot.wm.angle, wm_angles())
                 shot.status = "水印角度：\{shot.wm.angle}°"
-              } else if row == 2 {
+              } else if row == 3 {
                 shot.wm.size = wm_next(shot.wm.size, wm_sizes())
                 shot.status = "水印字号：\{shot.wm.size} pt"
-              } else if row == 3 {
+              } else if row == 4 {
                 shot.wm.gap = wm_next(shot.wm.gap, wm_gaps())
                 shot.status = "水印间距：\{shot.wm.gap} pt"
               } else {
                 shot.wm_typing = true
                 shot.status = "输入水印文字（ASCII）· Enter 完成 · Esc 结束"
               }
-              if row != 4 {
+              if row != 5 {
                 shot.wm_typing = false
               }
               settings.wm = shot.wm

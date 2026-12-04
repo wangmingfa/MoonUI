@@ -6,16 +6,18 @@
 /// save/restore/translate，没有 rotate，水印只能画成正的。这一期三端都补了
 /// `rotate`（顺时针为正、绕当前原点），水印才成立。
 ///
-/// 透明度不在这一期：文字命令没有 alpha 通道，水印用固定的浅灰
-/// （`wm_rgb`），靠颜色本身压低对比。要真半透明得再给文字加 alpha，见
+/// 透明度不在这一期：文字命令没有 alpha 通道，靠颜色本身压低对比
+/// （`wm_colors` 里第一档就是浅灰）。要真半透明得再给文字加 alpha，见
 /// `TODO.md` 的边界。
 
 ///|
-/// 水印参数。`enabled` 与空正文都不画；角度/字号/间距是离散档位，面板里
+/// 水印参数。`enabled` 与空正文都不画；颜色/角度/字号/间距是离散档位，面板里
 /// 逐档轮换（截图工具的水印不需要连续滑块）。
 pub(all) struct Watermark {
   mut enabled : Bool
   mut text : String
+  /// 颜色：`wm_colors()` 的下标（0 = 默认浅灰）。
+  mut color : Int32
   /// 角度（度，顺时针为正）。
   mut angle : Int32
   /// 字号（逻辑点）。
@@ -29,6 +31,7 @@ pub fn Watermark::default() -> Watermark {
   Watermark::{
     enabled: false,
     text: "moon-shot",
+    color: 0,
     angle: 30,
     size: 24,
     gap: 200,
@@ -43,9 +46,38 @@ pub fn wm_active(wm : Watermark) -> Bool {
 }
 
 ///|
-/// 水印颜色：浅蓝灰，在深色与浅色截图上都还能看见，又不至于压过正文。
-pub fn wm_rgb() -> Int32 {
-  0x9AA6B2
+/// 水印色板（`T479`）：第一档是默认浅蓝灰——深色与浅色截图上都还能看见，
+/// 又不至于压过正文；其余六档直接借标注色板的可见色，最后一档黑色给亮底图。
+pub fn wm_colors() -> Array[Int32] {
+  [
+    0x9AA6B2, 0xFFFFFF, 0x1B1B1F, 0xFF3B30, 0xFF9500, 0xFFE14D, 0x34C759, 0x4C9AFF,
+    0x8E7CF0,
+  ]
+}
+
+///|
+/// 色板每档的名字（面板行尾回显；顺序与 `wm_colors` 一一对应）。
+pub fn wm_color_names() -> Array[String] {
+  ["浅灰", "白", "黑", "红", "橙", "黄", "绿", "蓝", "紫"]
+}
+
+///|
+/// 取水印当前颜色。下标越界（手改设置文件）时落回默认浅灰，不 panic。
+pub fn wm_color(wm : Watermark) -> Int32 {
+  let colors = wm_colors()
+  let i = if wm.color < 0 || wm.color >= colors.length() { 0 } else { wm.color }
+  colors[i]
+}
+
+///|
+/// 色板下标轮换：越界先落回 0，再走到下一档。
+pub fn wm_next_index(cur : Int32, n : Int32) -> Int32 {
+  if n <= 0 {
+    cur
+  } else {
+    let i = if cur < 0 || cur >= n { 0 } else { cur }
+    (i + 1) % n
+  }
 }
 
 ///|
@@ -109,15 +141,15 @@ pub fn watermark_centers(
 }
 
 ///|
-/// 水印页布局：一张居中的卡，5 行 × 36pt（0 开关 / 1 角度 / 2 字号 /
-/// 3 间距 / 4 文字）。与其它面板同一条纪律：画与判共用这一份坐标。
+/// 水印页布局：一张居中的卡，6 行 × 36pt（0 开关 / 1 颜色 / 2 角度 /
+/// 3 字号 / 4 间距 / 5 文字）。与其它面板同一条纪律：画与判共用这一份坐标。
 pub fn watermark_layout(
   vw : Double,
   vh : Double,
 ) -> Array[(Double, Double, Double, Double)] {
   let card_w = clampf(vw - 80.0, 320.0, 460.0)
   let row_h = 36.0
-  let rows = 5
+  let rows = 6
   let card_h = row_h * rows.to_double() + 16.0
   let x0 = (vw - card_w) / 2.0
   let y0 = (vh - card_h) / 2.0

@@ -138,6 +138,7 @@ pub fn Settings::parse(text : String, base : Settings) -> Settings {
     wm: Watermark::{
       enabled: base.wm.enabled,
       text: base.wm.text,
+      color: base.wm.color,
       angle: base.wm.angle,
       size: base.wm.size,
       gap: base.wm.gap,
@@ -186,6 +187,9 @@ pub fn Settings::parse(text : String, base : Settings) -> Settings {
         }
       } else if key == "watermark_text" {
         out.wm.text = val
+      } else if key == "watermark_color" {
+        // 色板下标（`T479`）：越界由 `wm_color` 兜回默认浅灰，这里照存。
+        out.wm.color = parse_i32(val, out.wm.color)
       } else if key == "watermark_angle" {
         out.wm.angle = parse_i32(val, out.wm.angle)
       } else if key == "watermark_size" {
@@ -221,6 +225,8 @@ pub fn Settings::to_text(self : Settings) -> String {
     (if self.wm.enabled { "on" } else { "off" }) +
     "\nwatermark_text=" +
     self.wm.text +
+    "\nwatermark_color=" +
+    self.wm.color.to_string() +
     "\nwatermark_angle=" +
     self.wm.angle.to_string() +
     "\nwatermark_size=" +

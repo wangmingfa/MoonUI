@@ -4,14 +4,40 @@ test "T478 watermark: 默认关、浅灰、档位有默认值" {
   assert_false(wm.enabled)
   assert_false(wm_active(wm))
   assert_eq(wm.text, "moon-shot")
+  assert_eq(wm.color, 0)
   assert_eq(wm.angle, 30)
   assert_eq(wm.size, 24)
   assert_eq(wm.gap, 200)
-  assert_eq(wm_rgb(), 0x9AA6B2)
+  assert_eq(wm_color(wm), 0x9AA6B2)
   // 空正文即使开着也不画。
   wm.enabled = true
   wm.text = ""
   assert_false(wm_active(wm))
+}
+
+///|
+test "T479 watermark: 色板与名字一一对应，下标轮换/越界兜底" {
+  let colors = wm_colors()
+  let names = wm_color_names()
+  assert_eq(colors.length(), 9)
+  assert_eq(names.length(), colors.length())
+  assert_eq(colors[0], 0x9AA6B2)
+  // 轮换：0 → 1 → … → 8 → 0。
+  assert_eq(wm_next_index(0, colors.length()), 1)
+  assert_eq(wm_next_index(7, colors.length()), 8)
+  assert_eq(wm_next_index(8, colors.length()), 0)
+  // 越界（手改设置文件）先落回 0 再走下一档。
+  assert_eq(wm_next_index(-1, colors.length()), 1)
+  assert_eq(wm_next_index(99, colors.length()), 1)
+  assert_eq(wm_next_index(0, 0), 0)
+  // 取色：越界落回默认浅灰。
+  let wm = Watermark::default()
+  wm.color = 3
+  assert_eq(wm_color(wm), colors[3])
+  wm.color = -1
+  assert_eq(wm_color(wm), 0x9AA6B2)
+  wm.color = 99
+  assert_eq(wm_color(wm), 0x9AA6B2)
 }
 
 ///|
@@ -78,9 +104,9 @@ test "T478 watermark: 间距有下限（40），不会铺出无限点" {
 }
 
 ///|
-test "T478 watermark: 面板 5 行、行距 36、命中与页外" {
+test "T479 watermark: 面板 6 行、行距 36、命中与页外" {
   let cells = watermark_layout(1000.0, 800.0)
-  assert_eq(cells.length(), 5)
+  assert_eq(cells.length(), 6)
   let (x0, y0, w0, h0) = cells[0]
   assert_eq(h0, 36.0)
   let mut i = 1
@@ -112,7 +138,7 @@ test "T478 watermark: 面板 5 行、行距 36、命中与页外" {
 ///|
 test "T478 watermark: 窗口再小也有可点的卡（最小 320 宽）" {
   let cells = watermark_layout(360.0, 300.0)
-  assert_eq(cells.length(), 5)
+  assert_eq(cells.length(), 6)
   let (_, _, w0, _) = cells[0]
   assert_eq(w0, 320.0 - 16.0)
 }

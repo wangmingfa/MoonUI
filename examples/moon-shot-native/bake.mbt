@@ -607,7 +607,7 @@ fn draw_watermark_baked(
       -(tw / 2.0).to_int(),
       -(th / 2.0).to_int(),
       px_size,
-      rgb=wm_rgb(),
+      rgb=wm_color(wm),
     )
     @native-common.canvas_restore(c)
   }
