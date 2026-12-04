@@ -62,8 +62,9 @@ moonbit_bytes_t moonui_native_screen_capture(int x, int y, int w, int h) {
   GVariantBuilder opts;
   GVariant *params;
   GVariant *reply;
-  GVariant *path_value = 0;
-  const gchar *request_path = 0;
+  /* "(o)" 的 o 取的是字符串指针（g_variant_get 内部会复制），不是 GVariant*；
+   * 用完 g_free。 */
+  gchar *request_path = 0;
   guint sub;
   MoonuiScreenCaptureState st;
   gint64 deadline;
@@ -102,13 +103,12 @@ moonbit_bytes_t moonui_native_screen_capture(int x, int y, int w, int h) {
     return moonbit_make_bytes(0, 0);
   }
 
-  g_variant_get(reply, "(o)", &path_value);
-  if (path_value == 0) {
+  g_variant_get(reply, "(o)", &request_path);
+  if (request_path == 0) {
     g_variant_unref(reply);
     g_object_unref(conn);
     return moonbit_make_bytes(0, 0);
   }
-  request_path = g_variant_get_string(path_value, 0);
   st.done = 0;
   st.uri = 0;
   sub = g_dbus_connection_signal_subscribe(
@@ -122,9 +122,9 @@ moonbit_bytes_t moonui_native_screen_capture(int x, int y, int w, int h) {
     g_usleep(10000);
   }
   g_dbus_connection_signal_unsubscribe(conn, sub);
-  g_variant_unref(path_value);
   g_variant_unref(reply);
   g_object_unref(conn);
+  g_free(request_path);
 
   if (st.uri == 0) {
     /* 取消 / 超时 / X11 下 portal 不存在：空 bytes 是契约里的失败。 */
@@ -182,8 +182,8 @@ static cairo_surface_t *moonui_screen_portal_whole(void) {
   GVariantBuilder opts;
   GVariant *params;
   GVariant *reply;
-  GVariant *path_value = 0;
-  const gchar *request_path = 0;
+  /* 同上："(o)" 直接取字符串指针，用完 g_free。 */
+  gchar *request_path = 0;
   guint sub;
   MoonuiScreenCaptureState st;
   gint64 deadline;
@@ -211,13 +211,12 @@ static cairo_surface_t *moonui_screen_portal_whole(void) {
     g_object_unref(conn);
     return 0;
   }
-  g_variant_get(reply, "(o)", &path_value);
-  if (path_value == 0) {
+  g_variant_get(reply, "(o)", &request_path);
+  if (request_path == 0) {
     g_variant_unref(reply);
     g_object_unref(conn);
     return 0;
   }
-  request_path = g_variant_get_string(path_value, 0);
   st.done = 0;
   st.uri = 0;
   sub = g_dbus_connection_signal_subscribe(
@@ -230,9 +229,9 @@ static cairo_surface_t *moonui_screen_portal_whole(void) {
     g_usleep(10000);
   }
   g_dbus_connection_signal_unsubscribe(conn, sub);
-  g_variant_unref(path_value);
   g_variant_unref(reply);
   g_object_unref(conn);
+  g_free(request_path);
   if (st.uri == 0) {
     return 0;
   }
