@@ -4117,6 +4117,11 @@ fn main raise {
   // 回调、`rec_stop_slot`/`enter_capture` 都在手边才能写，主页的按键捕获却
   // 先接上了；先占位（-4 = 本平台缺席），装好之后指过去。返回码见 adapter.h。
   let mut hotkey_apply : (String) -> Int32 = fn(_c) { -4 }
+  // 双击判据（`T488`）：事件层不给"点击次数"，这里自己按时间 + 位移判——
+  // 450ms 内、同一处 ±4pt 的第二下算双击。只记最近一次左键按下（面板/工具条
+  // 上的点击也更新基准，避免"点面板 → 点画布"被误判成双击）。
+  let mut last_click_ms = 0
+  let mut last_click_pos : (Double, Double) = (0.0, 0.0)
   // 保存收尾：烧入与回落两条路共用这一段。
   //
   // 常驻（`T469` 起是默认态）：存完不退出，也不藏窗——回到**主设置页**，
@@ -5760,6 +5765,8 @@ fn main raise {
     shot.anim = None
     shot.saved = false
     shot.baked = false
+    // 双击判据跨会话作废（`T488`）：上次退出前那一下不该和这一次凑成双击。
+    last_click_ms = 0
     shot.settings_open = false
     shot.recent_open = false
     shot.pinmgr_open = false
@@ -6508,6 +6515,17 @@ fn main raise {
         // 点任何地方都先给正在编辑的文字收尾：点空白 = 确认、点工具条 = 确认
         // 之后切工具。不先收尾的话那段字会跟着会话一起消失（用户已经看见它了）。
         text_commit()
+        // 双击判据（`T488`）：见 `last_click_ms` 的段注。用位移阈值而不是
+        // 严格的同一点，鼠标双击时手抖 1~2pt 是常态。
+        let click_ms = @native-common.native_time_ms()
+        let double_click = is_double_click(
+          last_click_ms,
+          click_ms,
+          p.x - last_click_pos.0,
+          p.y - last_click_pos.1,
+        )
+        last_click_ms = click_ms
+        last_click_pos = (p.x, p.y)
         // 贴图窗管理页（`T461`）：与设置/历史/分割同级模态。点右侧 × 关掉
         // 那张贴图，点其它部位把它提到最前（重设位置 + 置顶层级），点面板外关页。
         if shot.pinmgr_open {
@@ -6815,7 +6833,19 @@ fn main raise {
             face.repaint()
           }
           None =>
-            if shot.tool.is_annot() {
+            // 双击选区内部（`T488`）：把当前选区（含已画标注，走 `copy_now`
+            // 同一条烧入路径）复制到剪贴板，然后回主设置页——与保存同一条
+            // "做完就回"的收尾。放在面板/工具条之后：压在上面的 UI 先吃点击，
+            // 不会"双击面板/工具条也触发复制"。
+            if double_click &&
+              shot.has_region &&
+              shot.rect.hit(p.x, p.y, 0.0) is Hit::Body {
+              copy_now()
+              let msg = shot.status
+              exit_capture()
+              shot.status = msg
+              main_face.repaint()
+            } else if shot.tool.is_annot() {
               // 没有选区就不给画：标注画在暗化层上会被压暗，而且保存的是原图，
               // 用户会以为画上了却没存进去。提示比默默吃掉点击好。
               if !shot.has_region {

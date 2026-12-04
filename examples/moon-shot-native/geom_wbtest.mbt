@@ -972,3 +972,19 @@ test "moon-shot 几何：悬停未命中时光标在框内不撤选区" {
   assert_true(hover_release(Some(box), 300.0, 150.0))
   assert_true(hover_release(Some(box), 50.0, 150.0))
 }
+
+///|
+test "T488 双击判据：间隔 450ms、位移 4pt 以内" {
+  // 没有上一次点击。
+  assert_false(is_double_click(0, 1000, 0.0, 0.0))
+  // 正常双击（手抖 2pt）成立。
+  assert_true(is_double_click(1000, 1180, 2.0, -1.5))
+  // 间隔超限不成立（500ms）。
+  assert_false(is_double_click(1000, 1500, 0.0, 0.0))
+  // 位移超限不成立（5pt）。
+  assert_false(is_double_click(1000, 1100, 5.0, 0.0))
+  // 边界：正好 450ms / 正好 4pt 收。
+  assert_true(is_double_click(1000, 1450, 4.0, -4.0))
+  // 时钟回拨不成立。
+  assert_false(is_double_click(1000, 900, 0.0, 0.0))
+}
