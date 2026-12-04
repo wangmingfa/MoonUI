@@ -2588,8 +2588,10 @@ fn paint_rec_hud(
 ) -> Unit {
   let w = env.size.width
   let h = env.size.height
-  dl.fill_rect(0.0, 0.0, w, h, radius=10.0, rgb=0x11161F, alpha=240)
-  dl.stroke_rect(0.0, 0.0, w, h, radius=10.0, width=1.0, rgb=0x2A3240)
+  // 整块铺满、直角：这窗是不透明的（mac 无边框窗也设不了透明底），画圆角
+  // 时四角会露出窗口自己的浅色底，看起来像"白直角上叠了个黑圆角"。等有
+  // 透明窗 ABI 再换回圆角。
+  dl.fill_rect(0.0, 0.0, w, h, rgb=0x11161F, alpha=255)
   dl.fill_rect(11.0, h / 2.0 - 4.0, 8.0, 8.0, radius=4.0, rgb=0xE5484D)
   let label = match st.rec {
     Some(s) => rec_label(@native-common.native_time_ms() - s.start_ms)
@@ -6182,6 +6184,11 @@ fn main raise {
         )
         win_hud.set_position(@moonui.LogicalPoint(disp_x + hx, disp_y + hy))
         win_hud.show()
+        // 把键盘焦点放到浮条上：覆盖窗藏着，⌘R / Esc 这条"起录后反悔"的
+        // 快捷键只有浮条窗是 key 时才收得到（切到别的应用后收不到，走托盘）。
+        app.set_focus(Some(hud_face.target())) catch {
+          _ => ()
+        }
         hud_face.repaint()
         tray_refresh_slot()
         shot.status = "录制中（托盘「停止录制」或点浮条停止）"
@@ -6304,10 +6311,16 @@ fn main raise {
   }
   rec_stop_slot = rec_stop
   // 浮条整条点击即停止（`T464`）：放在 `rec_stop` 定义之后接，避免先把
-  // 未赋值的收尾槽抓进来。
+  // 未赋值的收尾槽抓进来。**浮条窗是 key 时 ⌘R / Ctrl+R / Esc 也收**——
+  // 起录那一刻浮条刚上屏正是 key 状态，所以"起录后立刻反悔"这条最常用的
+  // 路照旧可用；切到别的应用之后本进程收不到键，走托盘「停止录制」或点浮条。
   let _ = hud_face.on_any(fn(ev) -> Unit raise @moonui.UiError {
     match ev {
       @moonui.MouseDown(_, @moonui.Left, _, _) => rec_stop_slot()
+      @moonui.KeyDown(_, kp) =>
+        if kp.key == "Escape" || (kp.key == "r" && (kp.meta || kp.ctrl)) {
+          rec_stop_slot()
+        }
       _ => ()
     }
   })
