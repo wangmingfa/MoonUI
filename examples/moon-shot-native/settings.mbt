@@ -91,6 +91,12 @@ pub(all) struct Settings {
   mut theme : Theme
   /// 录屏输出格式（`T464`）：`"mp4"`（默认）或 `"gif"`。
   mut rec_format : String
+  /// 截图是否带鼠标指针（`T491`）：**默认 false**——静态截图里多一只箭头
+  /// 多半是脏东西，标注时也不方便。
+  mut shot_cursor : Bool
+  /// 录屏是否带鼠标指针（`T491`）：**默认 true**——录屏是在讲"点了哪里"，
+  /// 没有指针的教程视频看不懂。
+  mut rec_cursor : Bool
   /// 全局截屏热键（`T486`）：`cmd+shift+4` 这类 chord；**默认空 = 不注册**。
   /// 空串是合法值（"没有全局热键"），解析时不要把它当坏行丢回默认——
   /// 默认本来也是空，所以这条只影响"用户主动清空"的回写。
@@ -110,6 +116,8 @@ pub fn Settings::default() -> Settings {
     width: 1,
     theme: Dark,
     rec_format: "mp4",
+    shot_cursor: false,
+    rec_cursor: true,
     hotkey: "",
     keys: [],
     wm: Watermark::default(),
@@ -139,6 +147,8 @@ pub fn Settings::parse(text : String, base : Settings) -> Settings {
     width: base.width,
     theme: base.theme,
     rec_format: base.rec_format,
+    shot_cursor: base.shot_cursor,
+    rec_cursor: base.rec_cursor,
     hotkey: base.hotkey,
     keys,
     wm: Watermark::{
@@ -186,6 +196,20 @@ pub fn Settings::parse(text : String, base : Settings) -> Settings {
         // 只认 mp4/gif，写别的字串当没写（保留原值）。
         if val == "mp4" || val == "gif" {
           out.rec_format = val
+        }
+      } else if key == "shot_cursor" {
+        // 截图带鼠标指针（`T491`）：on/off、1/0 都认；写别的当没写。
+        if val == "on" || val == "1" || val == "true" {
+          out.shot_cursor = true
+        } else if val == "off" || val == "0" || val == "false" {
+          out.shot_cursor = false
+        }
+      } else if key == "rec_cursor" {
+        // 录屏带鼠标指针（`T491`）：同上。
+        if val == "on" || val == "1" || val == "true" {
+          out.rec_cursor = true
+        } else if val == "off" || val == "0" || val == "false" {
+          out.rec_cursor = false
         }
       } else if key == "hotkey" {
         // 全局截屏热键（`T486`）：空值是合法值（= 不注册）。认不出的写法
@@ -250,6 +274,10 @@ pub fn Settings::to_text(self : Settings) -> String {
     t +
     "\nrec_format=" +
     self.rec_format +
+    "\nshot_cursor=" +
+    (if self.shot_cursor { "on" } else { "off" }) +
+    "\nrec_cursor=" +
+    (if self.rec_cursor { "on" } else { "off" }) +
     "\nhotkey=" +
     self.hotkey +
     "\nwatermark=" +

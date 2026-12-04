@@ -1223,6 +1223,20 @@ pub fn native_screen_capture_display_scaled(
 }
 
 ///|
+/// 抓屏是否带鼠标指针（`T491`）：全局开关，0 = 不带、1 = 带。只影响之后拍到的
+/// 帧，不改已经拍到的。返回 0 = 已设置；-2 = 本平台缺席（Windows / Linux 的
+/// 抓屏本就不合成指针），调用方忽略即可，别当失败。
+///
+/// 与录屏抓帧是同一颗开关：截屏按「截图包含鼠标」设，起录按「录屏包含鼠标」设。
+extern "c" fn c_screen_capture_cursor(on : Int32) -> Int32 = "moonui_native_screen_capture_cursor"
+
+///|
+/// 见 `c_screen_capture_cursor`。
+pub fn native_screen_capture_cursor(on : Bool) -> Int32 {
+  c_screen_capture_cursor(bool_to_c(on))
+}
+
+///|
 /// PNG → 指定矩形的 RGBA（`T464` 录屏提速）。返回 `w × h × 4`，行序与图一致。
 /// 空 bytes = 解码失败 / 矩形越界 / 平台缺席（Windows/Linux 目前缺席）。
 /// 声明见 adapter.h 段注。

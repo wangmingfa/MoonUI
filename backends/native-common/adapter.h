@@ -362,6 +362,15 @@ moonui_native_screen_capture_display_excluding_window(int index, int x, int y,
                                                       int w, int h,
                                                       moonui_ptr which);
 
+/* 抓屏是否带鼠标指针（`T491`）：全局开关，0 = 不带（默认，静态截图口径），
+ * 1 = 带。只影响之后拍到的帧，不改已拍到的。
+ *
+ * 与 `..._display_scaled`（录屏抓帧）是同一颗开关：录屏起录时按设置设 1/0，
+ * 截图与保存前按截图设置设。mac 实装（SCK 配置的 `showsCursor`）；Windows /
+ * Linux 的抓屏本就不合成指针，本条缺席返回 -2——调用方忽略即可，别当失败。
+ * 返回 0 = 已设置；-2 = 本平台缺席。 */
+int moonui_native_screen_capture_cursor(int on);
+
 /* 按显示器抓屏，并按 `out_w × out_h` 缩放输出（`T464` 录屏提速）。
  *
  * 源矩形口径与 `moonui_native_screen_capture_display` 完全相同（`x/y/w/h`
@@ -373,9 +382,8 @@ moonui_native_screen_capture_display_excluding_window(int index, int x, int y,
  * （与 `..._excluding_window` 同一条语义）。Windows / Linux 的抓屏没有排除
  * 档，忽略该参数。
  *
- * 画面**带鼠标指针**（`T489`）：这条是录屏抓帧用的，没有指针的录屏看不出
- * 操作落在哪。静态截图走 `..._screen_capture` / `..._excluding_window`，那两条
- * 不含指针（存盘图不该多一个指针）。mac 目前实装；Windows / Linux 缺席。
+ * 画面是否带鼠标指针由 `moonui_native_screen_capture_cursor` 决定（`T489`
+ * 起录屏默认带、`T491` 起可配）。mac 目前实装；Windows / Linux 缺席。
  *
  * 空 bytes = index 越界 / 尺寸非法 / 平台缺席 / 抓取失败。 */
 moonbit_bytes_t moonui_native_screen_capture_display_scaled(

@@ -1894,6 +1894,24 @@ X11 明确不做，诚实缺席）。
 
 ---
 
+## T491 截图 / 录屏是否包含鼠标指针（两个配置项）
+
+- **需求**：截图与录屏各一个开关，默认「截图不带指针、录屏带指针」。
+- **ABI**：新增 `moonui_native_screen_capture_cursor(int on)`——进程级全局开关，
+  只影响之后拍到的帧，不改已经拍到的。mac 实装（`SCStreamConfiguration` 的
+  `showsCursor`，三条抓屏入口统一读这颗全局值）；Windows / Linux 的抓屏本就
+  不合成指针，缺席返回 `-2`，调用方忽略。
+- **设置**：`~/.moon-shot.conf` 增 `shot_cursor=off`、`rec_cursor=on`（on/off、
+  1/0、true/false 都认）。默认值钉在 `Settings::default`：截图 false、录屏 true。
+- **下发点**：启动按 `shot_cursor` 设一次；`recapture()` 与保存前重抓按
+  `shot_cursor` 设；起录按 `rec_cursor` 设；停录切回 `shot_cursor`。
+- **UI**：主设置页从 6 行扩到 8 行，新增第 7/8 行「截图包含鼠标」「录屏包含
+  鼠标」，右侧 44×24 开关，整行可点。
+- **判据**：`moon test` 221/221（设置往返含两字段、主页面 8 行与 Row(6)/Row(7)
+  命中）；真机截一张应看不到指针、录一段应看得到，改开关后互换。
+
+---
+
 ## 已知边界（写给自己，别当成待办）
 
 - Linux 只做 Wayland；X11 下抓屏返回空 bytes 是**裁决**，不是缺陷。

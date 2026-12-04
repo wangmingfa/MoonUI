@@ -2580,6 +2580,12 @@
   指定的一枚（mac Carbon 实装；Windows/Linux 缺席 -4），不再装播放器示例那三枚
   固定键（⌘⌥Space/←/→）。设置文件 `hotkey=` 默认空（不注册），主页第 6 行点进
   捕获态录键。详见 `examples/moon-shot-native/TODO.md` 的 `T486` 条。
+- [x] `T491` **moon-shot 截图 / 录屏是否包含鼠标指针**（2026-12-04 完成）：
+  新 ABI `moonui_native_screen_capture_cursor(on)` 一颗进程级开关（mac 实装
+  `showsCursor`，Windows/Linux 抓屏不合成指针、缺席 -2）。设置文件加
+  `shot_cursor=off` / `rec_cursor=on`，主设置页第 7/8 行用开关切换；起录按录屏档、
+  截图与保存前重抓按截图档下发，停录切回截图档。详见
+  `examples/moon-shot-native/TODO.md` 的 `T491` 条。
   `T445` 打通"帧 → GIF/APNG"，但录制仍靠环境变量（`MOON_SHOT_REC_*`）：没有
   应用内起停按钮、没有录制中提示、不能只录选区。补法：`R` 起停 `RecSession`
   （复用 `ScrollSession` 的"ticker 抓帧 + 状态栏计时"形态），停止时按当前选区

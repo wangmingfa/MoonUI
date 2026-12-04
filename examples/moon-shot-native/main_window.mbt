@@ -32,8 +32,8 @@ pub fn UiMode::name(self : UiMode) -> String {
 
 ///|
 /// 主设置页上点到了什么。`Row(i)` 是设置行（0 保存目录 / 1 默认颜色 /
-/// 2 默认线宽 / 3 主题 / 4 录制格式 / 5 全局截屏快捷键），`StartShot` 是开始
-/// 截图；`Miss` = 空白处。
+/// 2 默认线宽 / 3 主题 / 4 录制格式 / 5 全局截屏快捷键 / 6 截图包含鼠标 /
+/// 7 录屏包含鼠标），`StartShot` 是开始截图；`Miss` = 空白处。
 #derive(Debug, Eq)
 pub(all) enum MainHit {
   Row(Int32)
@@ -44,7 +44,7 @@ pub(all) enum MainHit {
 }
 
 ///|
-/// 主设置页的几何：5 行设置 + 「开始截图」。标题与脚注只给绘制用（不参与
+/// 主设置页的几何：8 行设置 + 「开始截图」。标题与脚注只给绘制用（不参与
 /// 命中）。
 pub(all) struct MainLayout {
   rows : Array[(Double, Double, Double, Double)]
@@ -58,14 +58,14 @@ pub(all) struct MainLayout {
 }
 
 ///|
-/// 布局：一块卡片居中，行序与截图页的设置面板一致（0 目录 / 1 颜色 / 2 线宽 /
-/// 3 主题 / 4 录制格式）。窗口可缩放，整块内容随高度居中，但顶部至少留 96pt
-/// 给标题。
+/// 布局：一块卡片居中，行序（0 目录 / 1 颜色 / 2 线宽 / 3 主题 / 4 录制格式 /
+/// 5 全局截屏快捷键 / 6 截图包含鼠标 / 7 录屏包含鼠标）。窗口可缩放，整块内容
+/// 随高度居中，但顶部至少留 96pt 给标题。
 pub fn main_window_layout(vw : Double, vh : Double) -> MainLayout {
   let card_w = clampf(vw - 64.0, 280.0, 440.0)
   let x0 = (vw - card_w) / 2.0
   let row_h = 46.0
-  let row_n = 6.0
+  let row_n = 8.0
   let block_h = row_h * row_n + 18.0 + 46.0
   let top = maxf(96.0, (vh - block_h) / 2.0 + 24.0)
   let rows : Array[(Double, Double, Double, Double)] = []
@@ -193,6 +193,8 @@ pub fn draw_main_window(
   width_idx : Int32,
   rec_format : String,
   hotkey_text : String,
+  shot_cursor : Bool,
+  rec_cursor : Bool,
   status : String,
 ) -> Unit {
   let w = env.size.width
@@ -217,6 +219,7 @@ pub fn draw_main_window(
   )
   let labels : Array[String] = [
     "保存目录", "默认颜色", "默认线宽", "主题", "录制格式", "全局截屏快捷键",
+    "截图包含鼠标", "录屏包含鼠标",
   ]
   let (cx0, cy0, cw0, _) = l.rows[0]
   let (_, cy1, _, ch1) = l.rows[l.rows.length() - 1]
@@ -325,7 +328,7 @@ pub fn draw_main_window(
         )
         k = k + 1
       }
-    } else {
+    } else if i == 5 {
       // 全局截屏快捷键（`T486`）：右侧回显 chord；空 = 「未设置」，点了
       // 进捕获态（整行高亮，等一次按键）。
       let (tw2, th2) = env.measure_text(hotkey_text, 12.0, true)
@@ -337,6 +340,25 @@ pub fn draw_main_window(
         bold=true,
         rgb=ui.dim_text,
       )
+    } else {
+      // 截图 / 录屏是否带鼠标指针（`T491`）：右侧画一枚 44×24 的开关轨道，
+      // 开启填强调色、圆钮靠右。
+      let on = if i == 6 { shot_cursor } else { rec_cursor }
+      let track_w = 44.0
+      let track_h = 24.0
+      let tx = cx + cw - 12.0 - track_w
+      let ty = cy + (ch - track_h) / 2.0
+      dl.fill_rect(
+        tx,
+        ty,
+        track_w,
+        track_h,
+        radius=track_h / 2.0,
+        rgb=if on { ui.accent } else { ui.panel_row },
+      )
+      let knob = 20.0
+      let kx = if on { tx + track_w - knob - 2.0 } else { tx + 2.0 }
+      dl.fill_rect(kx, ty + 2.0, knob, knob, radius=knob / 2.0, rgb=0xFFFFFF)
     }
     i = i + 1
   }

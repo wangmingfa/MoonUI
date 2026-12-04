@@ -357,6 +357,8 @@ pub fn native_screen_bounds() -> (Int32, Int32)
 
 pub fn native_screen_capture(Int32, Int32, Int32, Int32) -> Bytes
 
+pub fn native_screen_capture_cursor(Bool) -> Int32
+
 pub fn native_screen_capture_display(Int32, Int32, Int32, Int32, Int32) -> Bytes
 
 pub fn native_screen_capture_display_excluding_window(Int32, Int32, Int32, Int32, Int32, @moonui.NativeHandle) -> Bytes raise @moonui.UiError

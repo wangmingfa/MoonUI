@@ -2,9 +2,9 @@
 /// 主设置页（`T469`）判据：布局 / 命中 / 启动页判定。全是纯计算，不需要真窗。
 
 ///|
-test "T469 main page: 6 行设置 + 开始截图按钮，行宽一致且同列" {
+test "T491 main page: 8 行设置 + 开始截图按钮，行宽一致且同列" {
   let l = main_window_layout(700.0, 640.0)
-  assert_eq(l.rows.length(), 6)
+  assert_eq(l.rows.length(), 8)
   let (x0, _, w0, h0) = l.rows[0]
   assert_eq(h0, 46.0)
   let mut i = 1
@@ -21,7 +21,7 @@ test "T469 main page: 6 行设置 + 开始截图按钮，行宽一致且同列" 
   assert_eq(sx, x0)
   assert_eq(sw, w0)
   // 按钮在最后一行之下，不重叠。
-  let (_, ly, _, lh) = l.rows[5]
+  let (_, ly, _, lh) = l.rows[7]
   assert_true(sy >= ly + lh)
 }
 
@@ -42,6 +42,17 @@ test "T469 main page: 命中行 / 开始截图 / 空白" {
   assert_eq(main_window_hit(700.0, 640.0, fx + fw / 2.0, fy + fh / 2.0), Row(4))
   let (hx, hy, hw, hh) = l.rows[5]
   assert_eq(main_window_hit(700.0, 640.0, hx + hw / 2.0, hy + hh / 2.0), Row(5))
+  // 第 7 / 8 行是「截图包含鼠标」「录屏包含鼠标」（`T491`）。
+  let (cx6, cy6, cw6, ch6) = l.rows[6]
+  assert_eq(
+    main_window_hit(700.0, 640.0, cx6 + cw6 / 2.0, cy6 + ch6 / 2.0),
+    Row(6),
+  )
+  let (cx7, cy7, cw7, ch7) = l.rows[7]
+  assert_eq(
+    main_window_hit(700.0, 640.0, cx7 + cw7 / 2.0, cy7 + ch7 / 2.0),
+    Row(7),
+  )
   // 左右分段开关：左格 MP4、右格 GIF，命中直接给 Format。
   let (ax, ay, aw, ah) = l.formats[0]
   assert_eq(
@@ -62,7 +73,7 @@ test "T469 main page: 窄窗仍完整排得下（卡宽有下限、行不越界�
   assert_true(x0 >= 0.0)
   assert_true(x0 + w0 <= 320.0)
   assert_true(y0 >= 0.0)
-  let (_, ly, _, lh) = l.rows[5]
+  let (_, ly, _, lh) = l.rows[7]
   assert_true(ly + lh <= 480.0)
   assert_eq(h0, 46.0)
 }

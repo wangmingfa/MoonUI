@@ -3109,6 +3109,9 @@ fn main raise {
   // 不再回写——面板里每改一项当场写一次（见 `persist_settings`），这样设置
   // 一致地"改了就算数"，也不会把启动后没动过的默认值覆盖用户手改的文件。
   let settings = load_settings()
+  // 抓屏是否带鼠标指针（`T491`）：启动先按"截图口径"设一次，截屏 / 保存前的
+  // 抓屏都吃这一档；起录时再按"录屏口径"切，停录切回来。
+  let _ = @native-common.native_screen_capture_cursor(settings.shot_cursor)
   // 启动页（`T469`）：取证/脚本链默认进截图层（那些无人值守的探针不用先点
   // 一下「开始截图」），正常启动进主设置页。`MOON_SHOT_START` 显式覆盖。
   let probe = @env.get_env_var("MOON_SHOT_AUTOSAVE_MS") is Some(_) ||
@@ -3489,6 +3492,8 @@ fn main raise {
         } else {
           chord_text(shot.hotkey)
         },
+        settings.shot_cursor,
+        settings.rec_cursor,
         shot.status,
       )
     },
@@ -4353,6 +4358,8 @@ fn main raise {
     // Windows/Linux 的抓屏没有"排除自窗"这一档，仍按老路藏窗再抓。
     let capture_excludes_own = @native-common.native_host_platform() == 1 &&
       display_index >= 0
+    // 保存前重抓也是"截图"（`T491`）：按截图口径设，别把录屏的档带过来。
+    let _ = @native-common.native_screen_capture_cursor(settings.shot_cursor)
     if !capture_excludes_own {
       win_shot.hide()
     }
@@ -5665,6 +5672,8 @@ fn main raise {
       return
     }
     recapturing = true
+    // 截图口径（`T491`）：重抓是给截图层换底图，按「截图包含鼠标」设。
+    let _ = @native-common.native_screen_capture_cursor(settings.shot_cursor)
     shot.status = "重抓中…"
     face.repaint()
     if !capture_excludes_own {
@@ -6228,6 +6237,8 @@ fn main raise {
           }
         }
         shot.rec = Some(s)
+        // 录屏口径（`T491`）：起录时按「录屏包含鼠标」设，之后拍到的帧都带着。
+        let _ = @native-common.native_screen_capture_cursor(settings.rec_cursor)
         // 录制中把整屏覆盖窗藏起来：那一窗盖的是启动快照 + 选区边框的静态
         // 画面，留着它就看不见也点不到真实桌面（用户看到的"屏幕"是一张
         // 不动的图）。藏起来之后录的是真桌面，鼠标也能正常操作；停止入口
@@ -6268,6 +6279,8 @@ fn main raise {
       None => return
     }
     shot.rec = None
+    // 停录切回截图口径（`T491`）：否则下一次截屏会沿用录屏那一档。
+    let _ = @native-common.native_screen_capture_cursor(settings.shot_cursor)
     // 浮条收起、覆盖窗叫回来：编码进度、成片状态都在截图层上给用户看；
     // 托盘菜单也换回「截取」。
     win_hud.hide()
@@ -6407,6 +6420,32 @@ fn main raise {
               // 全局截屏快捷键（`T486`）：进捕获态，下一颗键归它。
               shot.hk_typing = true
               shot.status = "按下全局截屏快捷键（Esc 取消，Delete 清除）"
+            } else if row == 6 || row == 7 {
+              // 截图 / 录屏是否带鼠标指针（`T491`）：点一下翻转并立刻下发——
+              // 截图那条下一次抓屏就生效，录屏那条起录时才读。
+              if row == 6 {
+                settings.shot_cursor = !settings.shot_cursor
+                shot.status = if settings.shot_cursor {
+                  "截图将包含鼠标"
+                } else {
+                  "截图不含鼠标"
+                }
+              } else {
+                settings.rec_cursor = !settings.rec_cursor
+                shot.status = if settings.rec_cursor {
+                  "录屏将包含鼠标"
+                } else {
+                  "录屏不含鼠标"
+                }
+              }
+              // 录制中不动全局档：那一档正被录屏帧使用，改了会让同一段视频
+              // 前后半段的指针忽有忽无；新值下次抓屏 / 起录再生效。
+              if shot.rec is None {
+                let _ = @native-common.native_screen_capture_cursor(
+                  settings.shot_cursor,
+                )
+              }
+              persist_settings(settings)
             } else {
               match
                 settings_cycle(

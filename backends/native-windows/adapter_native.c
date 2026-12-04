@@ -15691,6 +15691,12 @@ static BOOL CALLBACK moonui_native_capture_display_cb(HMONITOR mon, HDC hdc,
   return FALSE;
 }
 
+/* 抓屏是否带鼠标指针（`T491`）：Windows 的 BitBlt 抓屏本就不合成指针，
+ * 高低两档没有区别，本条缺席返回 -2——调用方忽略即可。 */
+int moonui_native_screen_capture_cursor(int on) {
+  return -2;
+}
+
 moonbit_bytes_t moonui_native_screen_capture_display(int index, int x, int y,
                                                      int w, int h) {
   MoonuiCaptureDisplayCtx ctx;

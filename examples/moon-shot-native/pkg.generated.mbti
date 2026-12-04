@@ -100,7 +100,7 @@ pub fn distribute_annots(Array[Annot], Int32) -> Array[Annot]
 
 pub fn downscale_rgba2x(Bytes, Int32, Int32) -> Bytes
 
-pub fn draw_main_window(@moonui.DrawList, @moonui.PaintEnv, Theme, String, Int32, Int32, String, String, String) -> Unit
+pub fn draw_main_window(@moonui.DrawList, @moonui.PaintEnv, Theme, String, Int32, Int32, String, String, Bool, Bool, String) -> Unit
 
 pub fn ease_out_cubic(Double) -> Double
 
@@ -721,6 +721,8 @@ pub(all) struct Settings {
   mut width : Int32
   mut theme : Theme
   mut rec_format : String
+  mut shot_cursor : Bool
+  mut rec_cursor : Bool
   mut hotkey : String
   mut keys : Array[(String, String)]
   mut wm : Watermark

@@ -1550,6 +1550,15 @@ static void moonui_native_composite_above_scrolls(NSView *root, NSRect clip) {
  * width/height 是像素，所以按 scale = width / frame.width 换算 sourceRect。
  * 低版本（< 14）返回空 bytes——本 example 的目标就是 macOS 15+，不为更老的
  * 系统再养一条 CG 路径。 */
+/* 抓屏是否合成鼠标指针（`T491`）：全局一颗开关，四条抓屏入口都读它。
+ * 默认 0 = 不带——静态截图的老口径；录屏起录时由 MoonBit 按设置设 1。 */
+static int moonui_native_capture_cursor = 0;
+
+int moonui_native_screen_capture_cursor(int on) {
+  moonui_native_capture_cursor = (on != 0);
+  return 0;
+}
+
 moonbit_bytes_t moonui_native_screen_capture(int x, int y, int w, int h) {
   TRACE("screen_capture");
   if (w <= 0 || h <= 0) {
@@ -1646,7 +1655,8 @@ moonbit_bytes_t moonui_native_screen_capture(int x, int y, int w, int h) {
       [cfg setScalesToFit:YES];
       [cfg setDestinationRect:CGRectMake(0, 0, (CGFloat)w, (CGFloat)h)];
       [cfg setCaptureResolution:SCCaptureResolutionBest];
-      [cfg setShowsCursor:NO];
+      /* 指针开关（`T491`）：这条老路径也按全局口径，截屏默认不带、录屏起录切 1。 */
+      [cfg setShowsCursor:(moonui_native_capture_cursor != 0)];
       [cfg setCapturesAudio:NO];
       sem2 = dispatch_semaphore_create(0);
       [SCScreenshotManager
@@ -1904,8 +1914,8 @@ static moonbit_bytes_t moonui_native_screen_capture_display_impl(
 
 moonbit_bytes_t moonui_native_screen_capture_display(int index, int x, int y,
                                                      int w, int h) {
-  return moonui_native_screen_capture_display_impl(index, x, y, w, h, w, h,
-                                                   nil, 0);
+  return moonui_native_screen_capture_display_impl(
+      index, x, y, w, h, w, h, nil, moonui_native_capture_cursor);
 }
 
 moonbit_bytes_t moonui_native_screen_capture_display_scaled(
@@ -1918,8 +1928,8 @@ moonbit_bytes_t moonui_native_screen_capture_display_scaled(
       return moonbit_make_bytes(0, 0);
     }
   }
-  return moonui_native_screen_capture_display_impl(index, x, y, w, h, out_w,
-                                                   out_h, only, 1);
+  return moonui_native_screen_capture_display_impl(
+      index, x, y, w, h, out_w, out_h, only, moonui_native_capture_cursor);
 }
 
 /* PNG 直解成矩形 RGBA（`T464` 录屏提速）：声明见 adapter.h 段注。
@@ -1987,8 +1997,8 @@ moonbit_bytes_t moonui_native_screen_capture_display_excluding_window(
   if (only == nil) {
     return moonbit_make_bytes(0, 0);
   }
-  return moonui_native_screen_capture_display_impl(index, x, y, w, h, w, h,
-                                                   only, 0);
+  return moonui_native_screen_capture_display_impl(
+      index, x, y, w, h, w, h, only, moonui_native_capture_cursor);
 }
 
 int moonui_native_snapshot_all(const char *dir, int dir_len) {

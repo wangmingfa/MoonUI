@@ -3012,6 +3012,10 @@ int moonui_native_snapshot_all(const char *dir, int dir_len) {
   return -3;
 }
 
+int moonui_native_screen_capture_cursor(int on) {
+  return -2;
+}
+
 moonbit_bytes_t moonui_native_png_rgba_crop(const char *bytes, int len, int x,
                                             int y, int w, int h) {
   return moonbit_make_bytes(0, 0);
