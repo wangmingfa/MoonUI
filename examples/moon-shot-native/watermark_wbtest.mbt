@@ -80,8 +80,13 @@ test "T479 watermark: 色板与名字一一对应，下标轮换/越界兜底" {
 
 ///|
 test "T478 watermark: 档位轮换与回绕；未知值落到第一档" {
-  assert_eq(wm_next(0, wm_angles()), 30)
-  assert_eq(wm_next(60, wm_angles()), 0)
+  // 角度 8 档（`T483`）：-45/-30/0/15/30/45/60/90。
+  assert_eq(wm_angles().length(), 8)
+  assert_eq(wm_angles()[0], -45)
+  assert_eq(wm_angles()[7], 90)
+  assert_eq(wm_next(0, wm_angles()), 15)
+  assert_eq(wm_next(60, wm_angles()), 90)
+  assert_eq(wm_next(90, wm_angles()), -45)
   assert_eq(wm_next(18, wm_sizes()), 24)
   assert_eq(wm_next(48, wm_sizes()), 18)
   // 间距 6 档（`T482`）：100/140/200/280/360/480，280 的下一档是 360。
@@ -91,7 +96,7 @@ test "T478 watermark: 档位轮换与回绕；未知值落到第一档" {
   assert_eq(wm_next(280, wm_gaps()), 360)
   assert_eq(wm_next(480, wm_gaps()), 100)
   // 不在表里的值：下一次点到第一档（一定有变化）。
-  assert_eq(wm_next(77, wm_angles()), 0)
+  assert_eq(wm_next(77, wm_angles()), -45)
   assert_eq(wm_next(1, ([] : Array[Int32])), 1)
 }
 
