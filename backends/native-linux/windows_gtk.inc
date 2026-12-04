@@ -172,11 +172,12 @@ int moonui_native_request_window_close(const char *title, int title_len) {
  * 给摆位算点，算完再交给同后端的 set_position（那一条在 Linux 是空操作）。
  * ========================================================================= */
 
-/* 窗口所在 monitor 的整屏 geometry（逻辑点）与该屏 scale。
- * win 为 NULL / 未上屏 / 查不到 → 主屏（monitor 列表首项，与
- * moonui_display_scale 的取法一致）；都拿不到 → geometry 清零、scale=1。 */
+/* 窗口所在 monitor 的整屏 geometry（逻辑点）与该屏 scale（分数，125% 报
+ * 1.25 而不是整数 API 取整出的 2—— GDK 的 scale_factor 是 int，Wayland
+ * 分数缩放下会向上取整，× 几何得到的"物理像素"凭空多出 60%，抓屏整条链
+ * 的目标面因此被放大，portal 图只填得满左上角）。 */
 static void moonui_p67_monitor_geometry(GtkWidget *win, GdkRectangle *geo,
-                                        int *scale) {
+                                        double *scale) {
   GdkDisplay *d = NULL;
   GdkMonitor *m = NULL;
   int full_ref = 0;
@@ -184,7 +185,7 @@ static void moonui_p67_monitor_geometry(GtkWidget *win, GdkRectangle *geo,
   geo->y = 0;
   geo->width = 0;
   geo->height = 0;
-  *scale = 1;
+  *scale = 1.0;
   if (win != NULL) {
     GdkSurface *surf = gtk_native_get_surface(GTK_NATIVE(win));
     if (surf != NULL) {
@@ -209,8 +210,9 @@ static void moonui_p67_monitor_geometry(GtkWidget *win, GdkRectangle *geo,
   }
   if (m != NULL) {
     gdk_monitor_get_geometry(m, geo);
-    *scale = gdk_monitor_get_scale_factor(m);
-    if (*scale <= 0) *scale = 1;
+    /* 分数缩放真值（GTK 4.14+）：125% 报 1.25；整数 API 会报 2。 */
+    *scale = gdk_monitor_get_scale(m);
+    if (*scale <= 0) *scale = 1.0;
     if (full_ref) g_object_unref(m);
   }
 }
@@ -221,9 +223,10 @@ static void moonui_p67_monitor_geometry(GtkWidget *win, GdkRectangle *geo,
  * 读口，这是已知边界，不拿猜测（例如减一个固定高度）冒充真实可用区。 */
 int64_t moonui_native_screen_work_area(void) {
   GdkRectangle geo;
-  int scale;
+  double scale;
   moonui_p67_monitor_geometry(NULL, &geo, &scale);
-  return moonui_pack2(geo.width * scale, geo.height * scale);
+  return moonui_pack2((int)(geo.width * scale + 0.5),
+                      (int)(geo.height * scale + 0.5));
 }
 
 /* 显示器枚举（`T440`）：布局见 adapter.h 的 `moonui_native_display_list`
@@ -259,7 +262,6 @@ moonbit_bytes_t moonui_native_display_list(void) {
   for (i = 0; i < n; i++) {
     GdkMonitor *m = (GdkMonitor *)g_list_model_get_item(mons, i);
     GdkRectangle geo;
-    int scale = 1;
     if (m == NULL) {
       /* 取不到就当一块 1×1 的零屏不如直接跳过：条目数会与 count 不符，
        * 读端按 count 严格解析就会判整包无效（见 ffi.mbt 的解析器）。 */
@@ -272,14 +274,18 @@ moonbit_bytes_t moonui_native_display_list(void) {
       continue;
     }
     gdk_monitor_get_geometry(m, &geo);
-    scale = gdk_monitor_get_scale_factor(m);
-    if (scale <= 0) scale = 1;
-    MWRITE32(geo.x);
-    MWRITE32(geo.y);
-    MWRITE32(geo.width);
-    MWRITE32(geo.height);
-    MWRITE32(scale * 1000);
-    MWRITE32(i == 0 ? 1 : 0);
+    /* 分数缩放真值（GTK 4.14+），按 per-mille 上报：125% → 1250。
+     * 整数 API gdk_monitor_get_scale_factor 会把 1.25 取整成 2。 */
+    {
+      double fs = gdk_monitor_get_scale(m);
+      if (fs <= 0) fs = 1.0;
+      MWRITE32(geo.x);
+      MWRITE32(geo.y);
+      MWRITE32(geo.width);
+      MWRITE32(geo.height);
+      MWRITE32((int32_t)(fs * 1000.0 + 0.5));
+      MWRITE32(i == 0 ? 1 : 0);
+    }
     g_object_unref(m);
   }
 #undef MWRITE32
@@ -293,9 +299,10 @@ moonbit_bytes_t moonui_native_display_list(void) {
  * 按"工作区"该有的语义把那边扣掉面板，这条会跟着悄悄少一条。 */
 int64_t moonui_native_screen_bounds(void) {
   GdkRectangle geo;
-  int scale;
+  double scale;
   moonui_p67_monitor_geometry(NULL, &geo, &scale);
-  return moonui_pack2(geo.width * scale, geo.height * scale);
+  return moonui_pack2((int)(geo.width * scale + 0.5),
+                      (int)(geo.height * scale + 0.5));
 }
 
 /* 工作区相对整块屏的偏移（`T432`）。这条在 Linux 上恒 (0,0)：GDK4 没有
@@ -312,18 +319,19 @@ int64_t moonui_native_screen_work_area_origin(void) {
 int64_t moonui_native_window_screen_origin(moonui_ptr w) {
   GtkWidget *win = moonui_p66_win(w);
   GdkRectangle geo;
-  int scale;
+  double scale;
   moonui_p67_monitor_geometry(win, &geo, &scale);
-  return moonui_pack2(geo.x * scale, geo.y * scale);
+  return moonui_pack2((int)(geo.x * scale + 0.5), (int)(geo.y * scale + 0.5));
 }
 
 /* 窗口所在那块屏的整屏尺寸，打包 (width, height)，物理像素；兜底同 origin。 */
 int64_t moonui_native_window_screen_size(moonui_ptr w) {
   GtkWidget *win = moonui_p66_win(w);
   GdkRectangle geo;
-  int scale;
+  double scale;
   moonui_p67_monitor_geometry(win, &geo, &scale);
-  return moonui_pack2(geo.width * scale, geo.height * scale);
+  return moonui_pack2((int)(geo.width * scale + 0.5),
+                      (int)(geo.height * scale + 0.5));
 }
 
 /* 当下是不是在用户拖拽改尺寸的会话里。GTK4 把交互式 resize 交给合成器，

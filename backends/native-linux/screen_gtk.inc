@@ -255,7 +255,7 @@ moonbit_bytes_t moonui_native_screen_capture_display(int index, int x, int y,
   GListModel *mons;
   GdkMonitor *m;
   GdkRectangle geo;
-  int scale = 1;
+  double scale = 1.0;
   cairo_surface_t *whole;
   cairo_surface_t *surf;
   cairo_t *cr;
@@ -277,8 +277,13 @@ moonbit_bytes_t moonui_native_screen_capture_display(int index, int x, int y,
     return moonbit_make_bytes(0, 0);
   }
   gdk_monitor_get_geometry(m, &geo);
-  scale = gdk_monitor_get_scale_factor(m);
-  if (scale <= 0) scale = 1;
+  /* 分数缩放真值（125% → 1.25）：portal 图是物理像素，逻辑点 × 它才是物理
+   * 偏移；整数 API 会把 1.25 取整成 2，偏移凭空放大。 */
+  {
+    double fs = gdk_monitor_get_scale(m);
+    if (fs <= 0) fs = 1.0;
+    scale = fs;
+  }
   g_object_unref(m);
   whole = moonui_screen_portal_whole();
   if (whole == 0) {
@@ -321,7 +326,7 @@ moonbit_bytes_t moonui_native_screen_capture_display_scaled(
   GListModel *mons;
   GdkMonitor *m;
   GdkRectangle geo;
-  int scale = 1;
+  double scale = 1.0;
   cairo_surface_t *whole;
   cairo_surface_t *surf;
   cairo_t *cr;
@@ -346,8 +351,12 @@ moonbit_bytes_t moonui_native_screen_capture_display_scaled(
     return moonbit_make_bytes(0, 0);
   }
   gdk_monitor_get_geometry(m, &geo);
-  scale = gdk_monitor_get_scale_factor(m);
-  if (scale <= 0) scale = 1;
+  /* 分数缩放真值，同上一条。 */
+  {
+    double fs = gdk_monitor_get_scale(m);
+    if (fs <= 0) fs = 1.0;
+    scale = fs;
+  }
   g_object_unref(m);
   whole = moonui_screen_portal_whole();
   if (whole == 0) {

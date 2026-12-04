@@ -3431,6 +3431,16 @@ fn main raise {
   @native-common.native_window_set_level(win_shot.handle(), 2) catch {
     _ => ()
   }
+  // Linux Wayland（平台号 0 = Unknown）：摆位归 compositor，普通窗（哪怕无边
+  // 框）会被 KWin 摆进工作区、压不到顶栏——覆盖窗整体被顶栏挤下来一截，抓出的
+  // 图里桌面顶栏和真顶栏叠成"双顶栏"。fullscreen surface 是协议下唯一能盖住
+  // 整块输出（含 panel）的口子；尺寸本来就 == 整屏，语义不变。mac（1）/ Win（2）
+  // 的摆位契约不变，不动。
+  if @native-common.native_host_platform() == 0 {
+    @native-common.native_window_set_fullscreen(win_shot.handle(), true) catch {
+      _ => ()
+    }
+  }
   let root = @moonui.Widget::stack(b, [bg, face, loupe])
   root.set_expand(true) catch {
     _ => ()
