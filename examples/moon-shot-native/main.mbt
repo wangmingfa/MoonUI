@@ -2813,6 +2813,14 @@ fn main raise {
       }
     None => ()
   }
+  // 全屏快照缓存（`T440` 补 ③，对齐 Snow Shot）：进截图层 / 热键重抓时把
+  // **所有**屏幕各抓一帧存这里，之后跨屏只是换缓存里的图 + 挪窗，不再为每次
+  // 跨屏付一次同步抓屏（实测 200–400ms）。下标与 `displays` 一致；空 = 这块
+  // 屏没抓到，切过去时退回按需抓（与之前行为一致）。
+  let caps : Array[Bytes] = Array::make(displays.length(), b"")
+  if display_index >= 0 && png.length() > 0 {
+    caps[display_index] = png
+  }
   // 取证开关（`T444`）：`MOON_SHOT_DEMO_SCROLL=<帧数>` 把这张底图切成互相
   // 重叠的切片，再当"滚动抓到的连续帧"喂给拼接链，打印落点/总高/像素差，
   // 不开窗。值通常是 4；`MOON_SHOT_SCROLL_OUT=<png>` 把拼出来的长图落盘。
@@ -3531,6 +3539,46 @@ fn main raise {
       scale,
     )
     shot.winref_ms = @native-common.native_time_ms()
+  }
+  // 把**所有**屏幕各抓一帧进 `caps`，返回当前屏那一帧（`T440` 补 ③，对齐
+  // Snow Shot「开始截图即全屏快照」）。当前屏的覆盖窗要排除（mac 独有口子；
+  // Win / Linux 的调用方已经把窗藏了），其余屏上没有覆盖窗，用不排除那条。
+  // `display_index < 0`（枚举缺席）退回原来的整屏抓。
+  let snapshot_all = fn() -> Bytes {
+    if display_index < 0 {
+      return @native-common.native_screen_capture(0, 0, pw, ph)
+    }
+    let exclude_active = @native-common.native_host_platform() == 1
+    let mut active : Bytes = b""
+    let mut i = 0
+    while i < displays.length() {
+      let d = displays[i]
+      let i_pw = maxi(1, display_px_wide(d))
+      let i_ph = maxi(1, display_px_high(d))
+      let b = if i == display_index && exclude_active {
+        @native-common.native_screen_capture_display_excluding_window(
+          i,
+          0,
+          0,
+          i_pw,
+          i_ph,
+          win_shot.handle(),
+        ) catch {
+          _ => b""
+        }
+      } else {
+        @native-common.native_screen_capture_display(i, 0, 0, i_pw, i_ph)
+      }
+      caps[i] = b
+      if i == display_index {
+        active = b
+      }
+      i = i + 1
+    }
+    println(
+      "SNAPSHOT_ALL n=\{displays.length()} active=\{display_index} bytes=\{active.length()}",
+    )
+    active
   }
   // 放大镜摆位（`T467` ③）：把"光标处的放大镜该在哪、多大、露不露"算成一次
   // 三件事——尺寸（`set_custom_size`，HEX 文案宽度决定）、落点
@@ -5696,26 +5744,9 @@ fn main raise {
           return true
         }
       }
-      let bytes = if display_index >= 0 {
-        if capture_excludes_own {
-          @native-common.native_screen_capture_display_excluding_window(
-            display_index,
-            0,
-            0,
-            pw,
-            ph,
-            win_shot.handle(),
-          ) catch {
-            _ => b""
-          }
-        } else {
-          @native-common.native_screen_capture_display(
-            display_index, 0, 0, pw, ph,
-          )
-        }
-      } else {
-        @native-common.native_screen_capture(0, 0, pw, ph)
-      }
+      // 一次把**所有**屏幕快照下来（`T440` 补 ③）：之后跨屏只换 `caps` 里的
+      // 图，不再为每次跨屏付一次同步抓屏。
+      let bytes = snapshot_all()
       if !capture_excludes_own {
         win_shot.show()
       }
@@ -8391,17 +8422,20 @@ fn main raise {
     }
     // mac：按显示器抓屏。
     //
-    // 这里用**不排除窗口**的那条口子（`native_screen_capture_display`）而不是
-    // `..._excluding_window`：抓屏发生在挪窗**之前**，覆盖窗还压在旧屏上，
-    // 目标屏上没有它；排除档只是多拼一份窗口过滤器。主设置窗与贴图窗本来就
-    // 该留在画面里（`T470`），不排除正合适。Windows / Linux 没有排除档，要
-    // 先把覆盖窗藏起来、等 compositor 撤掉再抓（与 `recapture` 同一纪律，
-    // 节拍也用独立的 Ticker）。
-    if @native-common.native_host_platform() == 1 {
-      let bytes = @native-common.native_screen_capture_display(
-        idx, 0, 0, next_pw, next_ph,
-      )
-      finish(bytes, @native-common.native_time_ms() - t0)
+    // 缓存没命中（比如 `MOON_SHOT_START=capture` 直接进截图层，没走
+    // `recapture`）时才走这条路：顺手把**所有**屏补齐进 `caps`，第一次跨屏
+    // 付 N 次抓屏，之后都走缓存。抓屏仍发生在挪窗之前，覆盖窗还压在旧屏上。
+    // Windows / Linux 没有排除档，要先把覆盖窗藏起来、等 compositor 撤掉
+    // 再抓（与 `recapture` 同一纪律，节拍也用独立的 Ticker）。
+    let cached = if idx < caps.length() { caps[idx] } else { b"" }
+    if cached.length() > 0 {
+      // 缓存命中（正常路径）：开截图层 / 热键重抓时已经把每块屏都抓过一帧，
+      // 这里只换图 + 挪窗，**0 次抓屏**。切屏从 200–400ms 降到十几毫秒，
+      // 与 Snow Shot"开始截图即全屏快照"是同一套语义（快照冻结在会话开始）。
+      finish(cached, 0)
+    } else if @native-common.native_host_platform() == 1 {
+      let _ = snapshot_all()
+      finish(caps[idx], @native-common.native_time_ms() - t0)
     } else {
       win_shot.hide()
       let start = @native-common.native_time_ms()
@@ -8412,10 +8446,8 @@ fn main raise {
           return true
         }
         let c0 = @native-common.native_time_ms()
-        let bytes = @native-common.native_screen_capture_display(
-          idx, 0, 0, next_pw, next_ph,
-        )
-        finish(bytes, @native-common.native_time_ms() - c0)
+        let _ = snapshot_all()
+        finish(caps[idx], @native-common.native_time_ms() - c0)
         win_shot.show()
         false
       })
