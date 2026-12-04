@@ -342,6 +342,30 @@ void moonui_native_window_set_position(moonui_ptr w, int x, int y) {
   (void)y;
 }
 
+/* 交互式搬窗（T462 修复）。GTK4 没有 gtk_window_move、Wayland 也没有客户端
+ * 摆位的入口，但有一条「把这一击交给合成器拖动」的公开路径：
+ * gdk_toplevel_begin_move（X11 走 _NET_WM_MOVERESIZE，Wayland 走
+ * xdg_toplevel.move）。它接管到松手，正是拖动贴图窗要的手感。
+ *
+ * 设备 / 按钮 / 时间戳 / 坐标都取 moonui_click_pressed 记下的那一颗（信号早已
+ * 返回，get_current_event 拿不到）。只在左键按下之后、松手之前有效；窗口对不
+ * 上或还没按过键就返 0，让 Core 退回逐帧路径（那条在 Linux 上是空操作）。 */
+int moonui_native_window_begin_move(moonui_ptr w) {
+  GtkWidget *win = moonui_p66_win(w);
+  GdkSurface *surf;
+  if (win == NULL || moonui_press_win != win || moonui_press_device == NULL) {
+    return 0;
+  }
+  surf = gtk_native_get_surface(GTK_NATIVE(win));
+  if (surf == NULL || !GDK_IS_TOPLEVEL(surf)) {
+    return 0;
+  }
+  gdk_toplevel_begin_move(GDK_TOPLEVEL(surf), moonui_press_device,
+                          (int)moonui_press_button, moonui_press_x,
+                          moonui_press_y, moonui_press_time);
+  return 1;
+}
+
 /* 读窗口位置。GTK4 没有任何窗口位置读口（gtk_window_get_position 也已移除），
  * 与空操作的 set_position 保持一致回打包的 (0,0)。Linux 上 `Moved` 不会由
  * 后端产生，消费点（Core 的 push_move）在本平台不会拿到这条读数。 */

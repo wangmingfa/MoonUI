@@ -77,10 +77,11 @@ macOS 走 ScreenCaptureKit，Windows 走 BitBlt + GDI+，Linux 只做 Wayland
   校验回环。
 - 录屏：`⌘R` / Ctrl+R 起停（裸 `R` 是矩形工具，故走修饰键）。录制中状态栏
   按秒计时（放大镜自动收起），停止时按当前选区裁剪，默认编码成 **MP4**
-  （`MoonShot_rec_<时间戳>.mp4`）。**macOS 上视频轨是 H.264**（VideoToolbox
-  硬件编码，`avc1` + `avcC`）：体积与编码速度接近 SnowShot，访达缩略图 /
-  空格预览 / ffmpeg / VLC 均已验证；Windows / Linux 仍走 MJPEG（`jpeg` 轨，
-  同一批解码器可解）。设置面板"录制格式"一行可切成 GIF（`.gif`）。macOS 上覆盖窗从抓
+  （`MoonShot_rec_<时间戳>.mp4`）。**三端视频轨都是 H.264**：macOS 走
+  VideoToolbox，Windows 走 Media Foundation，Linux 走 libavcodec 的
+  `h264_vaapi`（没有 VAAPI 时回退 `libx264`；构建时没装 libavcodec 开发包
+  则整条落回 MJPEG）。体积与编码速度接近 SnowShot，访达缩略图 / 空格预览 /
+  ffmpeg / VLC 均已验证。设置面板"录制格式"一行可切成 GIF（`.gif`）。macOS 上覆盖窗从抓
   屏内容里排除；Windows / Linux 的帧里会有覆盖窗自己（抓屏没有"排除自窗"
   这一档）。Retina 整屏（物理宽 ≥1920）按**逻辑分辨率**落盘，文件约为原来
   的 1/4，编码也快约 4 倍（小选区保持原分辨率）。相邻两拍画面逐字节相同
@@ -127,7 +128,7 @@ macOS 首次抓屏系统会要「屏幕录制」授权，授权记在启动它�
 | `MOON_SHOT_RECORD_OUT=<gif>` | 藏窗后连续帧写 GIF（配合 `MOON_SHOT_RECORD_FRAMES` / `MOON_SHOT_RECORD_INTERVAL`，可再加 `MOON_SHOT_RECORD_APNG`） |
 | `MOON_SHOT_JPEG_OUT=<路径>` | 合成 256×256 图编码成单张 JPEG 落盘（不开窗，ffmpeg 取证） |
 | `MOON_SHOT_MP4_OUT=<路径>` | 合成 8 帧编码成 MP4（MJPEG）落盘（不开窗，ffmpeg / AVFoundation 取证） |
-| `MOON_SHOT_MP4_H264_OUT=<路径>` | 合成 32 帧经 VideoToolbox 编成 H.264 MP4 落盘（macOS；不开窗，ffmpeg / AVFoundation / qlmanage 取证） |
+| `MOON_SHOT_MP4_H264_OUT=<路径>` | 合成 32 帧经平台编码器（macOS VideoToolbox / Windows Media Foundation / Linux libavcodec VAAPI 或 x264）编成 H.264 MP4 落盘（不开窗，ffmpeg / AVFoundation / qlmanage 取证） |
 
 脚本链（上面任一探针、`SNAP_DIR`、`DEMO_PIN*`、`RECORD_OUT`、`TRAY_CLICK` 等）
 会跳过托盘安装并在完成后退回主页面自动退出，方便 CI；正常启动则常驻托盘。
@@ -136,8 +137,11 @@ macOS 首次抓屏系统会要「屏幕录制」授权，授权记在启动它�
 
 - **macOS**：已验证，抓屏 / 窗口枚举 / 整窗抓 / 托盘 / Dock 图标动态显隐都在本机
   真跑；录屏 mp4 走 VideoToolbox H.264 硬编。
-- **Windows**：实现齐全（BitBlt + GDI+），但只有 mingw 编译级证据，**没有真机
-  读数**；录屏 mp4 仍走 MJPEG。
+- **Windows**：实现齐全（BitBlt + GDI+），编译级证据之外只有本机 mingw 交叉
+  编的守卫，**没有真机读数**；录屏 mp4 走 Media Foundation H.264（编码器不可用
+  时回退 MJPEG）。
+- **Linux**：GTK4 实现齐全，但同样只有编译级证据；录屏 mp4 走 libavcodec
+  的 VAAPI H.264（无 VAAPI 时回退 x264；没装 libavcodec 开发包则 MJPEG）。
 - **Linux-Wayland**：portal 抓屏可用；窗口枚举、窗口级置顶属于协议不给的能力，
   诚实缺席（悬停保持手动框选，不算坏）。
 - **不做**（对照上游后明确不做的）：OCR、二维码、表格还原、翻译、文档导出、水印、

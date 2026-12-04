@@ -88,6 +88,9 @@ extern "c" fn c_canvas_clip_rect(
 extern "c" fn c_canvas_translate(c : Int64, dx : Int32, dy : Int32) -> Int32 = "moonui_canvas_translate"
 
 ///|
+extern "c" fn c_canvas_rotate(c : Int64, deg_permille : Int32) -> Int32 = "moonui_canvas_rotate"
+
+///|
 extern "c" fn c_canvas_fill_rect(
   c : Int64,
   x : Int32,
@@ -412,6 +415,16 @@ pub fn canvas_translate(
 }
 
 ///|
+/// 旋转坐标系（`T466`）：绕当前原点顺时针转 `degrees`（度，受 save/restore
+/// 管）。口径与 `moonui_canvas_stroke_arc` 一致：y 向下、顺时针为正。
+pub fn canvas_rotate(
+  c : Canvas,
+  degrees : Double,
+) -> Unit raise @moonui.UiError {
+  canvas_check(c_canvas_rotate(c.ptr, (degrees * 1000.0).to_int()), "旋转")
+}
+
+///|
 /// 圆角矩形填充。radius 是逻辑像素（这里换千分比过 FFI，与皮肤通道同口径）。
 /// alpha 0..255（默认 255 不透明；T98② 毛玻璃起半透底走这条）。
 pub fn canvas_fill_rect(
@@ -683,6 +696,10 @@ pub fn canvas_measure_text_kern(
 
 ///|
 /// 文本绘制（y 是顶边，物理像素）。
+///
+/// `weight` 是**位掩码**（`T463`）：bit1 = 粗体、bit2 = 斜体，可叠加。
+/// 用位而不是加参数是为了不动画布 ABI——三端 C 的签名与既有调用方逐字不变，
+/// 老值 0/2 的含义也逐位不变。
 pub fn canvas_draw_text(
   c : Canvas,
   text : String,
@@ -690,6 +707,7 @@ pub fn canvas_draw_text(
   y : Int32,
   size : Double,
   bold~ : Bool = false,
+  italic~ : Bool = false,
   rgb~ : Int32,
 ) -> Unit raise @moonui.UiError {
   let t = @utf8.encode(text)
@@ -701,11 +719,7 @@ pub fn canvas_draw_text(
       x,
       y,
       (size * 1000.0).to_int(),
-      if bold {
-        2
-      } else {
-        0
-      },
+      (if bold { 2 } else { 0 }) + (if italic { 4 } else { 0 }),
       rgb.to_int64(),
     ),
     "画字",

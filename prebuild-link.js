@@ -213,6 +213,14 @@ function linuxNativeLinkFlags() {
   if (lslibs.status === 0) {
     extra += " " + lslibs.stdout.toString().trim()
   }
+  // 录屏 H.264（T477）：与编译侧同一道可选探测。装了 libavcodec 就链进来，
+  // 没装就只编空桩（那侧也不会定义 MOONUI_HAVE_AVCODEC）。
+  const avlibs = spawnSync("pkg-config", ["--libs", "libavcodec", "libavutil"], {
+    stdio: ["ignore", "pipe", "pipe"],
+  })
+  if (avlibs.status === 0) {
+    extra += " " + avlibs.stdout.toString().trim()
+  }
   return (r.stdout.toString().trim() + extra).trim()
 }
 
@@ -282,6 +290,30 @@ function linuxNativeCompileFlags() {
         if (f.length > 0) flags.push(f)
       }
     }
+  }
+  // 录屏 H.264（T477）：libavcodec 是**可选**依赖。装了就开
+  // MOONUI_HAVE_AVCODEC（video_gtk.inc 的真实现分支）并带头路径；没装就
+  // 编空桩，录屏落回 MJPEG，GTK 构建不受影响。
+  const avc = spawnSync("pkg-config", ["--exists", "libavcodec", "libavutil"], {
+    stdio: ["ignore", "ignore", "ignore"],
+  })
+  if (avc.status === 0) {
+    flags.push("-DMOONUI_HAVE_AVCODEC")
+    const avcf = spawnSync(
+      "pkg-config",
+      ["--cflags", "libavcodec", "libavutil"],
+      { stdio: ["ignore", "pipe", "pipe"] },
+    )
+    if (avcf.status === 0) {
+      for (const f of avcf.stdout.toString().trim().split(/\s+/)) {
+        if (f.length > 0) flags.push(f)
+      }
+    }
+  } else {
+    process.stderr.write(
+      "[prebuild] 没有 libavcodec / libavutil 开发包：Linux 录屏 H.264 会落回 MJPEG（T477）。\n" +
+        "  需要时装 ffmpeg 的开发包（Debian/Ubuntu: libavcodec-dev libavutil-dev）。\n",
+    )
   }
   return flags
 }

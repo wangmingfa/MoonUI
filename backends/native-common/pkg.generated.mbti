@@ -27,7 +27,7 @@ pub fn canvas_draw_image(Canvas, Bytes, Int32, Int32, Int32, Int32) -> Unit rais
 
 pub fn canvas_draw_image_upright(Canvas, Bytes, Int32, Int32, Int32, Int32) -> Unit raise @moonui.UiError
 
-pub fn canvas_draw_text(Canvas, String, Int32, Int32, Double, bold? : Bool, rgb~ : Int32) -> Unit raise @moonui.UiError
+pub fn canvas_draw_text(Canvas, String, Int32, Int32, Double, bold? : Bool, italic? : Bool, rgb~ : Int32) -> Unit raise @moonui.UiError
 
 pub fn canvas_draw_text_kern(Canvas, String, Int32, Int32, Double, Double, bold? : Bool, rgb~ : Int32) -> Unit raise @moonui.UiError
 
@@ -80,6 +80,8 @@ pub fn canvas_read_pixel(Canvas, Int32, Int32) -> Int32 raise @moonui.UiError
 pub fn canvas_read_region(Canvas, Int32, Int32, Int32, Int32, Int32) -> Bytes
 
 pub fn canvas_restore(Canvas) -> Unit raise @moonui.UiError
+
+pub fn canvas_rotate(Canvas, Double) -> Unit raise @moonui.UiError
 
 pub fn canvas_save(Canvas) -> Unit raise @moonui.UiError
 
@@ -419,6 +421,8 @@ pub fn native_vt_destroy(Int64) -> Unit
 
 pub fn native_vt_encode(Int64, Bytes, Int32) -> Bytes
 
+pub fn native_vt_flush(Int64) -> Bytes
+
 pub fn native_vt_last_key(Int64) -> Int32
 
 pub fn native_wait_messages(Int32) -> Int32
@@ -492,6 +496,8 @@ pub fn native_widget_text(@moonui.NativeHandle) -> String raise @moonui.UiError
 pub fn native_widget_value(@moonui.NativeHandle) -> Int32 raise @moonui.UiError
 
 pub fn native_widget_visible(@moonui.NativeHandle) -> Bool raise @moonui.UiError
+
+pub fn native_window_begin_move(@moonui.NativeHandle) -> Bool raise @moonui.UiError
 
 pub fn native_window_capture_at(Int32, Int32) -> Bytes
 
@@ -630,6 +636,7 @@ pub fn CanvasPainter::fill_rect(Self, Double, Double, Double, Double, Double, In
 pub fn CanvasPainter::line(Self, Double, Double, Double, Double, Double, Int32) -> Unit raise @moonui.UiError
 pub fn CanvasPainter::measure_text(Self, String, Double, Bool) -> (Double, Double) raise @moonui.UiError
 pub fn CanvasPainter::restore(Self) -> Unit raise @moonui.UiError
+pub fn CanvasPainter::rotate(Self, Double) -> Unit raise @moonui.UiError
 pub fn CanvasPainter::save(Self) -> Unit raise @moonui.UiError
 pub fn CanvasPainter::shadow(Self, Double, Double, Double, Int32) -> Unit raise @moonui.UiError
 pub fn CanvasPainter::stroke_arc(Self, Double, Double, Double, Double, Double, Double, Int32) -> Unit raise @moonui.UiError

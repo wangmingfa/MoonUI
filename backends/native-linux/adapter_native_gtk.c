@@ -435,6 +435,16 @@ static int moonui_mouse_px = 0, moonui_mouse_py = 0;
 static double moonui_mouse_wx = 0, moonui_mouse_wy = 0;
 static int moonui_mouse_ldx = 0, moonui_mouse_ldy = 0;
 
+/* 交互式搬窗（T462 修复）：左键按下那一刻的设备 / 按钮 / 时间戳 / 窗口内坐标。
+ * Core 处理完这次按下后才来调 moonui_native_window_begin_move，GTK 的信号早已
+ * 返回、get_current_event 取不到，只能按下时先记一笔。只记左键，每颗新按下
+ * 覆盖上一颗。 */
+static GtkWidget *moonui_press_win = NULL;
+static GdkDevice *moonui_press_device = NULL;
+static guint moonui_press_button = 1;
+static guint32 moonui_press_time = 0;
+static double moonui_press_x = 0, moonui_press_y = 0;
+
 /* 手势全局状态 */
 static moonui_closure_fn moonui_gesture_fn = 0;
 static void *moonui_gesture_closure = 0;
@@ -1554,6 +1564,15 @@ static void moonui_click_pressed(GtkGestureClick *gesture, int n_press, double x
   double cx, cy;
   (void)data;
   if (button < 0) return; /* ABI 里没有这颗钮，整条丢掉 */
+  /* T462：记下这一击，供 moonui_native_window_begin_move 交给合成器。 */
+  if (ev != NULL && button == 0) {
+    moonui_press_win = win;
+    moonui_press_device = gdk_event_get_device(ev);
+    moonui_press_button = gdk_button_event_get_button(ev);
+    moonui_press_time = gdk_event_get_time(ev);
+    moonui_press_x = x;
+    moonui_press_y = y;
+  }
   moonui_client_xy(win, x, y, &cx, &cy);
   moonui_mouse_owner_ptr = moonui_owner_at(win, x, y);
   /* 指针捕获（T355，同 mac 半）：左键在自绘面（kind 18）上按下 → 记下这块面，
@@ -2676,6 +2695,7 @@ static const char *moonui_hotkey_desc(int idx) {
 #include "hud_gtk.inc"
 #include "popup_gtk.inc"
 #include "screen_gtk.inc"
+#include "video_gtk.inc"
 #endif
 MoonuiRenderBackend moonui_render_backend_parse(const char *s) {
   if (s == NULL) {
@@ -3878,12 +3898,6 @@ moonui_ptr moonui_native_walk_dir(const char *path, int len) {
   return (moonui_ptr)out;
 }
 
-moonui_ptr moonui_native_vt_create(int width, int height, int fps, int bitrate) { return 0; }
-moonbit_bytes_t moonui_native_vt_encode(moonui_ptr session, const char *rgba,
-                                        int rgba_len, int pts_ms) { return 0; }
-int moonui_native_vt_last_key(moonui_ptr session) { return 0; }
-moonbit_bytes_t moonui_native_vt_avcc(moonui_ptr session) { return 0; }
-void moonui_native_vt_destroy(moonui_ptr session) { }
 
 #ifdef MOONUI_MOCK_GTK
 /* 假头构建专用：手写实现文件的替身，保住"每个 ABI 符号都有定义"。 */
@@ -3893,6 +3907,7 @@ void moonui_native_window_set_min_size(moonui_ptr w, int width, int height) { }
 int64_t moonui_native_window_min_size(moonui_ptr w) { return 0; }
 int moonui_native_window_in_live_resize(moonui_ptr w) { return 0; }
 void moonui_native_window_set_position(moonui_ptr w, int x, int y) { }
+int moonui_native_window_begin_move(moonui_ptr w) { return 0; }
 int64_t moonui_native_window_position(moonui_ptr w) { return 0; }
 void moonui_native_window_move_external(moonui_ptr w, int x, int y) { }
 void moonui_native_window_drag_step(moonui_ptr w, int x, int y) { }
@@ -3951,6 +3966,7 @@ int moonui_canvas_save(moonui_ptr canvas) { return 0; }
 int moonui_canvas_restore(moonui_ptr canvas) { return 0; }
 int moonui_canvas_clip_rect(moonui_ptr canvas, int x, int y, int w, int h) { return 0; }
 int moonui_canvas_translate(moonui_ptr canvas, int dx, int dy) { return 0; }
+int moonui_canvas_rotate(moonui_ptr canvas, int deg_permille) { return 0; }
 int moonui_canvas_fill_rect(moonui_ptr canvas, int x, int y, int w, int h,
                             int radius_permille, int64_t rgb, int alpha) { return 0; }
 int moonui_canvas_blur_region(moonui_ptr canvas, int x, int y, int w, int h,
@@ -4125,4 +4141,11 @@ int moonui_native_hud_move(moonui_ptr hud, int x, int y) { return 0; }
 int moonui_native_hud_close(moonui_ptr hud) { return 0; }
 int moonui_native_local_date(char *buf, int cap) { return 0; }
 int moonui_native_local_datetime(char *buf, int cap) { return 0; }
+moonui_ptr moonui_native_vt_create(int width, int height, int fps, int bitrate) { return 0; }
+moonbit_bytes_t moonui_native_vt_encode(moonui_ptr session, const char *rgba,
+                                        int rgba_len, int pts_ms) { return 0; }
+moonbit_bytes_t moonui_native_vt_flush(moonui_ptr session) { return 0; }
+int moonui_native_vt_last_key(moonui_ptr session) { return 0; }
+moonbit_bytes_t moonui_native_vt_avcc(moonui_ptr session) { return 0; }
+void moonui_native_vt_destroy(moonui_ptr session) { }
 #endif

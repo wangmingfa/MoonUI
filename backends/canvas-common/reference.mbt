@@ -349,6 +349,21 @@ pub impl Painter for RefCanvas with fn text(self, text, x, y, size, bold, rgb) -
 }
 
 ///|
+/// 斜体（`T463`）：参考器不解析字形轮廓，按正体画（只证明"画了、在哪、什么
+/// 色"）；真机上的倾斜由各平台字体兑现。
+pub impl Painter for RefCanvas with fn text_italic(
+  self,
+  text,
+  x,
+  y,
+  size,
+  bold,
+  rgb,
+) -> Unit raise @moonui.UiError {
+  Painter::text(self, text, x, y, size, bold, rgb)
+}
+
+///|
 pub impl Painter for RefCanvas with fn text_tabular(
   self,
   text,
@@ -491,4 +506,12 @@ pub impl Painter for RefCanvas with fn clip_rect(self, x, y, w, h) -> Unit raise
 pub impl Painter for RefCanvas with fn translate(self, dx, dy) -> Unit raise @moonui.UiError {
   self.tx += px(dx)
   self.ty += px(dy)
+}
+
+///|
+/// 旋转在参考器里没有对应像素：它的作用只是"证明命令到过这里"，具体倾斜
+/// 由真后端兑现。记成空操作，不把边界算歪（旋转后的包围盒要精确算就是另一
+/// 套几何，参考器不承担）。
+pub impl Painter for RefCanvas with fn rotate(_self, _degrees) -> Unit raise @moonui.UiError {
+  ()
 }

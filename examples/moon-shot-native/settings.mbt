@@ -91,6 +91,11 @@ pub(all) struct Settings {
   mut theme : Theme
   /// 录屏输出格式（`T464`）：`"mp4"`（默认）或 `"gif"`。
   mut rec_format : String
+  /// 快捷键覆盖项（`T465`）：`(动作 id, chord)`，只存与默认表的差异。
+  /// 空 = 全用默认键位（老存档天然兼容）。
+  mut keys : Array[(String, String)]
+  /// 水印参数（`T466`）：开关/正文/角度/字号/间距。
+  mut wm : Watermark
 }
 
 ///|
@@ -101,6 +106,8 @@ pub fn Settings::default() -> Settings {
     width: 1,
     theme: Dark,
     rec_format: "mp4",
+    keys: [],
+    wm: Watermark::default(),
   }
 }
 
@@ -117,12 +124,24 @@ fn parse_i32(text : String, fallback : Int32) -> Int32 {
 /// 解析：逐行 `key=value`，`#` 开头与空行忽略，未知键忽略，数值坏掉保留原值
 /// （默认）。**不 raise**——设置文件坏掉不该让截图工具起不来。
 pub fn Settings::parse(text : String, base : Settings) -> Settings {
+  let keys : Array[(String, String)] = []
+  for k in base.keys {
+    keys.push(k)
+  }
   let out = Settings::{
     save_dir: base.save_dir,
     color: base.color,
     width: base.width,
     theme: base.theme,
     rec_format: base.rec_format,
+    keys,
+    wm: Watermark::{
+      enabled: base.wm.enabled,
+      text: base.wm.text,
+      angle: base.wm.angle,
+      size: base.wm.size,
+      gap: base.wm.gap,
+    },
   }
   for raw in text.split("\n") {
     // `trim` 给的是视图，`split` 收 String——先 own 一份，否则按视图切出来的
@@ -143,6 +162,10 @@ pub fn Settings::parse(text : String, base : Settings) -> Settings {
       }
       if key == "save_dir" {
         out.save_dir = val
+      } else if key.has_prefix("key.") {
+        // 快捷键覆盖（`T465`）：键名去掉 `key.` 后交 `KeyMap` 认；这里不校验
+        // 动作与 chord，写错了在 `KeyMap::apply_overrides` 里按条忽略。
+        out.keys.push((key[4:].to_owned(), val))
       } else if key == "color" {
         out.color = parse_i32(val, out.color)
       } else if key == "width" {
@@ -154,6 +177,21 @@ pub fn Settings::parse(text : String, base : Settings) -> Settings {
         if val == "mp4" || val == "gif" {
           out.rec_format = val
         }
+      } else if key == "watermark" {
+        // 开关（`T466`）：on/off、1/0 都认；写别的当没写。
+        if val == "on" || val == "1" || val == "true" {
+          out.wm.enabled = true
+        } else if val == "off" || val == "0" || val == "false" {
+          out.wm.enabled = false
+        }
+      } else if key == "watermark_text" {
+        out.wm.text = val
+      } else if key == "watermark_angle" {
+        out.wm.angle = parse_i32(val, out.wm.angle)
+      } else if key == "watermark_size" {
+        out.wm.size = parse_i32(val, out.wm.size)
+      } else if key == "watermark_gap" {
+        out.wm.gap = parse_i32(val, out.wm.gap)
       }
     }
   }
@@ -168,31 +206,46 @@ pub fn Settings::to_text(self : Settings) -> String {
     Dark => "dark"
     Light => "light"
   }
-  "# moon-shot 设置（T442）：逐行 key=value\n" +
-  "save_dir=" +
-  self.save_dir +
-  "\ncolor=" +
-  self.color.to_string() +
-  "\nwidth=" +
-  self.width.to_string() +
-  "\ntheme=" +
-  t +
-  "\nrec_format=" +
-  self.rec_format +
-  "\n"
+  let mut out = "# moon-shot 设置（T442）：逐行 key=value\n" +
+    "save_dir=" +
+    self.save_dir +
+    "\ncolor=" +
+    self.color.to_string() +
+    "\nwidth=" +
+    self.width.to_string() +
+    "\ntheme=" +
+    t +
+    "\nrec_format=" +
+    self.rec_format +
+    "\nwatermark=" +
+    (if self.wm.enabled { "on" } else { "off" }) +
+    "\nwatermark_text=" +
+    self.wm.text +
+    "\nwatermark_angle=" +
+    self.wm.angle.to_string() +
+    "\nwatermark_size=" +
+    self.wm.size.to_string() +
+    "\nwatermark_gap=" +
+    self.wm.gap.to_string() +
+    "\n"
+  // 快捷键覆盖（`T465`）：只写与默认表的差异，且固定按 `self.keys` 的顺序。
+  for (id, chord) in self.keys {
+    out = out + "key." + id + "=" + chord + "\n"
+  }
+  out
 }
 
 ///|
-/// 设置面板的格子布局：居中一张卡，5 行 × 44pt，返回 `[x,y,w,h]`（行序恒定：
-/// 0 保存目录 / 1 默认颜色 / 2 默认线宽 / 3 主题 / 4 录制格式）。与工具条同一
-/// 条纪律——画与判共用这一份坐标。
+/// 设置面板的格子布局：居中一张卡，7 行 × 44pt，返回 `[x,y,w,h]`（行序恒定：
+/// 0 保存目录 / 1 默认颜色 / 2 默认线宽 / 3 主题 / 4 录制格式 / 5 快捷键 /
+/// 6 水印）。与工具条同一条纪律——画与判共用这一份坐标。
 pub fn settings_layout(
   vw : Double,
   vh : Double,
 ) -> Array[(Double, Double, Double, Double)] {
   let card_w = clampf(vw - 80.0, 320.0, 460.0)
   let row_h = 44.0
-  let rows = 5
+  let rows = 7
   let card_h = row_h * rows.to_double() + 16.0
   let x0 = (vw - card_w) / 2.0
   let y0 = (vh - card_h) / 2.0
@@ -222,7 +275,8 @@ pub fn settings_hit(vw : Double, vh : Double, x : Double, y : Double) -> Int32? 
 
 ///|
 /// 点一行之后的新值（纯函数，判据直接钉）：`row` 0 目录不轮换（返回 None，
-/// 面板只回显），1/2 在下标空间里 +1 取模，3 主题翻转，4 录制格式 mp4↔gif。
+/// 面板只回显），1/2 在下标空间里 +1 取模，3 主题翻转，4 录制格式 mp4↔gif，
+/// 5 快捷键是入口（由调用方开键位页，这里同样返回 None）。
 pub fn settings_cycle(
   settings : Settings,
   row : Int32,

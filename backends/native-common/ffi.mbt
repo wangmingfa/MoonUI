@@ -102,6 +102,9 @@ extern "c" fn c_window_in_live_resize(w : Int64) -> Int32 = "moonui_native_windo
 extern "c" fn c_window_set_position(w : Int64, x : Int32, y : Int32) -> Unit = "moonui_native_window_set_position"
 
 ///|
+extern "c" fn c_window_begin_move(w : Int64) -> Int32 = "moonui_native_window_begin_move"
+
+///|
 extern "c" fn c_window_position(w : Int64) -> Int64 = "moonui_native_window_position"
 
 ///|
@@ -971,6 +974,19 @@ pub fn native_window_set_position(
 }
 
 ///|
+/// 交互式搬窗（`T462` 修复）：把按下的这一击交给平台接管拖动。返回 `true` =
+/// 平台已接管（调用方不要再逐帧算位移）；`false` = 本平台不接管，走
+/// `native_window_set_position`。
+///
+/// GTK4 没有 `gtk_window_move`（Wayland 更没有客户端摆位），Linux 半用
+/// `gdk_toplevel_begin_move`；mac / Windows 恒 `false`（那两侧逐帧搬窗即可）。
+pub fn native_window_begin_move(
+  h : @moonui.NativeHandle,
+) -> Bool raise @moonui.UiError {
+  c_window_begin_move(handles.resolve(h).0) != 0
+}
+
+///|
 pub fn native_window_position(
   h : @moonui.NativeHandle,
 ) -> (Int32, Int32) raise @moonui.UiError {
@@ -1191,6 +1207,9 @@ extern "c" fn c_vt_encode(
 ) -> Bytes = "moonui_native_vt_encode"
 
 ///|
+extern "c" fn c_vt_flush(sess : Int64) -> Bytes = "moonui_native_vt_flush"
+
+///|
 extern "c" fn c_vt_last_key(sess : Int64) -> Int32 = "moonui_native_vt_last_key"
 
 ///|
@@ -1213,9 +1232,16 @@ pub fn native_vt_create(
 
 ///|
 /// 同步编一帧：`rgba` 是紧打包 RGBA，`pts_ms` 是毫秒时间戳。返回 AVCC 样本
-/// （4 字节 NAL 长度前缀）；空包 = 失败 / 丢帧。
+/// （4 字节 NAL 长度前缀）；空包 = 这一拍还没有样本（编码器在攒帧）或失败。
 pub fn native_vt_encode(sess : Int64, rgba : Bytes, pts_ms : Int32) -> Bytes {
   c_vt_encode(sess, rgba, rgba.length(), pts_ms)
+}
+
+///|
+/// 收尾排空编码器里攒着的样本，一次一个；空包 = 排完了。macOS 的
+/// VideoToolbox 逐帧同步，恒为空；Windows 的 MF MFT 可能攒帧。
+pub fn native_vt_flush(sess : Int64) -> Bytes {
+  c_vt_flush(sess)
 }
 
 ///|

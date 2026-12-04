@@ -1,12 +1,13 @@
 /// MP4 封装器（`T464` 录屏 mp4 输出）。两条视频轨编码：
 ///
-/// - **H.264 / `avc1`**（macOS 优先）：码流由平台原生 VideoToolbox 编出
-///   （`native_vt_*`），本文件只负责容器与样本表。体积与编码速度都接近
-///   SnowShot 那档；Windows / Linux 没有这条原生编码器，仍用 MJPEG。
+/// - **H.264 / `avc1`**（macOS / Windows 优先）：码流由平台原生编码器编出
+///   （macOS VideoToolbox、Windows Media Foundation；`native_vt_*`），本文件
+///   只负责容器与样本表。体积与编码速度都接近 SnowShot 那档；Linux 没有接
+///   原生编码器，仍用 MJPEG。
 /// - **MJPEG / `jpeg`**：纯 MoonBit 基线的 JPEG 帧序列（`jpeg.mbt`）。H.264
-///   编码器超出纯 MoonBit 的量级（与 WebP/VP8 同一条边界），所以非 macOS
-///   保留这条能跑通的路径。MJPEG 体积比 H.264 大、帧间不压缩，但远小于 GIF
-///   且不丢色彩。兼容性口径：
+///   编码器超出纯 MoonBit 的量级（与 WebP/VP8 同一条边界），所以 Linux 以及
+///   平台编码器不可用时的回退路径保留这一条。MJPEG 体积比 H.264 大、帧间不
+///   压缩，但远小于 GIF 且不丢色彩。兼容性口径：
 /// ffmpeg / ffprobe / VLC 可解；macOS 的 AVFoundation（访达缩略图、空格
 /// 预览、QuickTime）也能打开并解码——前提是容器字段按规范写全（`tkhd`
 /// 的启用标志、`vmhd` 的 12 字节载荷、`dinf → dref → url` 三层嵌套，

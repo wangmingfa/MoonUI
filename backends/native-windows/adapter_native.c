@@ -100,6 +100,9 @@
 #include <mfidl.h>
 #include <mfreadwrite.h>
 #include <mferror.h>
+#include <mftransform.h>
+#include <codecapi.h>
+#include <icodecapi.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>
 
@@ -158,6 +161,8 @@ typedef struct {
 #define MOONUI_GDIP_FILLMODE_WINDING 1
 #define MOONUI_GDIP_UNIT_PIXEL 2
 #define MOONUI_GDIP_FONTSTYLE_BOLD 1
+/* GDI+ FontStyleItalic = 2（T463 斜体）。 */
+#define MOONUI_GDIP_FONTSTYLE_ITALIC 2
 #define MOONUI_GDIP_SMOOTH_ANTIALIAS 4
 #define MOONUI_GDIP_TEXTHINT_ANTIALIAS 4
 #define MOONUI_GDIP_COMBINE_INTERSECT 1
@@ -199,6 +204,8 @@ GpStatus WINAPI GdipSetClipRectI(GpGraphics *graphics, INT x, INT y, INT w,
                                  INT h, INT combineMode);
 GpStatus WINAPI GdipTranslateWorldTransform(GpGraphics *graphics, REAL dx,
                                             REAL dy, INT order);
+GpStatus WINAPI GdipRotateWorldTransform(GpGraphics *graphics, REAL angle,
+                                         INT order);
 GpStatus WINAPI GdipCreatePath(INT fillMode, GpPath **path);
 GpStatus WINAPI GdipDeletePath(GpPath *path);
 GpStatus WINAPI GdipAddPathRectangle(GpPath *path, REAL x, REAL y, REAL w,
@@ -4811,6 +4818,14 @@ void moonui_native_window_set_position(moonui_ptr w, int x, int y) {
   SetWindowPos(hwnd, 0, x, y, 0, 0,
                SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER);
   moonui_native_uninhibit(hwnd);
+}
+
+/* 交互式搬窗（`T462` 修复）：Win32 半不接管——`SetWindowPos` 本来就能逐帧
+ * 搬窗。恒返 0，让 Core 继续走逐帧位移。 */
+int moonui_native_window_begin_move(moonui_ptr w) {
+  TRACE("window_begin_move");
+  (void)w;
+  return 0;
 }
 
 int64_t moonui_native_window_position(moonui_ptr w) {
@@ -16317,11 +16332,12 @@ static GpFontFamily *moonui_canvas_font_family(void) {
 
 /* 度量/绘制共用的字体（调用方 GdipDeleteFont）。字号按"物理像素"契约
  * （adapter.h：font_permille/1000；MOONUI_GDIP_UNIT_PIXEL 不再让 GDI+ 按 DPI 抬一档），
- * weight 2=Bold，0/1=Regular（Medium 平台可退 Regular）。失败返回 0。 */
+ * weight 是位掩码（`T463`）：bit1=Bold、bit2=Italic，可叠加。失败返回 0。 */
 static GpFont *moonui_canvas_font_of(int font_permille, int weight) {
   GpFontFamily *family = moonui_canvas_font_family();
   GpFont *font = 0;
-  int style = (weight == 2) ? MOONUI_GDIP_FONTSTYLE_BOLD : 0;
+  int style = ((weight & 2) ? MOONUI_GDIP_FONTSTYLE_BOLD : 0) |
+              ((weight & 4) ? MOONUI_GDIP_FONTSTYLE_ITALIC : 0);
   if (family == 0) {
     return 0;
   }
@@ -16528,6 +16544,21 @@ int moonui_canvas_translate(moonui_ptr canvas, int dx, int dy) {
    * TranslateCTM 同一笔账；这里只有平移，两种序实际等价，先写死语义。 */
   if (GdipTranslateWorldTransform(c->gfx, (REAL)dx, (REAL)dy,
                                   MOONUI_GDIP_MATRIX_APPEND) != MOONUI_GDIP_OK) {
+    return -1;
+  }
+  return 0;
+}
+
+int moonui_canvas_rotate(moonui_ptr canvas, int deg_permille) {
+  MoonuiCanvas *c = moonui_canvas_of(canvas);
+  TRACE("canvas_rotate");
+  if (c == 0 || c->gfx == 0) {
+    return -1;
+  }
+  /* 顺时针为正（y 向下），与 CG / Cairo 同口径；APPEND 与 translate 同一条
+   * 账——旋转乘在现有变换之后，绕的是**当前原点**。 */
+  if (GdipRotateWorldTransform(c->gfx, (REAL)((double)deg_permille / 1000.0),
+                               MOONUI_GDIP_MATRIX_APPEND) != MOONUI_GDIP_OK) {
     return -1;
   }
   return 0;
@@ -19565,33 +19596,680 @@ void moonui_native_hud_probe_teardown(int undo_dx, int undo_dy) {
 
 
 
-/* VideoToolbox H.264 编码（`T464`）：Windows 没有 VideoToolbox，这组符号
- * 只为让共享的 FFI 层三端链接一致。录屏 mp4 在这侧保持 MJPEG。 */
-moonui_ptr moonui_native_vt_create(int width, int height, int fps, int bitrate) {
-  (void)width;
-  (void)height;
-  (void)fps;
-  (void)bitrate;
-  return 0;
+/* ================= Media Foundation H.264 编码（`T476`）=================
+ *
+ * 录屏 mp4 的 Windows 原生编码档：Media Foundation 的系统 H.264 编码 MFT
+ * （与 macOS 的 VideoToolbox 同一条 ABI：`moonui_native_vt_*`）。MoonBit 侧
+ * 仍用 `mp4_encode_h264` 装 `avc1` 轨，这里只负责把 RGBA 转 NV12、喂给 MFT、
+ * 把输出的 Annex B / AVCC 统一成 4 字节长度前缀的 AVCC 样本，并抽出 SPS/PPS。
+ *
+ * 帧同步：MFT 可能攒 1~2 帧再吐（低延迟编码器也可能），所以 `encode` 只
+ * 返回"当下已就绪"的样本，剩下的靠 `flush` 在收尾时排空——共享 ABI 里
+ * `moonui_native_vt_flush` 就是为这条加的（macOS 侧恒为空包）。
+ *
+ * 为什么先只找同步 MFT：硬件编码器多是异步 MFT，要 D3D 管理器与事件循环；
+ * 系统自带的 Microsoft H.264 Encoder MFT 是同步的，零额外运行时依赖，先
+ * 把这条打通；找不齐就走 `create` 返回 0，MoonBit 落回 MJPEG。
+ * 本机没有 Windows 真机，这一份只有 mingw 编译级证据。
+ */
+
+typedef struct {
+  uint8_t *data;
+  size_t len;
+  int key;
+} MoonuiVtWinPacket;
+
+typedef struct {
+  IMFTransform *encoder;
+  int width;
+  int height;
+  int fps;
+  int started;
+  int drained;
+  int last_key;
+  MoonuiVtWinPacket *queue;
+  int queue_count;
+  int queue_cap;
+  uint8_t *sps;
+  size_t sps_len;
+  uint8_t *pps;
+  size_t pps_len;
+} MoonuiVtWinSession;
+
+/* CodecAPI 的属性 GUID。`codecapi.h` 在 mingw 的 C 模式下展开成 `__uuidof`
+ * （MSVC 语法），这里按标准值自己写常量，cl / mingw 两边都能用。 */
+static const GUID moonui_vt_win_guid_b_frames = {
+    0x8d390aac, 0xdc5c, 0x4200, {0xb5, 0x7f, 0x81, 0x4d, 0x04, 0xba, 0xba, 0xb2}};
+static const GUID moonui_vt_win_guid_gop_size = {
+    0x95f31b26, 0x95a4, 0x41aa, {0x93, 0x03, 0x24, 0x6a, 0x7f, 0xc6, 0xee, 0xf1}};
+static const GUID moonui_vt_win_guid_realtime = {
+    0x143a0ff6, 0xa131, 0x43da, {0xb8, 0x1e, 0x98, 0xfb, 0xb8, 0xec, 0x37, 0x8e}};
+static const GUID moonui_vt_win_guid_low_latency = {
+    0x9d3ecd55, 0x89e8, 0x490a, {0x97, 0x0a, 0x0c, 0x95, 0x48, 0xd5, 0xa5, 0x6e}};
+
+/* 把两个 UINT32 打包成 UINT64 属性（帧尺寸、帧率、像素宽高比）。mingw 的
+ * `MFSetAttributeSize` / `MFSetAttributeRatio` 是 C++ inline，C 侧自己写。 */
+static HRESULT moonui_vt_win_set_pair(IMFMediaType *mt, REFGUID guid,
+                                      UINT32 hi, UINT32 lo) {
+  UINT64 v = ((UINT64)hi << 32) | (UINT64)lo;
+  return mt->lpVtbl->SetUINT64(mt, guid, v);
 }
 
-moonbit_bytes_t moonui_native_vt_encode(moonui_ptr session, const char *rgba,
+/* MFStartup / COM 一次性初始化。COM 用 STA：UI 线程上后续的文件面板等
+ * 也按 STA 走，不能在这里把它翻成 MTA。RPC_E_CHANGED_MODE（已被别处初始化
+ * 成 MTA）不算失败，MF 对象是自由线程的。 */
+static volatile LONG moonui_vt_win_mf = 0;
+
+static int moonui_vt_win_mf_ensure(void) {
+  if (InterlockedCompareExchange(&moonui_vt_win_mf, 1, 0) == 0) {
+    HRESULT hr = CoInitializeEx(0, COINIT_APARTMENTTHREADED);
+    (void)hr;
+    if (FAILED(MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET))) {
+      InterlockedExchange(&moonui_vt_win_mf, 0);
+      return 0;
+    }
+  }
+  return 1;
+}
+
+static int moonui_vt_win_push(MoonuiVtWinSession *s, uint8_t *data, size_t len,
+                              int key) {
+  int cap;
+  MoonuiVtWinPacket *q;
+  if (s->queue_count >= s->queue_cap) {
+    cap = s->queue_cap > 0 ? s->queue_cap * 2 : 4;
+    q = (MoonuiVtWinPacket *)realloc(s->queue,
+                                     (size_t)cap * sizeof(MoonuiVtWinPacket));
+    if (q == NULL) {
+      free(data);
+      return 0;
+    }
+    s->queue = q;
+    s->queue_cap = cap;
+  }
+  s->queue[s->queue_count].data = data;
+  s->queue[s->queue_count].len = len;
+  s->queue[s->queue_count].key = key;
+  s->queue_count++;
+  return 1;
+}
+
+static moonbit_bytes_t moonui_vt_win_take(MoonuiVtWinSession *s) {
+  MoonuiVtWinPacket p;
+  moonbit_bytes_t out;
+  int i;
+  if (s == NULL || s->queue_count <= 0) {
+    return moonbit_make_bytes(0, 0);
+  }
+  p = s->queue[0];
+  for (i = 1; i < s->queue_count; i++) {
+    s->queue[i - 1] = s->queue[i];
+  }
+  s->queue_count--;
+  s->last_key = p.key;
+  out = moonbit_make_bytes((int)p.len, 0);
+  memcpy(out, p.data, p.len);
+  free(p.data);
+  return out;
+}
+
+static void moonui_vt_win_keep_param(MoonuiVtWinSession *s, const uint8_t *nal,
+                                     size_t len) {
+  uint8_t type;
+  if (len == 0) {
+    return;
+  }
+  type = (uint8_t)(nal[0] & 0x1F);
+  if (type == 7 && s->sps == NULL) {
+    s->sps = (uint8_t *)malloc(len);
+    if (s->sps != NULL) {
+      memcpy(s->sps, nal, len);
+      s->sps_len = len;
+    }
+  } else if (type == 8 && s->pps == NULL) {
+    s->pps = (uint8_t *)malloc(len);
+    if (s->pps != NULL) {
+      memcpy(s->pps, nal, len);
+      s->pps_len = len;
+    }
+  }
+}
+
+static size_t moonui_vt_win_find_start(const uint8_t *d, size_t len,
+                                       size_t from, size_t *code) {
+  size_t i;
+  for (i = from; i + 3 <= len; i++) {
+    if (d[i] == 0 && d[i + 1] == 0) {
+      if (d[i + 2] == 1) {
+        *code = 3;
+        return i;
+      }
+      if (i + 4 <= len && d[i + 2] == 0 && d[i + 3] == 1) {
+        *code = 4;
+        return i;
+      }
+    }
+  }
+  return len;
+}
+
+/* 样本统一成 AVCC（4 字节 NAL 长度前缀），顺带抽 SPS/PPS 与关键帧标记。
+ * `clean` 是 MFSampleExtension_CleanPoint（MFT 自己标的关键帧）。 */
+static int moonui_vt_win_ingest(MoonuiVtWinSession *s, const uint8_t *data,
+                                size_t len, int clean) {
+  size_t first;
+  size_t code = 0;
+  size_t scan;
+  size_t start;
+  size_t next;
+  size_t nal_len;
+  size_t total;
+  size_t o;
+  uint8_t *out;
+  int key = clean ? 1 : 0;
+  if (len == 0) {
+    return 0;
+  }
+  first = moonui_vt_win_find_start(data, len, 0, &code);
+  if (first >= len) {
+    /* 已是 AVCC：直接拷，顺带扫 NAL。 */
+    size_t p = 0;
+    while (p + 4 <= len) {
+      size_t n = ((size_t)data[p] << 24) | ((size_t)data[p + 1] << 16) |
+                 ((size_t)data[p + 2] << 8) | (size_t)data[p + 3];
+      if (n == 0 || p + 4 + n > len) {
+        break;
+      }
+      moonui_vt_win_keep_param(s, data + p + 4, n);
+      if ((data[p + 4] & 0x1F) == 5) {
+        key = 1;
+      }
+      p += 4 + n;
+    }
+    out = (uint8_t *)malloc(len);
+    if (out == NULL) {
+      return 0;
+    }
+    memcpy(out, data, len);
+    return moonui_vt_win_push(s, out, len, key);
+  }
+  /* Annex B：第一遍求 AVCC 总长（去掉 NAL 末尾的 trailing_zero_8bits）。 */
+  total = 0;
+  scan = first;
+  while (scan < len) {
+    start = scan + code;
+    next = moonui_vt_win_find_start(data, len, start, &code);
+    nal_len = (next < len ? next : len) - start;
+    while (nal_len > 0 && data[start + nal_len - 1] == 0) {
+      nal_len--;
+    }
+    if (nal_len > 0) {
+      total += 4 + nal_len;
+    }
+    scan = next;
+  }
+  if (total == 0) {
+    return 0;
+  }
+  out = (uint8_t *)malloc(total);
+  if (out == NULL) {
+    return 0;
+  }
+  o = 0;
+  code = 0;
+  scan = first;
+  while (scan < len) {
+    start = scan + code;
+    next = moonui_vt_win_find_start(data, len, start, &code);
+    nal_len = (next < len ? next : len) - start;
+    while (nal_len > 0 && data[start + nal_len - 1] == 0) {
+      nal_len--;
+    }
+    if (nal_len > 0) {
+      moonui_vt_win_keep_param(s, data + start, nal_len);
+      if ((data[start] & 0x1F) == 5) {
+        key = 1;
+      }
+      out[o + 0] = (uint8_t)((nal_len >> 24) & 0xFF);
+      out[o + 1] = (uint8_t)((nal_len >> 16) & 0xFF);
+      out[o + 2] = (uint8_t)((nal_len >> 8) & 0xFF);
+      out[o + 3] = (uint8_t)(nal_len & 0xFF);
+      memcpy(out + o + 4, data + start, nal_len);
+      o += 4 + nal_len;
+    }
+    scan = next;
+  }
+  return moonui_vt_win_push(s, out, o, key);
+}
+
+static void moonui_vt_win_sample(MoonuiVtWinSession *s, IMFSample *sample) {
+  IMFMediaBuffer *buf = NULL;
+  UINT32 clean = 0;
+  if (s == NULL || sample == NULL) {
+    return;
+  }
+  if (FAILED(sample->lpVtbl->GetUINT32(sample, &MFSampleExtension_CleanPoint,
+                                       &clean))) {
+    clean = 0;
+  }
+  if (SUCCEEDED(sample->lpVtbl->ConvertToContiguousBuffer(sample, &buf)) &&
+      buf != NULL) {
+    BYTE *p = NULL;
+    DWORD len = 0;
+    if (SUCCEEDED(buf->lpVtbl->Lock(buf, &p, NULL, &len)) && p != NULL &&
+        len > 0) {
+      moonui_vt_win_ingest(s, p, (size_t)len, clean ? 1 : 0);
+      buf->lpVtbl->Unlock(buf);
+    }
+    buf->lpVtbl->Release(buf);
+  }
+}
+
+static void moonui_vt_win_read_output(MoonuiVtWinSession *s) {
+  MFT_OUTPUT_STREAM_INFO info;
+  int provides;
+  if (s == NULL || s->encoder == NULL) {
+    return;
+  }
+  memset(&info, 0, sizeof(info));
+  if (FAILED(s->encoder->lpVtbl->GetOutputStreamInfo(s->encoder, 0, &info))) {
+    return;
+  }
+  provides = (info.dwFlags & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES |
+                              MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES)) != 0;
+  for (;;) {
+    IMFSample *sample = NULL;
+    MFT_OUTPUT_DATA_BUFFER out;
+    DWORD status = 0;
+    HRESULT hr;
+    if (!provides) {
+      IMFMediaBuffer *buf = NULL;
+      DWORD cap = info.cbSize;
+      if (cap == 0) {
+        cap = (DWORD)((size_t)s->width * (size_t)s->height * 3 + 65536);
+      }
+      if (FAILED(MFCreateSample(&sample))) {
+        break;
+      }
+      if (FAILED(MFCreateMemoryBuffer(cap, &buf))) {
+        sample->lpVtbl->Release(sample);
+        break;
+      }
+      sample->lpVtbl->AddBuffer(sample, buf);
+      buf->lpVtbl->Release(buf);
+    }
+    memset(&out, 0, sizeof(out));
+    out.dwStreamID = 0;
+    out.pSample = sample;
+    hr = s->encoder->lpVtbl->ProcessOutput(s->encoder, 0, 1, &out, &status);
+    if (hr == MF_E_TRANSFORM_NEED_MORE_INPUT) {
+      if (sample != NULL) {
+        sample->lpVtbl->Release(sample);
+      }
+      if (out.pEvents != NULL) {
+        out.pEvents->lpVtbl->Release(out.pEvents);
+      }
+      break;
+    }
+    if (hr == MF_E_TRANSFORM_STREAM_CHANGE) {
+      IMFMediaType *mt = NULL;
+      if (sample != NULL) {
+        sample->lpVtbl->Release(sample);
+      }
+      if (out.pEvents != NULL) {
+        out.pEvents->lpVtbl->Release(out.pEvents);
+      }
+      if (SUCCEEDED(s->encoder->lpVtbl->GetOutputAvailableType(
+              s->encoder, 0, 0, &mt)) &&
+          mt != NULL) {
+        s->encoder->lpVtbl->SetOutputType(s->encoder, 0, mt, 0);
+        mt->lpVtbl->Release(mt);
+      }
+      continue;
+    }
+    if (FAILED(hr)) {
+      if (sample != NULL) {
+        sample->lpVtbl->Release(sample);
+      }
+      if (out.pEvents != NULL) {
+        out.pEvents->lpVtbl->Release(out.pEvents);
+      }
+      break;
+    }
+    if (out.pEvents != NULL) {
+      out.pEvents->lpVtbl->Release(out.pEvents);
+    }
+    if (out.pSample == NULL && sample == NULL) {
+      /* 成功却没给样本：防死循环。 */
+      break;
+    }
+    if (out.pSample != NULL && out.pSample != sample) {
+      moonui_vt_win_sample(s, out.pSample);
+      out.pSample->lpVtbl->Release(out.pSample);
+      if (sample != NULL) {
+        sample->lpVtbl->Release(sample);
+      }
+    } else if (sample != NULL) {
+      moonui_vt_win_sample(s, sample);
+      sample->lpVtbl->Release(sample);
+    }
+  }
+}
+
+/* RGBA → NV12（BT.601 limited range），2×2 块求一组 UV。 */
+static int moonui_vt_win_feed(MoonuiVtWinSession *s, const char *rgba,
+                              int pts_ms) {
+  size_t w = (size_t)s->width;
+  size_t h = (size_t)s->height;
+  size_t y_size = w * h;
+  size_t uv_size = y_size / 2;
+  size_t total = y_size + uv_size;
+  IMFMediaBuffer *buf = NULL;
+  IMFSample *sample = NULL;
+  BYTE *dst = NULL;
+  HRESULT hr;
+  size_t x;
+  size_t y;
+  if (FAILED(MFCreateMemoryBuffer((DWORD)total, &buf))) {
+    return 0;
+  }
+  if (FAILED(buf->lpVtbl->Lock(buf, &dst, NULL, NULL)) || dst == NULL) {
+    buf->lpVtbl->Release(buf);
+    return 0;
+  }
+  {
+    const uint8_t *src = (const uint8_t *)rgba;
+    for (y = 0; y < h; y++) {
+      uint8_t *dy = dst + y * w;
+      const uint8_t *sy = src + y * w * 4;
+      for (x = 0; x < w; x++) {
+        int r = sy[x * 4 + 0];
+        int g = sy[x * 4 + 1];
+        int b = sy[x * 4 + 2];
+        dy[x] = (uint8_t)(((66 * r + 129 * g + 25 * b + 128) >> 8) + 16);
+      }
+    }
+    {
+      uint8_t *duv = dst + y_size;
+      size_t cw = w / 2;
+      size_t ch = h / 2;
+      for (y = 0; y < ch; y++) {
+        for (x = 0; x < cw; x++) {
+          int r = 0;
+          int g = 0;
+          int b = 0;
+          int k;
+          for (k = 0; k < 4; k++) {
+            const uint8_t *p =
+                src + ((y * 2 + (size_t)(k >> 1)) * w + (x * 2 + (size_t)(k & 1))) *
+                          4;
+            r += p[0];
+            g += p[1];
+            b += p[2];
+          }
+          r >>= 2;
+          g >>= 2;
+          b >>= 2;
+          duv[(y * cw + x) * 2 + 0] =
+              (uint8_t)(((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128);
+          duv[(y * cw + x) * 2 + 1] =
+              (uint8_t)(((112 * r - 94 * g - 18 * b + 128) >> 8) + 128);
+        }
+      }
+    }
+  }
+  buf->lpVtbl->Unlock(buf);
+  buf->lpVtbl->SetCurrentLength(buf, (DWORD)total);
+  if (FAILED(MFCreateSample(&sample))) {
+    buf->lpVtbl->Release(buf);
+    return 0;
+  }
+  sample->lpVtbl->AddBuffer(sample, buf);
+  buf->lpVtbl->Release(buf);
+  sample->lpVtbl->SetSampleTime(sample, (LONGLONG)pts_ms * 10000);
+  sample->lpVtbl->SetSampleDuration(
+      sample, s->fps > 0 ? (LONGLONG)(10000000 / s->fps) : 0);
+  hr = s->encoder->lpVtbl->ProcessInput(s->encoder, 0, sample, 0);
+  sample->lpVtbl->Release(sample);
+  return SUCCEEDED(hr) ? 1 : 0;
+}
+
+moonui_ptr moonui_native_vt_create(int width, int height, int fps,
+                                   int bitrate) {
+  MoonuiVtWinSession *s = NULL;
+  IMFActivate **acts = NULL;
+  UINT32 count = 0;
+  MFT_REGISTER_TYPE_INFO in_info;
+  MFT_REGISTER_TYPE_INFO out_info;
+  HRESULT hr;
+  UINT32 i;
+  if (width < 2 || height < 2 || (width & 1) != 0 || (height & 1) != 0) {
+    return 0;
+  }
+  if (fps <= 0) {
+    fps = 30;
+  }
+  if (bitrate <= 0) {
+    bitrate = width * height * 5 / 4;
+    if (bitrate < 800000) {
+      bitrate = 800000;
+    }
+  }
+  if (!moonui_vt_win_mf_ensure()) {
+    return 0;
+  }
+  memset(&in_info, 0, sizeof(in_info));
+  in_info.guidMajorType = MFMediaType_Video;
+  in_info.guidSubtype = MFVideoFormat_NV12;
+  memset(&out_info, 0, sizeof(out_info));
+  out_info.guidMajorType = MFMediaType_Video;
+  out_info.guidSubtype = MFVideoFormat_H264;
+  hr = MFTEnumEx(MFT_CATEGORY_VIDEO_ENCODER,
+                 MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER,
+                 &in_info, &out_info, &acts, &count);
+  if (FAILED(hr) || count == 0) {
+    if (acts != NULL) {
+      CoTaskMemFree(acts);
+      acts = NULL;
+    }
+    count = 0;
+    hr = MFTEnumEx(MFT_CATEGORY_VIDEO_ENCODER,
+                   MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER, NULL,
+                   &out_info, &acts, &count);
+  }
+  if (FAILED(hr) || count == 0) {
+    if (acts != NULL) {
+      CoTaskMemFree(acts);
+    }
+    return 0;
+  }
+  s = (MoonuiVtWinSession *)calloc(1, sizeof(MoonuiVtWinSession));
+  if (s == NULL) {
+    for (i = 0; i < count; i++) {
+      acts[i]->lpVtbl->Release(acts[i]);
+    }
+    CoTaskMemFree(acts);
+    return 0;
+  }
+  s->width = width;
+  s->height = height;
+  s->fps = fps;
+  for (i = 0; i < count && s->encoder == NULL; i++) {
+    IMFTransform *enc = NULL;
+    IMFMediaType *out_type = NULL;
+    IMFMediaType *in_type = NULL;
+    ICodecAPI *codec = NULL;
+    if (FAILED(acts[i]->lpVtbl->ActivateObject(
+            acts[i], &IID_IMFTransform, (void **)&enc)) ||
+        enc == NULL) {
+      continue;
+    }
+    if (FAILED(MFCreateMediaType(&out_type))) {
+      enc->lpVtbl->Release(enc);
+      continue;
+    }
+    out_type->lpVtbl->SetGUID(out_type, &MF_MT_MAJOR_TYPE, &MFMediaType_Video);
+    out_type->lpVtbl->SetGUID(out_type, &MF_MT_SUBTYPE, &MFVideoFormat_H264);
+    out_type->lpVtbl->SetUINT32(out_type, &MF_MT_AVG_BITRATE, (UINT32)bitrate);
+    out_type->lpVtbl->SetUINT32(out_type, &MF_MT_INTERLACE_MODE,
+                                MFVideoInterlace_Progressive);
+    moonui_vt_win_set_pair(out_type, &MF_MT_FRAME_SIZE, (UINT32)width,
+                           (UINT32)height);
+    moonui_vt_win_set_pair(out_type, &MF_MT_FRAME_RATE, (UINT32)fps, 1);
+    moonui_vt_win_set_pair(out_type, &MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
+    hr = enc->lpVtbl->SetOutputType(enc, 0, out_type, 0);
+    out_type->lpVtbl->Release(out_type);
+    if (FAILED(hr)) {
+      enc->lpVtbl->Release(enc);
+      continue;
+    }
+    if (FAILED(MFCreateMediaType(&in_type))) {
+      enc->lpVtbl->Release(enc);
+      continue;
+    }
+    in_type->lpVtbl->SetGUID(in_type, &MF_MT_MAJOR_TYPE, &MFMediaType_Video);
+    in_type->lpVtbl->SetGUID(in_type, &MF_MT_SUBTYPE, &MFVideoFormat_NV12);
+    in_type->lpVtbl->SetUINT32(in_type, &MF_MT_INTERLACE_MODE,
+                               MFVideoInterlace_Progressive);
+    moonui_vt_win_set_pair(in_type, &MF_MT_FRAME_SIZE, (UINT32)width,
+                           (UINT32)height);
+    moonui_vt_win_set_pair(in_type, &MF_MT_FRAME_RATE, (UINT32)fps, 1);
+    moonui_vt_win_set_pair(in_type, &MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
+    hr = enc->lpVtbl->SetInputType(enc, 0, in_type, 0);
+    in_type->lpVtbl->Release(in_type);
+    if (FAILED(hr)) {
+      enc->lpVtbl->Release(enc);
+      continue;
+    }
+    if (SUCCEEDED(enc->lpVtbl->QueryInterface(enc, &IID_ICodecAPI,
+                                              (void **)&codec)) &&
+        codec != NULL) {
+      VARIANT v;
+      VariantInit(&v);
+      v.vt = VT_UI4;
+      v.ulVal = 0;
+      codec->lpVtbl->SetValue(codec, &moonui_vt_win_guid_b_frames, &v);
+      v.ulVal = (UINT32)(fps * 5);
+      codec->lpVtbl->SetValue(codec, &moonui_vt_win_guid_gop_size, &v);
+      VariantClear(&v);
+      VariantInit(&v);
+      v.vt = VT_BOOL;
+      v.boolVal = VARIANT_TRUE;
+      codec->lpVtbl->SetValue(codec, &moonui_vt_win_guid_realtime, &v);
+      codec->lpVtbl->SetValue(codec, &moonui_vt_win_guid_low_latency, &v);
+      codec->lpVtbl->Release(codec);
+      VariantClear(&v);
+    }
+    enc->lpVtbl->ProcessMessage(enc, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0);
+    enc->lpVtbl->ProcessMessage(enc, MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
+    s->encoder = enc;
+    s->started = 1;
+  }
+  for (i = 0; i < count; i++) {
+    acts[i]->lpVtbl->Release(acts[i]);
+  }
+  CoTaskMemFree(acts);
+  if (s->encoder == NULL) {
+    free(s);
+    return 0;
+  }
+  return (moonui_ptr)(uintptr_t)s;
+}
+
+moonbit_bytes_t moonui_native_vt_encode(moonui_ptr handle, const char *rgba,
                                         int rgba_len, int pts_ms) {
-  (void)session;
-  (void)rgba;
-  (void)rgba_len;
-  (void)pts_ms;
-  return moonbit_make_bytes(0, 0);
+  MoonuiVtWinSession *s = (MoonuiVtWinSession *)handle;
+  size_t need;
+  if (s == NULL || s->encoder == NULL || rgba == NULL) {
+    return moonbit_make_bytes(0, 0);
+  }
+  need = (size_t)s->width * (size_t)s->height * 4;
+  if ((size_t)rgba_len < need) {
+    return moonbit_make_bytes(0, 0);
+  }
+  if (!moonui_vt_win_feed(s, rgba, pts_ms)) {
+    moonui_vt_win_read_output(s);
+    if (!moonui_vt_win_feed(s, rgba, pts_ms)) {
+      return moonbit_make_bytes(0, 0);
+    }
+  }
+  moonui_vt_win_read_output(s);
+  return moonui_vt_win_take(s);
 }
 
-int moonui_native_vt_last_key(moonui_ptr session) {
-  (void)session;
-  return 0;
+moonbit_bytes_t moonui_native_vt_flush(moonui_ptr handle) {
+  MoonuiVtWinSession *s = (MoonuiVtWinSession *)handle;
+  if (s == NULL || s->encoder == NULL) {
+    return moonbit_make_bytes(0, 0);
+  }
+  if (!s->drained) {
+    s->encoder->lpVtbl->ProcessMessage(s->encoder, MFT_MESSAGE_COMMAND_DRAIN,
+                                       0);
+    s->drained = 1;
+  }
+  moonui_vt_win_read_output(s);
+  return moonui_vt_win_take(s);
 }
 
-moonbit_bytes_t moonui_native_vt_avcc(moonui_ptr session) {
-  (void)session;
-  return moonbit_make_bytes(0, 0);
+int moonui_native_vt_last_key(moonui_ptr handle) {
+  MoonuiVtWinSession *s = (MoonuiVtWinSession *)handle;
+  if (s == NULL) {
+    return 0;
+  }
+  return s->last_key ? 1 : 0;
 }
 
-void moonui_native_vt_destroy(moonui_ptr session) { (void)session; }
+moonbit_bytes_t moonui_native_vt_avcc(moonui_ptr handle) {
+  MoonuiVtWinSession *s = (MoonuiVtWinSession *)handle;
+  size_t need;
+  uint8_t *buf;
+  uint8_t *p;
+  moonbit_bytes_t out;
+  if (s == NULL || s->sps == NULL || s->pps == NULL || s->sps_len < 4) {
+    return moonbit_make_bytes(0, 0);
+  }
+  need = 5 + 1 + 2 + s->sps_len + 1 + 2 + s->pps_len;
+  buf = (uint8_t *)malloc(need);
+  if (buf == NULL) {
+    return moonbit_make_bytes(0, 0);
+  }
+  p = buf;
+  *p++ = 1;
+  *p++ = s->sps[1];
+  *p++ = s->sps[2];
+  *p++ = s->sps[3];
+  *p++ = 0xFF;
+  *p++ = 0xE1;
+  *p++ = (uint8_t)((s->sps_len >> 8) & 0xFF);
+  *p++ = (uint8_t)(s->sps_len & 0xFF);
+  memcpy(p, s->sps, s->sps_len);
+  p += s->sps_len;
+  *p++ = 1;
+  *p++ = (uint8_t)((s->pps_len >> 8) & 0xFF);
+  *p++ = (uint8_t)(s->pps_len & 0xFF);
+  memcpy(p, s->pps, s->pps_len);
+  out = moonbit_make_bytes((int)need, 0);
+  memcpy(out, buf, need);
+  free(buf);
+  return out;
+}
+
+void moonui_native_vt_destroy(moonui_ptr handle) {
+  MoonuiVtWinSession *s = (MoonuiVtWinSession *)handle;
+  int i;
+  if (s == NULL) {
+    return;
+  }
+  if (s->encoder != NULL) {
+    s->encoder->lpVtbl->ProcessMessage(s->encoder, MFT_MESSAGE_COMMAND_FLUSH,
+                                       0);
+    s->encoder->lpVtbl->Release(s->encoder);
+  }
+  for (i = 0; i < s->queue_count; i++) {
+    free(s->queue[i].data);
+  }
+  free(s->queue);
+  free(s->sps);
+  free(s->pps);
+  free(s);
+}

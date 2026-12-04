@@ -51,6 +51,12 @@ pub(all) enum DrawCmd {
   BlurRegion(Double, Double, Double, Double, Double)
   /// 文本：内容, x, y（顶边）, 字号, 粗体, rgb
   Text(String, Double, Double, Double, Bool, Int32)
+  /// 斜体文本（`T463`）：内容, x, y（顶边）, 字号, 粗体, rgb。
+  ///
+  /// 单开一条而不是给 `Text` 加参数，理由与 `TextKern`/`TextRuns` 同一条：
+  /// `replay` 对 `DrawCmd` 是唯一一处穷尽匹配，改签名要动几十处测试/实现
+  /// 匹配；加变体只多一臂，存量匹配（含 `_ =>`）不动。
+  TextItalic(String, Double, Double, Double, Bool, Int32)
   /// 等宽数字文本（`T419`）：内容, x, y（顶边）, 字号, 粗体, rgb——数字同宽
   /// （网页 `.tabular-nums`），字母与 CJK 不动。真实现把数字逐字按 "0" 的宽
   /// 摆（`@canvas-common.tabular_runs`），不靠平台的字体特性。
@@ -80,6 +86,11 @@ pub(all) enum DrawCmd {
   ClipRect(Double, Double, Double, Double)
   /// 平移坐标系：之后画的都挪 (dx, dy)，出栈还原
   Translate(Double, Double)
+  /// 旋转坐标系（`T466` 水印）：之后画的都绕当前原点转 `degrees`，出栈还原。
+  /// 口径与 `StrokeArc` 一致：0° = 十二点方向的"不转"，**顺时针为正**，
+  /// 与 y 向下的屏幕坐标同向。旋转中心是**当前原点**，要绕某点转就
+  /// `translate(cx, cy)` → `rotate(a)` → 在 (0,0) 附近画。
+  Rotate(Double)
 }
 
 ///|
@@ -237,10 +248,13 @@ pub fn DrawList::text(
   y : Double,
   size~ : Double,
   bold~ : Bool = false,
+  italic~ : Bool = false,
   rgb~ : Int32,
   tabular~ : Bool = false,
 ) -> Unit {
-  if tabular {
+  if italic {
+    self.cmds.push(TextItalic(text, x, y, size, bold, rgb))
+  } else if tabular {
     self.cmds.push(TextTabular(text, x, y, size, bold, rgb))
   } else {
     self.cmds.push(Text(text, x, y, size, bold, rgb))
@@ -313,6 +327,12 @@ pub fn DrawList::clip_rect(
 ///|
 pub fn DrawList::translate(self : DrawList, dx : Double, dy : Double) -> Unit {
   self.cmds.push(Translate(dx, dy))
+}
+
+///|
+/// 旋转坐标系（`T466`）：绕当前原点顺时针转 `degrees`，受 save/restore 管。
+pub fn DrawList::rotate(self : DrawList, degrees : Double) -> Unit {
+  self.cmds.push(Rotate(degrees))
 }
 
 ///|

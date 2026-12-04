@@ -90,6 +90,17 @@ pub(open) trait Painter {
     bold : Bool,
     rgb : Int32,
   ) -> Unit raise @moonui.UiError
+  /// 斜体文本（`T463`）：与 `text` 同参，只是字形倾斜。后端不认就按 `text`
+  /// 画（默认回退）——斜体是排版选项，不该让一条文本整段消失。
+  fn text_italic(
+    self : Self,
+    text : String,
+    x : Double,
+    y : Double,
+    size : Double,
+    bold : Bool,
+    rgb : Int32,
+  ) -> Unit raise @moonui.UiError
   /// 等宽数字文本绘制（`T419`）：与 `text` 同参同行为，只是文本带 tabular-nums
   /// 字距特性（数字同宽，网页 `.tabular-nums`）。后端不认这条的按 `text` 画
   /// （默认回退）。
@@ -156,6 +167,8 @@ pub(open) trait Painter {
   /// **控件局部**的自定义绘制清单搬到窗口绝对坐标上——清单里没有绝对坐标的
   /// 概念，重放方负责给一个原点。
   fn translate(self : Self, dx : Double, dy : Double) -> Unit raise @moonui.UiError
+  /// 旋转坐标系（`T466`）：绕当前原点顺时针转 `degrees`，受 save/restore 管。
+  fn rotate(self : Self, degrees : Double) -> Unit raise @moonui.UiError
 }
 
 ///|
@@ -306,6 +319,21 @@ pub impl Painter for RecordCanvas with fn text(
 }
 
 ///|
+pub impl Painter for RecordCanvas with fn text_italic(
+  self,
+  text,
+  x,
+  y,
+  size,
+  bold,
+  rgb,
+) -> Unit raise @moonui.UiError {
+  let weight = if bold { "bold" } else { "regular" }
+  let line = "text_italic \"\{text}\" \{fmt(x)} \{fmt(y)} s\{fmt(size)} \{weight} #\{hex(rgb)}"
+  self.log.push(line)
+}
+
+///|
 pub impl Painter for RecordCanvas with fn text_tabular(
   self,
   text,
@@ -396,6 +424,11 @@ pub impl Painter for RecordCanvas with fn translate(self, dx, dy) -> Unit raise 
 }
 
 ///|
+pub impl Painter for RecordCanvas with fn rotate(self, degrees) -> Unit raise @moonui.UiError {
+  self.log.push("rotate \{fmt(degrees)}")
+}
+
+///|
 /// 显式把 Painter 方法挂成 RecordCanvas 的普通方法（新语法要求，避免隐式提升的弃用告警）。
 pub extend RecordCanvas with Painter::{
   fill_rect,
@@ -413,6 +446,7 @@ pub extend RecordCanvas with Painter::{
   restore,
   clip_rect,
   translate,
+  rotate,
 }
 
 ///|
@@ -444,6 +478,8 @@ pub fn[P : Painter] replay(
         p.blur_region(x, y, w, h, radius)
       @moonui.Text(text, x, y, size, bold, rgb) =>
         p.text(text, x, y, size, bold, rgb)
+      @moonui.TextItalic(text, x, y, size, bold, rgb) =>
+        p.text_italic(text, x, y, size, bold, rgb)
       @moonui.TextTabular(text, x, y, size, bold, rgb) =>
         p.text_tabular(text, x, y, size, bold, rgb)
       @moonui.TextKern(text, x, y, size, bold, rgb, kern) =>
@@ -454,6 +490,7 @@ pub fn[P : Painter] replay(
       @moonui.Restore => p.restore()
       @moonui.ClipRect(x, y, w, h) => p.clip_rect(x, y, w, h)
       @moonui.Translate(dx, dy) => p.translate(dx, dy)
+      @moonui.Rotate(deg) => p.rotate(deg)
     }
   }
 }

@@ -18,7 +18,13 @@ pub const MAX_MOSAIC_CELLS : Int32 = 4096
 
 pub const MEASURE_FONT : Double = 14.0
 
+pub const PIN_BAR_COLS : Int32 = 13
+
+pub const PIN_BAR_H : Double = 94.0
+
 pub const PIN_ROWS_VISIBLE : Int32 = 8
+
+pub const PIN_STATUS_H : Double = 22.0
 
 pub const RECENT_CAP : Int32 = 50
 
@@ -30,7 +36,11 @@ pub const TEXT_FONT : Double = 18.0
 
 pub const TEXT_LINE : Double = 1.35
 
+pub fn action_from_id(String) -> KeyAction?
+
 pub fn align_annots(Array[Annot], Int32) -> Array[Annot]
+
+pub fn all_actions() -> Array[KeyAction]
 
 pub fn all_handles() -> Array[Handle]
 
@@ -52,7 +62,7 @@ pub fn arrow_head(Double, Double, Double, Double, Double) -> Array[(Double, Doub
 
 pub fn badge_radius(Int32) -> Double
 
-pub fn bake_png(Bytes, Int32, Int32, Rect, Double, Array[Annot]) -> Bytes
+pub fn bake_png(Bytes, Int32, Int32, Rect, Double, Array[Annot], watermark? : Watermark?) -> Bytes
 
 pub fn bracket_depth(Double) -> Double
 
@@ -65,6 +75,12 @@ pub fn bubble_outline(Annot) -> Array[(Double, Double)]
 pub fn bubble_tail(Annot) -> Array[(Double, Double)]
 
 pub fn bubble_text_anchor(Annot, Double) -> (Double, Double)
+
+pub fn chord_of(String, Bool, Bool) -> String?
+
+pub fn chord_text(String) -> String
+
+pub fn chords_text(Array[String]) -> String
 
 pub fn chrome(Theme) -> Chrome
 
@@ -120,11 +136,17 @@ pub fn hover_stick(Rect?, Rect, Double, Double) -> Rect?
 
 pub fn index_of_i32(Array[Int32], Int32) -> Int32?
 
+pub fn is_reserved_key(String) -> Bool
+
 pub fn join_pngs(Array[Bytes]) -> Bytes
 
 pub fn jpeg_encode_rgba(Int32, Int32, Bytes) -> Bytes
 
 pub fn key_char(String) -> String?
+
+pub fn keymap_hit(Double, Double, Double, Double) -> KeyAction?
+
+pub fn keymap_layout(Double, Double) -> Array[(Double, Double, Double, Double, KeyAction)]
 
 pub fn loupe_pick(Bytes, Int32, Int32, Int32, Int32, Int32) -> Int32
 
@@ -164,15 +186,51 @@ pub fn mp4_encode_h264(Int32, Int32, Array[Bytes], Array[Int32], Bytes, Array[Bo
 
 pub fn mp4_encode_mjpeg(Int32, Int32, Array[Bytes], Array[Int32]) -> Bytes
 
+pub fn normalize_key(String) -> String?
+
 pub fn paint_pin(@moonui.DrawList, @moonui.PaintEnv) -> Unit
+
+pub fn paint_pin_bar(@moonui.DrawList, @moonui.PaintEnv, PinSession, Theme) -> Unit
+
+pub fn paint_pin_edit(@moonui.DrawList, @moonui.PaintEnv, PinSession) -> Unit
+
+pub fn parse_chord(String) -> String?
 
 pub fn pick_display(Array[@native-common.DisplayInfo], (Int32, Int32)?) -> Int32?
 
+pub fn pin_annot_at(Array[Annot], Double, Double, Double) -> Int32?
+
+pub fn pin_bar_hit(Double, Double, Double, Double) -> PinAction?
+
+pub fn pin_bar_layout(Double, Double) -> Array[(Double, Double, Double, Double)]
+
+pub fn pin_bar_slots() -> Array[PinAction]
+
 pub fn pin_cascade(Double, Double, Double, Double, Int32, Double, Double) -> (Double, Double)
+
+pub fn pin_cycle_next(Int32, Int32) -> Int32
+
+pub fn pin_fit(Int32, Int32, Double, Double, Double) -> (Double, Double, Double)
+
+pub fn pin_phys_to_view(Double, Double, Double) -> Double
 
 pub fn pin_place(Double, Double, Double, Double, Double, Double) -> (Double, Double)
 
 pub fn pin_size(Int32, Int32, Double, Double, Double) -> (Double, Double)
+
+pub fn pin_text_cancel(PinSession) -> Unit
+
+pub fn pin_text_commit(PinSession) -> Unit
+
+pub fn pin_text_start(PinSession, Double, Double) -> Unit
+
+pub fn pin_text_width(Annot) -> Double
+
+pub fn pin_view_annot(Annot, Double, Double, Double) -> Annot
+
+pub fn pin_view_box(Annot, Double, Double, Double) -> (Double, Double, Double, Double)
+
+pub fn pin_view_to_image(Int32, Int32, Double, Double, Double, Double, Double) -> (Double, Double)
 
 pub fn pin_zoom(Double, Double, Double, Double, Double) -> (Double, Double)
 
@@ -270,17 +328,31 @@ pub fn stitch_plan(Array[Array[Int32]], Int32, Int32, Int32, Int32, Int32) -> St
 
 pub fn stitch_png(Array[Bytes], Array[Int32], Int32) -> Bytes
 
+pub fn style_color_at(Tool, Int32) -> Int32
+
 pub fn style_colors() -> Array[Int32]
 
-pub fn style_hit(Double, Double, Double, Double) -> (Int32, Int32)?
+pub fn style_font_at(Int32) -> Double
 
-pub fn style_layout(Double, Double) -> Array[(Double, Double, Double, Double)]
+pub fn style_hit(Double, Double, Double, Double, text_row? : Bool) -> (Int32, Int32)?
+
+pub fn style_layout(Double, Double, text_row? : Bool) -> Array[(Double, Double, Double, Double)]
+
+pub fn style_width_at(Tool, Int32, Int32) -> Double
 
 pub fn style_widths() -> Array[Double]
+
+pub fn text_align_offset(Double, Double, Int32) -> Double
+
+pub fn text_char_w(Int32, Double) -> Double
+
+pub fn text_est_width(String, Double) -> Double
 
 pub fn text_font_default() -> Int32
 
 pub fn text_fonts() -> Array[Double]
+
+pub fn text_lines(String, Double, Double, Bool, (String, Double, Bool) -> (Double, Double)) -> Array[String]
 
 pub fn theme_of(String) -> Theme
 
@@ -308,6 +380,24 @@ pub fn tray_resident(Bool) -> Bool
 
 pub fn use_window_capture(Bool, Bool, Int32) -> Bool
 
+pub fn watermark_centers(Double, Double, Int32) -> Array[(Double, Double)]
+
+pub fn watermark_hit(Double, Double, Double, Double) -> Int32?
+
+pub fn watermark_layout(Double, Double) -> Array[(Double, Double, Double, Double)]
+
+pub fn wm_active(Watermark) -> Bool
+
+pub fn wm_angles() -> Array[Int32]
+
+pub fn wm_gaps() -> Array[Int32]
+
+pub fn wm_next(Int32, Array[Int32]) -> Int32
+
+pub fn wm_rgb() -> Int32
+
+pub fn wm_sizes() -> Array[Int32]
+
 // Errors
 
 // Types and methods
@@ -322,13 +412,16 @@ pub struct Annot {
   pts : Array[(Double, Double)]
   label : Int32
   text : String
+  align : Int32
+  bold : Bool
+  italic : Bool
 }
 pub fn Annot::badge(Int32, Double, Double, Int32) -> Self
 pub fn Annot::hit_test(Self, Double, Double, Double) -> Bool
 pub fn Annot::is_meaningful(Self) -> Bool
 pub fn Annot::shape(Tool, Double, Double, Double, Double, Int32, Double) -> Self
 pub fn Annot::stroke(Tool, Array[(Double, Double)], Int32, Double) -> Self
-pub fn Annot::text(String, Double, Double, Double, Int32) -> Self
+pub fn Annot::text(String, Double, Double, Double, Int32, align? : Int32, bold? : Bool, italic? : Bool) -> Self
 pub fn Annot::translated(Self, Double, Double) -> Self
 
 pub(all) struct Chrome {
@@ -388,6 +481,57 @@ type JpegBits
 type JpegHuff
 
 #derive(Eq, @debug.Debug)
+pub(all) enum KeyAction {
+  Select
+  Rect
+  Ellipse
+  Arrow
+  Line
+  Pen
+  Highlighter
+  Mosaic
+  MosaicBrush
+  Number
+  Text
+  Spotlight
+  Measure
+  Bracket
+  Angle
+  SpeechBubble
+  Save
+  CopyImage
+  Undo
+  Redo
+  CopyColor
+  Pin
+  History
+  Settings
+  Split
+  PinManager
+  Record
+  Open
+  Renumber
+  ExitTool
+}
+pub fn KeyAction::default_chords(Self) -> Array[String]
+pub fn KeyAction::id(Self) -> String
+pub fn KeyAction::label(Self) -> String
+pub fn KeyAction::tool(Self) -> Tool?
+
+pub(all) struct KeyMap {
+  entries : Array[(String, KeyAction)]
+}
+pub fn KeyMap::actions_at(Self, String) -> Array[KeyAction]
+pub fn KeyMap::apply_overrides(Self, Array[(String, String)]) -> (Self, Int32)
+pub fn KeyMap::chords_of(Self, KeyAction) -> Array[String]
+pub fn KeyMap::conflicts(Self) -> Array[(String, String)]
+pub fn KeyMap::default() -> Self
+pub fn KeyMap::find(Self, String) -> KeyAction?
+pub fn KeyMap::overrides(Self) -> Array[(String, String)]
+pub fn KeyMap::rebind(Self, KeyAction, String) -> Self
+pub fn KeyMap::resolve(Self, String, Bool, Bool) -> KeyAction?
+
+#derive(Eq, @debug.Debug)
 pub(all) enum MainHit {
   Row(Int32)
   StartShot
@@ -400,6 +544,56 @@ pub(all) struct MainLayout {
   title_x : Double
   title_y : Double
   hint_y : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub enum PinAction {
+  UseTool(Tool)
+  Undo
+  Redo
+  CycleColor
+  CycleWidth
+  Split
+  Merge
+  Copy
+  Save
+  Close
+}
+
+pub enum PinDrag {
+  Idle
+  Moving(Int32, Int32, Int32, Int32)
+  Drawing(Double, Double)
+  MovingAnnots(Double, Double)
+}
+
+pub struct PinSession {
+  win : @moonui.Window[@native-common.NativeBackend]
+  canvas : @moonui.Widget[@native-common.NativeBackend]
+  bar : @moonui.Widget[@native-common.NativeBackend]
+  mut pw : Double
+  mut ph : Double
+  png : Bytes
+  img : @native-common.Canvas?
+  iw : Int32
+  ih : Int32
+  scale : Double
+  mut tool : Tool
+  keymap : KeyMap
+  mut color : Int32
+  mut width : Int32
+  mut font : Int32
+  hist : History
+  mut pending : Annot?
+  mut pen_pts : Array[(Double, Double)]
+  mut bubble : Annot?
+  mut edit : TextEdit?
+  mut drag : PinDrag
+  mut status : String
+  mut sel : Array[Int32]
+  mut sel_bases : Array[Annot]
+  mut parts : Int32
+  mut close_armed : Bool
 }
 
 pub(all) struct PngDiff {
@@ -455,6 +649,8 @@ pub(all) struct Settings {
   mut width : Int32
   mut theme : Theme
   mut rec_format : String
+  mut keys : Array[(String, String)]
+  mut wm : Watermark
 }
 pub fn Settings::default() -> Self
 pub fn Settings::parse(String, Self) -> Self
@@ -486,11 +682,14 @@ pub struct TextEdit {
   mut marked : String
   mut caret : Int32
   proxy : Bool
+  align : Int32
+  bold : Bool
+  italic : Bool
 }
 pub fn TextEdit::backspace(Self) -> Unit
 pub fn TextEdit::insert(Self, String) -> Unit
 pub fn TextEdit::mirror(Self, String, String, Int32) -> Bool
-pub fn TextEdit::new(Double, Double, Bool, Double) -> Self
+pub fn TextEdit::new(Double, Double, Bool, Double, align? : Int32, bold? : Bool, italic? : Bool) -> Self
 pub fn TextEdit::prefix(Self) -> String
 pub fn TextEdit::suffix(Self) -> String
 pub fn TextEdit::to_annot(Self, Int32) -> Annot?
@@ -539,6 +738,15 @@ pub(all) enum UiMode {
   ShotPage
 }
 pub fn UiMode::name(Self) -> String
+
+pub(all) struct Watermark {
+  mut enabled : Bool
+  mut text : String
+  mut angle : Int32
+  mut size : Int32
+  mut gap : Int32
+}
+pub fn Watermark::default() -> Self
 
 // Type aliases
 

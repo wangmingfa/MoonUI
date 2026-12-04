@@ -128,6 +128,12 @@ struct Shot {
   /// 文字字号档下标（`T459`）：文字工具下下排格子选的是它，不是线宽。与
   /// `style_width` 分开存——切到文字再切回去，线宽档不该被字号覆盖。
   mut style_font : Int32
+  /// 文字对齐（`T463`）：0 左 / 1 中 / 2 右，只影响**接下来**落下的文字。
+  mut style_align : Int32
+  /// 文字加粗（`T463`）：同上，只影响接下来落下的文字。
+  mut style_bold : Bool
+  /// 文字斜体（`T463`）：同上。
+  mut style_italic : Bool
   /// 设置面板（`T442`）是否打开。打开时盖住画布与工具条，点面板外关闭。
   mut settings_open : Bool
   /// 当前主题（只影响界面色，`chrome(theme)`）。
@@ -154,6 +160,21 @@ struct Shot {
   /// 录屏输出格式的镜像（`T464`）：settings.rec_format 的画布侧只读副本，
   /// 面板行尾回显与停止时编码都看它。来源与 `theme`/`style_*` 同一模式。
   mut rec_format : String
+  /// 快捷键表（`T465`）：默认表 + 设置文件覆盖，启动时建一次，改键就地换新表。
+  /// 主截图页与新建贴图窗都从这里查键，不再各自写死。
+  mut keymap : KeyMap
+  /// 快捷键页是否打开（从设置面板第 6 行进）。与其它面板同级模态。
+  mut keys_open : Bool
+  /// 正在等新键的动作；`None` = 没在捕获。捕获时整段按键归它。
+  mut key_capture : KeyAction?
+  /// 快捷键页的提示（冲突 / 保留键 / 已改绑），画在页脚。
+  mut key_msg : String
+  /// 水印参数（`T466`）：settings.wm 的画布侧镜像，面板改它、预览与烧入都读它。
+  wm : Watermark
+  /// 水印页是否打开（从设置面板第 7 行进）。与其它面板同级模态。
+  mut wm_open : Bool
+  /// 水印文字输入中（ASCII）：面板里点"文字"行进入，Enter/Esc 结束。
+  mut wm_typing : Bool
 }
 
 ///|
@@ -463,26 +484,31 @@ fn annot_color(t : Tool) -> Int32 {
 /// 马赛克恒黑（它要吃掉底下像素，染色没有意义）、高亮色同样走选中值（黄底
 /// 半透明仍然好看，选中别的色就按选中色画）。
 fn styled_color(st : Shot, t : Tool) -> Int32 {
-  if t == Tool::Mosaic || t == Tool::MosaicBrush || t == Tool::Spotlight {
-    return 0x000000
-  }
-  let n = style_colors().length()
-  let i = if st.style_color < 0 {
-    0
-  } else if st.style_color >= n {
-    n - 1
-  } else {
-    st.style_color
-  }
-  style_colors()[i]
+  style_color_at(t, st.style_color)
 }
 
 ///|
 /// 文字工具当前选中的字号（`T459`）：`style_font` 夹进合法区间后查 `text_fonts()`。
 fn styled_font(st : Shot) -> Double {
-  let n = text_fonts().length()
-  let i = clamp_i32(st.style_font, 0, n - 1)
-  text_fonts()[i]
+  style_font_at(st.style_font)
+}
+
+///|
+/// 文字对齐（`T463`）：越界夹回 0..2，绘制与落章共用。
+fn styled_align(st : Shot) -> Int32 {
+  clamp_i32(st.style_align, 0, 2)
+}
+
+///|
+/// 文字字重（`T463`）。
+fn styled_bold(st : Shot) -> Bool {
+  st.style_bold
+}
+
+///|
+/// 文字斜体（`T463`）。
+fn styled_italic(st : Shot) -> Bool {
+  st.style_italic
 }
 
 ///|
@@ -490,28 +516,7 @@ fn styled_font(st : Shot) -> Double {
 /// 不读它——马赛克拿它当块边长（12 是块大小，不是线粗）、序号是圆半径、
 /// 文字是字号。让用户用"线宽"去调字号听起来对，实则一拖就把字号拖成 2pt。
 fn styled_width(st : Shot, t : Tool) -> Double {
-  match t {
-    Tool::Mosaic => 12.0
-    // 涂抹的"粗细"是笔刷半径（逻辑点），同样不读线宽档。
-    Tool::MosaicBrush => 14.0
-    Tool::Number => 12.0
-    Tool::Highlighter => 16.0
-    // 文字（`T459`）：下排选中的是字号档，不是线宽档。
-    Tool::Text => styled_font(st)
-    // 聚光灯没有粗细/字号：给 0 让样式面板的线宽对它保持不生效。
-    Tool::Spotlight => 0.0
-    _ => {
-      let n = style_widths().length()
-      let i = if st.style_width < 0 {
-        0
-      } else if st.style_width >= n {
-        n - 1
-      } else {
-        st.style_width
-      }
-      style_widths()[i]
-    }
-  }
+  style_width_at(t, st.style_width, st.style_font)
 }
 
 ///|
@@ -542,6 +547,7 @@ fn draw_annot(
   iw : Int32,
   ih : Int32,
   scale : Double,
+  view_k~ : Double = 1.0,
 ) -> Unit {
   match a.kind {
     Tool::Rect =>
@@ -645,20 +651,48 @@ fn draw_annot(
         let (cx, cy) = a.pts[0]
         dl.fill_polygon(circle_points(cx, cy, a.width, 36), rgb=a.rgb)
         let label = a.label.to_string()
-        let (tw, th) = measure(label, BADGE_FONT, true)
+        let (tw, th) = measure(label, BADGE_FONT * view_k, true)
         dl.text(
           label,
           cx - tw / 2.0,
           cy - th / 2.0 + 1.0,
-          size=BADGE_FONT,
+          size=BADGE_FONT * view_k,
           bold=true,
           rgb=0xFFFFFF,
         )
       }
     // 文字：落点是首行顶边，字号存在 `width` 里（与序号复用同一个"连续参数"）。
+    // 换行（`T463`）：显式 `\n` + 超出图右缘的软折行，逐行按行高下移。
     Tool::Text =>
       if a.text.length() > 0 {
-        dl.text(a.text, a.x0, a.y0, size=a.width, rgb=a.rgb)
+        let max_w = if iw > 0 { iw.to_double() - a.x0 - 8.0 } else { 0.0 }
+        let lh = a.width * TEXT_LINE
+        let lines = text_lines(a.text, max_w, a.width, a.bold, measure)
+        // 对齐（`T463`）：块宽取最长一行，每行在块内左/中/右靠。
+        let ws : Array[Double] = []
+        let mut block_w = 0.0
+        for line in lines {
+          let (w, _) = measure(line, a.width, a.bold)
+          ws.push(w)
+          block_w = maxf(block_w, w)
+        }
+        let mut li = 0
+        let mut ly = a.y0
+        for line in lines {
+          if line.length() > 0 {
+            dl.text(
+              line,
+              a.x0 + text_align_offset(ws[li], block_w, a.align),
+              ly,
+              size=a.width,
+              bold=a.bold,
+              italic=a.italic,
+              rgb=a.rgb,
+            )
+          }
+          ly = ly + lh
+          li = li + 1
+        }
       }
     // 角度（`T450`）：拖拽射线 + 水平参考射线 + 圆弧 + 角平分线读数。
     Tool::Angle =>
@@ -676,12 +710,12 @@ fn draw_annot(
           i = i + 1
         }
         let label = angle_label(angle_deg(ax, ay, bx, by))
-        let (tw, _) = measure(label, MEASURE_FONT, true)
+        let (tw, _) = measure(label, MEASURE_FONT * view_k, true)
         dl.text(
           label,
           anchor.0 - tw / 2.0,
           anchor.1,
-          size=MEASURE_FONT,
+          size=MEASURE_FONT * view_k,
           bold=true,
           rgb=a.rgb,
         )
@@ -703,8 +737,8 @@ fn draw_annot(
         }
       }
       if a.text.length() > 0 {
-        let (tx, ty) = bubble_text_anchor(a, TEXT_FONT)
-        dl.text(a.text, tx, ty, size=TEXT_FONT, rgb=0x1B2431)
+        let (tx, ty) = bubble_text_anchor(a, TEXT_FONT * view_k)
+        dl.text(a.text, tx, ty, size=TEXT_FONT * view_k, rgb=0x1B2431)
       }
     }
     // 括号（`T449`）：长边一侧的花括号折线。
@@ -733,13 +767,13 @@ fn draw_annot(
           dl.line(p.0, p.1, q.0, q.1, width=a.width, rgb=a.rgb)
         }
         let label = measure_label(measure_length(ax, ay, bx, by))
-        let (tw, _) = measure(label, MEASURE_FONT, true)
+        let (tw, _) = measure(label, MEASURE_FONT * view_k, true)
         let (lx, ly) = measure_label_anchor(ax, ay, bx, by)
         dl.text(
           label,
           lx - tw / 2.0,
           ly,
-          size=MEASURE_FONT,
+          size=MEASURE_FONT * view_k,
           bold=true,
           rgb=a.rgb,
         )
@@ -783,13 +817,34 @@ fn draw_text_edit(
   dl : @moonui.DrawList,
   env : @moonui.PaintEnv,
   e : TextEdit,
+  max_w : Double,
 ) -> Unit {
   let size = e.size
   let color = annot_color(Tool::Text)
+  let measure = fn(t : String, sz : Double, b : Bool) {
+    env.measure_text(t, sz, b)
+  }
+  let lh = size * TEXT_LINE
+  let lines = text_lines(e.text, max_w, size, e.bold, measure)
+  // 光标所在行（把插入点之前的那段再折一次，取最后一行）。
+  let n = e.text.length()
+  let c = clamp_i32(e.caret, 0, n)
+  let pre = e.text[0:c].to_owned()
+  let plines = text_lines(pre, max_w, size, e.bold, measure)
+  let caret_li = plines.length() - 1
+  let (caret_lw, _) = measure(plines[caret_li], size, e.bold)
   // 落点框：编辑态必须有视觉反馈，否则用户不知道自己在打字还是在改快捷键。
-  let (tw, _) = env.measure_text(e.text, size, false)
-  let box_w = maxf(48.0, tw + 12.0)
-  let box_h = size * TEXT_LINE + 6.0
+  // 宽度取"所有行 + 光标行"里最宽的一条，折行后框不会只包住第一行。
+  let ws : Array[Double] = []
+  let mut block_w = 48.0
+  for line in lines {
+    let (w, _) = measure(line, size, e.bold)
+    ws.push(w)
+    block_w = maxf(block_w, w)
+  }
+  block_w = maxf(block_w, caret_lw)
+  let box_w = block_w + 12.0
+  let box_h = lines.length().to_double() * lh + 6.0
   dl.fill_rect(
     e.x - 6.0,
     e.y - 4.0,
@@ -808,31 +863,64 @@ fn draw_text_edit(
     width=1.0,
     rgb=0x4C9AFF,
   )
-  if e.text.length() > 0 {
-    dl.text(e.text, e.x, e.y, size~, rgb=color)
+  let mut li = 0
+  let mut ly = e.y
+  for line in lines {
+    if line.length() > 0 {
+      dl.text(
+        line,
+        e.x + text_align_offset(ws[li], block_w, e.align),
+        ly,
+        size~,
+        bold=e.bold,
+        italic=e.italic,
+        rgb=color,
+      )
+    }
+    ly = ly + lh
+    li = li + 1
+  }
+  // 光标所在行在整块里的左偏移（对齐后光标跟着行一起移动）。
+  let caret_off = if caret_li < ws.length() {
+    text_align_offset(ws[caret_li], block_w, e.align)
+  } else {
+    0.0
   }
   // 组合串下划线：代理的 `string` 是"已定稿 + 组合串"，组合串紧贴插入点左边，
   // 所以从 `caret` 往回数 `marked` 的长度，而不用另存一个组合区起点——那会多
-  // 一份要与代理对齐的账。
+  // 一份要与代理对齐的账。折行后只画光标所在那一行上的部分。
   if e.marked.length() > 0 {
-    let n = e.text.length()
-    let c = clamp_i32(e.caret, 0, n)
     let m = e.marked.length()
     let s0 = if c - m < 0 { 0 } else { c - m }
-    let (w0, _) = env.measure_text(e.text[0:s0].to_owned(), size, false)
-    let (w1, _) = env.measure_text(e.text[0:c].to_owned(), size, false)
+    let s0lines = text_lines(
+      e.text[0:s0].to_owned(),
+      max_w,
+      size,
+      e.bold,
+      measure,
+    )
+    let s0_li = s0lines.length() - 1
+    let (s0_lw, _) = measure(s0lines[s0_li], size, e.bold)
+    let same_line = s0_li == caret_li
+    let ux = if same_line { e.x + caret_off + s0_lw } else { e.x + caret_off }
+    let uw = if same_line { caret_lw - s0_lw } else { caret_lw }
     dl.fill_rect(
-      e.x + w0,
-      e.y + size * 1.06,
-      maxf(1.0, w1 - w0),
+      ux,
+      e.y + caret_li.to_double() * lh + size * 1.06,
+      maxf(1.0, uw),
       1.5,
       rgb=color,
     )
   }
   // 光标：插入点前那一段的宽度。常亮不闪——闪要另起一条节拍，而这个工具的
   // 编辑会话通常只有几秒，闪不闪不影响"看到插入点在哪"。
-  let (cw, _) = env.measure_text(e.prefix(), size, false)
-  dl.fill_rect(e.x + cw, e.y + 1.0, 1.5, size * TEXT_LINE - 2.0, rgb=color)
+  dl.fill_rect(
+    e.x + caret_off + caret_lw,
+    e.y + caret_li.to_double() * lh + 1.0,
+    1.5,
+    lh - 2.0,
+    rgb=color,
+  )
 }
 
 ///|
@@ -904,11 +992,18 @@ fn draw_style_panel(
   vw : Double,
   vh : Double,
 ) -> Unit {
-  let cells = style_layout(vw, vh)
+  // 文字工具多一排「左/中/右/加粗」（`T463`）。
+  let text_row = st.tool == Tool::Text
+  let cells = style_layout(vw, vh, text_row~)
   if cells.length() == 0 {
     return
   }
   let n = style_colors().length()
+  let m = if style_widths().length() > text_fonts().length() {
+    style_widths().length()
+  } else {
+    text_fonts().length()
+  }
   let ui = chrome(st.theme)
   // 底板
   let (fx, fy, _, _) = cells[0]
@@ -917,7 +1012,7 @@ fn draw_style_panel(
     fx - 8.0,
     fy - 8.0,
     lx + lw - fx + 16.0,
-    lh + 16.0 + 32.0,
+    lh + 16.0 + (if text_row { 64.0 } else { 32.0 }),
     radius=10.0,
     rgb=ui.panel_bg,
     alpha=225,
@@ -956,7 +1051,7 @@ fn draw_style_panel(
           rgb=0x2A3341,
         )
       }
-    } else {
+    } else if i < n + m {
       // 下排格：线条工具画线宽的横杠（粗就是线宽本身，8pt 撑满 26 高的一格
       // 会粗到盖住格子，所以压到 12pt 以内）；文字工具画字号档的"大 A"，
       // 字号越大字越大——同一排同一个含义位，用户不用切换认知（`T459`）。
@@ -998,6 +1093,60 @@ fn draw_style_panel(
         )
       }
       if k == tier_sel && width_live {
+        dl.stroke_rect(cx, cy, cw, ch, radius=5.0, width=2.0, rgb=0xFFFFFF)
+      } else {
+        dl.stroke_rect(
+          cx + 2.0,
+          cy + 2.0,
+          cw - 4.0,
+          ch - 4.0,
+          radius=4.0,
+          width=1.0,
+          rgb=0x2A3341,
+        )
+      }
+    } else {
+      // 第三排（`T463`）：左/中/右对齐 + 加粗 + 斜体。选中项白框，与上面两排
+      // 同一条"边框表示当前值"的读法。
+      let j = i - n - m
+      let on = if j < 3 {
+        styled_align(st) == j
+      } else if j == 3 {
+        styled_bold(st)
+      } else {
+        styled_italic(st)
+      }
+      dl.fill_rect(
+        cx + 2.0,
+        cy + 2.0,
+        cw - 4.0,
+        ch - 4.0,
+        radius=4.0,
+        rgb=ui.panel_row,
+      )
+      let label = if j == 0 {
+        "左"
+      } else if j == 1 {
+        "中"
+      } else if j == 2 {
+        "右"
+      } else if j == 3 {
+        "B"
+      } else {
+        "I"
+      }
+      let (tw, th) = env.measure_text(label, 12.0, true)
+      dl.text(
+        label,
+        cx + (cw - tw) / 2.0,
+        cy + (ch - th) / 2.0,
+        size=12.0,
+        bold=true,
+        // "I" 自己就用斜体画：这一格是斜体开关，字形要能自证。
+        italic=j == 4,
+        rgb=if on { 0xFFFFFF } else { ui.bar_text },
+      )
+      if on {
         dl.stroke_rect(cx, cy, cw, ch, radius=5.0, width=2.0, rgb=0xFFFFFF)
       } else {
         dl.stroke_rect(
@@ -1177,6 +1326,34 @@ fn paint(dl : @moonui.DrawList, env : @moonui.PaintEnv, st : Shot) -> Unit {
   let measure = fn(t : String, s : Double, b : Bool) {
     env.measure_text(t, s, b)
   }
+  // 水印（`T466`）：底图之上、标注之下；有选区时裁进选区（保存也只含选区），
+  // 没选区就铺整屏。平铺中心与烧入共用 `watermark_centers`。
+  if wm_active(st.wm) {
+    let (ax, ay, aw, ah) = if st.has_region {
+      (st.rect.x0, st.rect.y0, st.rect.width(), st.rect.height())
+    } else {
+      (0.0, 0.0, w, h)
+    }
+    let (tw, th) = env.measure_text(st.wm.text, st.wm.size.to_double(), false)
+    dl.save()
+    if st.has_region {
+      dl.clip_rect(ax, ay, aw, ah)
+    }
+    for (cx, cy) in watermark_centers(aw, ah, st.wm.gap) {
+      dl.save()
+      dl.translate(ax + cx, ay + cy)
+      dl.rotate(st.wm.angle.to_double())
+      dl.text(
+        st.wm.text,
+        -tw / 2.0,
+        -th / 2.0,
+        size=st.wm.size.to_double(),
+        rgb=wm_rgb(),
+      )
+      dl.restore()
+    }
+    dl.restore()
+  }
   while i < items.length() {
     draw_annot(dl, measure, items[i], st.img, st.iw, st.ih, st.scale)
     i = i + 1
@@ -1242,7 +1419,8 @@ fn paint(dl : @moonui.DrawList, env : @moonui.PaintEnv, st : Shot) -> Unit {
   // 编辑中的文字（`T434`）：画在标注层之上、放大镜之下——它是最新的一层，
   // 但放大镜是"取色用的浮窗"，压住它更好（用户取色时要看清色值）。
   match st.edit {
-    Some(e) => draw_text_edit(dl, env, e)
+    Some(e) =>
+      draw_text_edit(dl, env, e, maxf(8.0, st.iw.to_double() - e.x - 8.0))
     None => ()
   }
   // 放大镜不在这里画（`T467` ③）：它是根之上的那只小自绘面（`loupe`），
@@ -1322,6 +1500,14 @@ fn paint(dl : @moonui.DrawList, env : @moonui.PaintEnv, st : Shot) -> Unit {
   // 设置面板（`T442`）最后画：它是模态的，压住工具条。
   if st.settings_open {
     draw_settings_panel(dl, env, st)
+  }
+  // 快捷键页（`T465`）：从设置面板第 6 行进，与设置面板互斥但同级模态。
+  if st.keys_open {
+    draw_keymap_panel(dl, env, st)
+  }
+  // 水印页（`T466`）：从设置面板第 7 行进，同级模态。
+  if st.wm_open {
+    draw_watermark_panel(dl, env, st)
   }
   // 历史面板（`T457`）：与设置面板同一层，两者不会同时开（键位各自切换时
   // 先关对方）。
@@ -1511,6 +1697,127 @@ fn draw_pinmgr_panel(
 }
 
 ///|
+/// 水印页（`T466`）：开关 / 角度 / 字号 / 间距 / 文字。文字行点击进入键盘
+/// 输入（ASCII），Enter 或 Esc 结束；其余行点一下换下一档。
+fn draw_watermark_panel(
+  dl : @moonui.DrawList,
+  env : @moonui.PaintEnv,
+  st : Shot,
+) -> Unit {
+  let w = env.size.width
+  let h = env.size.height
+  let ui = chrome(st.theme)
+  let cells = watermark_layout(w, h)
+  if cells.length() == 0 {
+    return
+  }
+  dl.fill_rect(0.0, 0.0, w, h, rgb=0x000000, alpha=130)
+  let mut minx = w
+  let mut miny = h
+  let mut maxx = 0.0
+  let mut maxy = 0.0
+  for (cx, cy, cw, ch) in cells {
+    if cx < minx {
+      minx = cx
+    }
+    if cy < miny {
+      miny = cy
+    }
+    if cx + cw > maxx {
+      maxx = cx + cw
+    }
+    if cy + ch > maxy {
+      maxy = cy + ch
+    }
+  }
+  dl.fill_rect(
+    minx - 10.0,
+    miny - 10.0,
+    maxx - minx + 20.0,
+    maxy - miny + 20.0,
+    radius=12.0,
+    rgb=ui.panel_bg,
+    alpha=250,
+  )
+  dl.stroke_rect(
+    minx - 10.0,
+    miny - 10.0,
+    maxx - minx + 20.0,
+    maxy - miny + 20.0,
+    radius=12.0,
+    width=1.0,
+    rgb=ui.accent,
+  )
+  dl.text(
+    "水印 · 点一行调整（Esc / 点面板外关闭）",
+    minx,
+    miny - 30.0,
+    size=13.0,
+    bold=true,
+    rgb=ui.bar_text,
+  )
+  let labels : Array[String] = [
+    "开关", "角度", "字号", "间距", "文字",
+  ]
+  let values : Array[String] = [
+    if st.wm.enabled {
+      "开"
+    } else {
+      "关"
+    },
+    "\{st.wm.angle}°",
+    "\{st.wm.size} pt",
+    "\{st.wm.gap} pt",
+    if st.wm_typing {
+      // ASCII 输入：末尾画一条竖线当光标。文字过长时只显示尾部（输入时
+      // 看的是刚敲的那几个字）。
+      let t = st.wm.text
+      let tail = if t.length() > 18 {
+        "…" + t[t.length() - 18:].to_owned()
+      } else {
+        t
+      }
+      tail + "▌"
+    } else if st.wm.text.length() == 0 {
+      "（空）"
+    } else {
+      st.wm.text
+    },
+  ]
+  let mut i = 0
+  while i < cells.length() {
+    let (cx, cy, cw, ch) = cells[i]
+    if i == 4 && st.wm_typing {
+      dl.fill_rect(cx, cy, cw, ch, radius=5.0, rgb=ui.accent, alpha=60)
+    }
+    dl.text(
+      labels[i],
+      cx + 8.0,
+      cy + ch / 2.0 - 7.0,
+      size=12.0,
+      rgb=ui.bar_text,
+    )
+    let shown = values[i]
+    let (tw, _) = env.measure_text(shown, 12.0, true)
+    dl.text(
+      shown,
+      cx + cw - 8.0 - tw,
+      cy + ch / 2.0 - 7.0,
+      size=12.0,
+      bold=true,
+      rgb=if i == 0 && st.wm.enabled { ui.ok_text } else { ui.dim_text },
+    )
+    i = i + 1
+  }
+  let hint = if st.wm_typing {
+    "输入水印文字（ASCII）· Enter 完成 · Esc 结束"
+  } else {
+    "水印画在底图之上、标注之下；预览与保存同一份平铺"
+  }
+  dl.text(hint, minx, maxy + 22.0, size=11.0, rgb=ui.dim_text)
+}
+
+///|
 /// 历史面板（`T457`）：最近保存的图，一格一条，点一条就把它换回底图继续
 /// 编辑（走 `load_image`，与 `⌘O` 同一条路）。空历史时画一句提示而不是空卡。
 fn draw_recent_panel(
@@ -1643,7 +1950,8 @@ fn draw_settings_panel(
     rgb=ui.bar_text,
   )
   let labels : Array[String] = [
-    "保存目录", "默认颜色", "默认线宽", "主题", "录制格式",
+    "保存目录", "默认颜色", "默认线宽", "主题", "录制格式", "快捷键",
+    "水印",
   ]
   let mut i = 0
   while i < cells.length() {
@@ -1715,7 +2023,7 @@ fn draw_settings_panel(
         bold=true,
         rgb=ui.dim_text,
       )
-    } else {
+    } else if i == 4 {
       // 录制格式（`T464`）：行尾回显当前值，点击在 mp4 / gif 间轮换。
       let shown = if st.rec_format == "gif" { "GIF" } else { "MP4" }
       let (tw, _) = env.measure_text(shown, 12.0, true)
@@ -1727,9 +2035,142 @@ fn draw_settings_panel(
         bold=true,
         rgb=ui.dim_text,
       )
+    } else if i == 5 {
+      // 快捷键（`T465`）：这一行是入口，行尾写已改了几项，点进去逐条改。
+      let n = st.keymap.overrides().length()
+      let shown = if n == 0 {
+        "默认键位 ›"
+      } else {
+        "已改 \{n} 项 ›"
+      }
+      let (tw, _) = env.measure_text(shown, 12.0, true)
+      dl.text(
+        shown,
+        cx + cw - 10.0 - tw,
+        cy + ch / 2.0 - 8.0,
+        size=12.0,
+        bold=true,
+        rgb=ui.dim_text,
+      )
+    } else {
+      // 水印（`T466`）：入口行，行尾只写开关与角度，细节点进去调。
+      let shown = if !st.wm.enabled {
+        "关 ›"
+      } else {
+        "\{st.wm.angle}° ›"
+      }
+      let (tw, _) = env.measure_text(shown, 12.0, true)
+      dl.text(
+        shown,
+        cx + cw - 10.0 - tw,
+        cy + ch / 2.0 - 8.0,
+        size=12.0,
+        bold=true,
+        rgb=if st.wm.enabled { ui.ok_text } else { ui.dim_text },
+      )
     }
     i = i + 1
   }
+}
+
+///|
+/// 快捷键页（`T465`）：左列 16 个工具、右列 14 个命令，点一行进入捕获，
+/// 再按一颗键就改绑；捕获中整段按键归这里（见 `KeyDown` 最前面）。
+///
+/// 画与判同源：格位来自 `keymap_layout`，`keymap_hit` 用同一份坐标。
+fn draw_keymap_panel(
+  dl : @moonui.DrawList,
+  env : @moonui.PaintEnv,
+  st : Shot,
+) -> Unit {
+  let w = env.size.width
+  let h = env.size.height
+  let ui = chrome(st.theme)
+  let cells = keymap_layout(w, h)
+  if cells.length() == 0 {
+    return
+  }
+  dl.fill_rect(0.0, 0.0, w, h, rgb=0x000000, alpha=130)
+  let mut minx = w
+  let mut miny = h
+  let mut maxx = 0.0
+  let mut maxy = 0.0
+  for (cx, cy, cw, ch, _) in cells {
+    if cx < minx {
+      minx = cx
+    }
+    if cy < miny {
+      miny = cy
+    }
+    if cx + cw > maxx {
+      maxx = cx + cw
+    }
+    if cy + ch > maxy {
+      maxy = cy + ch
+    }
+  }
+  dl.fill_rect(
+    minx - 10.0,
+    miny - 10.0,
+    maxx - minx + 20.0,
+    maxy - miny + 20.0,
+    radius=12.0,
+    rgb=ui.panel_bg,
+    alpha=250,
+  )
+  dl.stroke_rect(
+    minx - 10.0,
+    miny - 10.0,
+    maxx - minx + 20.0,
+    maxy - miny + 20.0,
+    radius=12.0,
+    width=1.0,
+    rgb=ui.accent,
+  )
+  dl.text(
+    "快捷键 · 点一行后按新键（Esc 取消 / 关闭）",
+    minx,
+    miny - 32.0,
+    size=13.0,
+    bold=true,
+    rgb=ui.bar_text,
+  )
+  for (cx, cy, cw, ch, a) in cells {
+    let armed = match st.key_capture {
+      Some(x) => x == a
+      None => false
+    }
+    if armed {
+      dl.fill_rect(cx, cy, cw, ch, radius=5.0, rgb=ui.accent, alpha=70)
+    }
+    dl.text(
+      a.label(),
+      cx + 8.0,
+      cy + ch / 2.0 - 7.0,
+      size=12.0,
+      rgb=ui.bar_text,
+    )
+    let shown = if armed {
+      "按新键…"
+    } else {
+      chords_text(st.keymap.chords_of(a))
+    }
+    let (tw, _) = env.measure_text(shown, 11.0, true)
+    dl.text(
+      shown,
+      cx + cw - 8.0 - tw,
+      cy + ch / 2.0 - 7.0,
+      size=11.0,
+      bold=true,
+      rgb=if armed { ui.ok_text } else { ui.dim_text },
+    )
+  }
+  let hint = if st.key_msg.length() > 0 {
+    st.key_msg
+  } else {
+    "改键立即写盘；与已有键冲突会拒绝并提示"
+  }
+  dl.text(hint, minx, maxy + 22.0, size=11.0, rgb=ui.dim_text)
 }
 
 ///|
@@ -2446,6 +2887,48 @@ fn main raise {
     @env.get_env_var("MOON_SHOT_TRAY_SAVE_MS") is Some(_) ||
     @env.get_env_var("MOON_SHOT_FORCE_NO_CAPTURE") is Some(_)
   let mode0 = start_mode(probe, @env.get_env_var("MOON_SHOT_START"))
+  // 快捷键（`T465`）：默认表 + 设置文件覆盖。`MOON_SHOT_DEMO_KEYMAP` 是给
+  // 本机注入不了按键时的验收入口：格式 `动作=chord;动作=chord`，启动打印
+  // 解析条数、被忽略条数与冲突（真按仍要辅助功能授权）。
+  let (keymap_cfg, key_ignored) = KeyMap::default().apply_overrides(
+    settings.keys,
+  )
+  let mut keymap0 = keymap_cfg
+  match @env.get_env_var("MOON_SHOT_DEMO_KEYMAP") {
+    Some(v) => {
+      let ov : Array[(String, String)] = []
+      for part in v.split(";") {
+        let line = part.trim().to_owned()
+        if line.length() > 0 {
+          let eq = line.split("=").collect()
+          if eq.length() >= 2 {
+            let id = eq[0].trim().to_owned()
+            let mut val = eq[1].trim().to_owned()
+            let mut vi = 2
+            while vi < eq.length() {
+              val = val + "=" + eq[vi].trim().to_owned()
+              vi = vi + 1
+            }
+            ov.push((id, val))
+          }
+        }
+      }
+      let (km2, key_ignored2) = keymap0.apply_overrides(ov)
+      keymap0 = km2
+      let cs = keymap0.conflicts()
+      let mut ctext = ""
+      for (c, names) in cs {
+        if ctext.length() > 0 {
+          ctext = ctext + ","
+        }
+        ctext = ctext + c + ":" + names
+      }
+      println(
+        "KEYMAP actions=\{all_actions().length()} overrides=\{ov.length()} ignored=\{key_ignored + key_ignored2} conflicts=[\{ctext}]",
+      )
+    }
+    None => ()
+  }
   let shot = Shot::{
     mode: mode0,
     rect: Rect::new(0.0, 0.0, 0.0, 0.0),
@@ -2457,6 +2940,9 @@ fn main raise {
     style_color: clamp_i32(settings.color, 0, style_colors().length() - 1),
     style_width: clamp_i32(settings.width, 0, style_widths().length() - 1),
     style_font: text_font_default(),
+    style_align: 0,
+    style_bold: false,
+    style_italic: false,
     settings_open: false,
     theme: settings.theme,
     recent: load_recent(),
@@ -2505,6 +2991,13 @@ fn main raise {
     pin_rows: [],
     rec: None,
     rec_format: settings.rec_format,
+    keymap: keymap0,
+    keys_open: false,
+    key_capture: None,
+    key_msg: "",
+    wm: settings.wm,
+    wm_open: false,
+    wm_typing: false,
   }
   // 底图：原生 Image 控件（平台解码/方向，Retina 由控件自己处理）。
   let bg = @moonui.Widget::image(b)
@@ -3364,7 +3857,7 @@ fn main raise {
   // 的那张。
   let split_commit = fn() -> Unit raise @moonui.UiError {
     let target = save_target(shot.has_region, shot.rect, lw, lh)
-    let src = if shot.has_region {
+    let src = if shot.has_region || wm_active(shot.wm) {
       bake_png(
         shot.image,
         shot.iw,
@@ -3372,6 +3865,7 @@ fn main raise {
         target,
         shot.scale,
         shot.hist.items(),
+        watermark=Some(shot.wm),
       )
     } else {
       shot.full
@@ -3481,7 +3975,7 @@ fn main raise {
     // 也没标注可烧）。
     let baked = if no_bake {
       b""
-    } else if shot.has_region {
+    } else if shot.has_region || wm_active(shot.wm) {
       bake_png(
         shot.image,
         shot.iw,
@@ -3489,6 +3983,7 @@ fn main raise {
         target,
         shot.scale,
         shot.hist.items(),
+        watermark=Some(shot.wm),
       )
     } else {
       shot.full
@@ -3614,7 +4109,7 @@ fn main raise {
     let target = save_target(shot.has_region, shot.rect, lw, lh)
     if no_bake {
       return b""
-    } else if shot.has_region {
+    } else if shot.has_region || wm_active(shot.wm) {
       bake_png(
         shot.image,
         shot.iw,
@@ -3622,6 +4117,7 @@ fn main raise {
         target,
         shot.scale,
         shot.hist.items(),
+        watermark=Some(shot.wm),
       )
     } else {
       shot.full
@@ -3703,28 +4199,35 @@ fn main raise {
   // 被剥掉了，热区本来也不会出现。滚轮按"往下一格"的 120 逻辑像素档位换，
   // 一倍向上、一格向下——滚轮细增量（触控板）按符号取，不按幅度取，否则一次
   // 轻扫会连缩好几级。
-  // 贴图账：按序号存"这只窗 + 当下逻辑尺寸"，顺序即级联次序。`Array::remove`
-  // 就地摘，ID 与窗口句柄一一对应。
-  // 贴图账：按序号存"这只窗 + 当下逻辑尺寸"，顺序即级联次序。`Array::remove`
-  // 就地摘，ID 与窗口句柄一一对应。
-  let pins : Array[
-    (@moonui.Window[@native-common.NativeBackend], Double, Double),
-  ] = []
+  // 贴图账：按序号存会话（窗口 + 图像 + 标注 + 工具状态），顺序即级联次序。
+  // `Array::remove` 就地摘，ID 与窗口句柄一一对应。
+  let pins : Array[PinSession] = []
   // 贴图窗的独立节拍（与主 ticker 分开：`post_animation` 在同一只 ticker 上
   // 只认一条链，共用会把自动保存那条挤掉）。
   let pin_ticker = @moonui.Ticker()
 
   let pin_count = fn() -> Int32 { pins.length() }
+  // 按窗口句柄找会话：绘制回调只拿得到句柄，而数组下标会被"关掉前面一张"
+  // 整体前移，不能拿创建时的下标当身份。
+  let pin_index = fn(h : @moonui.NativeHandle) -> Int32? {
+    let mut i = 0
+    while i < pins.length() {
+      if pins[i].win.handle() == h {
+        return Some(i)
+      }
+      i = i + 1
+    }
+    None
+  }
   // 管理页的只读镜像（`T461`）：每张的 (w, h, x, y)。位置与尺寸都在真窗口
   // 上读，不另记一份账——贴图窗会被拖动/滚轮缩放，独立账本很快就与窗口对不上。
   let sync_pin_rows = fn() -> Unit {
     let rows : Array[(Double, Double, Double, Double)] = []
     for p in pins {
-      let (pwin, pw, ph) = p
-      let (px, py) = @native-common.native_window_position(pwin.handle()) catch {
+      let (px, py) = @native-common.native_window_position(p.win.handle()) catch {
         _ => (0, 0)
       }
-      rows.push((pw, ph, px.to_double(), py.to_double()))
+      rows.push((p.pw, p.ph, px.to_double(), py.to_double()))
     }
     shot.pin_rows = rows
   }
@@ -3733,8 +4236,13 @@ fn main raise {
   ) -> Unit {
     let mut i = 0
     while i < pins.length() {
-      let (p, _, _) = pins[i]
-      if p.handle() == w.handle() {
+      if pins[i].win.handle() == w.handle() {
+        // 马赛克取色用的画布随窗一起销毁（`pin_bake` 自己建自己销毁，这里
+        // 只收 `create_pin` 解出来的那张）。
+        match pins[i].img {
+          Some(c) => @native-common.canvas_destroy(c) catch { _ => () }
+          None => ()
+        }
         let _ = pins.remove(i)
         break
       }
@@ -3747,19 +4255,94 @@ fn main raise {
     nw : Double,
     nh : Double,
   ) -> Unit {
-    let mut i = 0
-    while i < pins.length() {
-      let (p, _, _) = pins[i]
-      if p.handle() == w.handle() {
-        pins[i] = (p, nw, nh)
-        break
+    match pin_index(w.handle()) {
+      Some(i) => {
+        pins[i].pw = nw
+        pins[i].ph = nh
       }
-      i = i + 1
+      None => ()
     }
     sync_pin_rows()
   }
+  // 贴图出图：与主窗口存盘/复制同一条口径（烧入标注）。贴图窗没有选区，
+  // 选区就是整张图（逻辑尺寸 = 像素 / scale）。
+  let pin_bake = fn(s : PinSession) -> Bytes {
+    if s.png.length() < 24 || s.iw <= 0 || s.ih <= 0 || s.scale <= 0.0 {
+      return b""
+    }
+    bake_png(
+      s.png,
+      s.iw,
+      s.ih,
+      Rect::new(
+        0.0,
+        0.0,
+        s.iw.to_double() / s.scale,
+        s.ih.to_double() / s.scale,
+      ),
+      s.scale,
+      s.hist.items(),
+    )
+  }
+  let pin_copy = fn(s : PinSession) -> Unit raise @moonui.UiError {
+    let png = pin_bake(s)
+    if png.length() == 0 {
+      s.status = "复制失败（烧入没成）"
+      shot.status = "贴图复制失败"
+      return
+    }
+    let mut failed = false
+    @native-common.native_clipboard_set_png(png) catch {
+      _ => failed = true
+    }
+    s.status = if failed {
+      "复制失败（剪贴板写不进去）"
+    } else {
+      "已复制图片（\{s.hist.count()} 条标注）"
+    }
+    shot.status = s.status
+    if !failed {
+      println("pin copied(png) \{png.length()}B annots=\{s.hist.count()}")
+    }
+    face.repaint()
+  }
+  let pin_save = fn(s : PinSession) -> Unit raise @moonui.UiError {
+    let png = pin_bake(s)
+    if png.length() == 0 {
+      s.status = "保存失败（烧入没成）"
+      shot.status = "贴图保存失败"
+      return
+    }
+    let path = shot_path()
+    let mut failed = false
+    @moonui.Fs::write_bytes_atomic(path, png) catch {
+      _ => failed = true
+    }
+    if failed {
+      s.status = "保存失败（路径不可写）"
+      shot.status = s.status
+    } else {
+      record_recent(path, png)
+      s.status = "已保存：\{path}"
+      shot.status = "贴图已保存：\{path}"
+      println("pin saved \{png.length()}B annots=\{s.hist.count()} -> \{path}")
+    }
+    face.repaint()
+  }
+  let pin_close = fn(s : PinSession) -> Unit raise @moonui.UiError {
+    forget_pin(s.win)
+    s.win.close()
+    shot.status = "已关闭贴图（剩 \{pin_count()} 张）"
+    face.repaint()
+  }
   // 建一张贴图窗。`bytes` 是已经烧好的 PNG（与存盘/复制同一条 `bake_target`
   // 口径，标注一起带过去）；`(px, py)` 是屏幕逻辑坐标。
+  // 自引用槽：贴图切分/拼合会由工具栏动作再开出新的贴图窗，而 `create_pin`
+  // 在定义里就要能用自己（MoonBit 的 `let` 闭包不是递归的），先放一个空槽，
+  // 定义完再填回去。
+  let create_box : Array[
+    (Bytes, Double, Double, Double, Double) -> Unit raise @moonui.UiError,
+  ] = []
   let create_pin = fn(
     bytes : Bytes,
     px : Double,
@@ -3777,82 +4360,809 @@ fn main raise {
     @native-common.native_window_set_level(pin.handle(), 1) catch {
       _ => ()
     }
-    // 拖动带 = 整窗高（mac 上这会点开 `movableByWindowBackground`，见段注）。
-    pin.set_drag_band(ph) catch {
+    // 拖动带 = 0（`T462`）：整窗背景拖动会和"画一笔"抢鼠标。移动改由
+    // 「移动」工具 + 全局光标差值搬窗，三端同一份逻辑。
+    pin.set_drag_band(0.0) catch {
       _ => ()
     }
-    // 图走原生 Image 控件（方向/解码归平台）——`DrawList::image` 在 mac 上
-    // 是 y 反的（`T410`），第一版真跑贴出来是上下颠倒的。覆盖层只画边框与
-    // 提示，鼠标事件也挂在它上面（原生 Image 不吃点击）。
-    let img = @moonui.Widget::image(b)
-    img.set_image_bytes(bytes) catch {
+    let image_h = maxf(ph - PIN_BAR_H, 1.0)
+    let iw = if bytes.length() >= 24 { be32(bytes, 16) } else { 0 }
+    let ih = if bytes.length() >= 24 { be32(bytes, 20) } else { 0 }
+    // 图走原生 Image 控件（方向/解码归平台）；标注自绘面压在上面。
+    let image_widget = @moonui.Widget::image(b)
+    image_widget.set_image_bytes(bytes) catch {
       _ => ()
     }
-    img.set_fit(@moonui.Fit::Contain) catch {
+    image_widget.set_fit(@moonui.Fit::Contain) catch {
       _ => ()
     }
-    img.set_expand(true) catch {
+    image_widget.set_expand(true) catch {
       _ => ()
     }
-    let content = @moonui.Widget::custom(
+    let canvas = @moonui.Widget::custom(
       b,
-      @moonui.LogicalSize(pw, ph),
-      fn(dl, env) { paint_pin(dl, env) },
+      @moonui.LogicalSize(pw, image_h),
+      fn(dl, env) {
+        match pin_index(pin.handle()) {
+          Some(i) => paint_pin_edit(dl, env, pins[i])
+          None => ()
+        }
+      },
       focusable=true,
     )
+    canvas.set_expand(true) catch {
+      _ => ()
+    }
+    let stack = @moonui.Widget::stack(b, [image_widget, canvas])
+    stack.set_expand(true) catch {
+      _ => ()
+    }
+    let bar = @moonui.Widget::custom(b, @moonui.LogicalSize(pw, PIN_BAR_H), fn(
+      dl,
+      env,
+    ) {
+      match pin_index(pin.handle()) {
+        Some(i) => paint_pin_bar(dl, env, pins[i], shot.theme)
+        None => ()
+      }
+    })
+    let content = @moonui.Widget::column(b, 0.0, [stack, bar])
     content.set_expand(true) catch {
       _ => ()
     }
-    let panel = @moonui.Widget::stack(b, [img, content])
-    panel.set_expand(true) catch {
-      _ => ()
-    }
-    pin.set_content(panel)
-    // Esc / 滚轮 / 双击关窗。滚轮按"一格"的档位缩：细增量（触控板）按符号取，
-    // 不按幅度取；一格 120 逻辑像素 → 每格 ±10%。
-    let _ = app.on_event(pin.target(), fn(ev) -> Unit raise @moonui.UiError {
-      match ev {
-        @moonui.KeyDown(_, kp) =>
-          if kp.key == "Escape" {
-            forget_pin(pin)
-            pin.close()
-            shot.status = "已取消贴图（剩 \{pin_count()} 张）"
-            face.repaint()
-          }
-        @moonui.DoubleClick(_) => {
-          forget_pin(pin)
-          pin.close()
-          shot.status = "已取消贴图（剩 \{pin_count()} 张）"
-          face.repaint()
+    pin.set_content(content)
+    // 先落会话：绘制回调与事件处理都靠句柄找回它。
+    pins.push(PinSession::{
+      win: pin,
+      canvas,
+      bar,
+      pw,
+      ph,
+      png: bytes,
+      img: decode_png(bytes),
+      iw,
+      ih,
+      scale,
+      tool: Tool::Select,
+      keymap: shot.keymap,
+      color: shot.style_color,
+      width: shot.style_width,
+      font: shot.style_font,
+      hist: History::new(),
+      pending: None,
+      pen_pts: [],
+      bubble: None,
+      edit: None,
+      drag: PinDrag::Idle,
+      status: "",
+      sel: [],
+      sel_bases: [],
+      parts: 2,
+      close_armed: false,
+    })
+    sync_pin_rows()
+    // 工具栏动作：工具/样式只动会话；保存、复制、关闭走与主窗口同一条出图
+    // 与窗口动作。
+    let do_action = fn(
+      i : Int32,
+      act : PinAction,
+    ) -> Unit raise @moonui.UiError {
+      let s = pins[i]
+      // 有标注时「关」要按两次：第一次只提示，防手滑把画好的标注一起丢掉。
+      if act is PinAction::Close && s.hist.count() > 0 && !s.close_armed {
+        s.close_armed = true
+        s.status = "再点一次「关」确认关闭（\{s.hist.count()} 条标注）"
+        s.bar.repaint() catch {
+          _ => ()
         }
-        @moonui.Scroll(_, d) =>
-          if d.y != 0.0 {
-            let factor = if d.y > 0.0 { 1.1 } else { 1.0 / 1.1 }
-            let cur = pin.size() catch { _ => @moonui.LogicalSize(pw, ph) }
-            let (nw, nh) = pin_zoom(cur.width, cur.height, factor, lw, lh)
-            pin.set_size(@moonui.LogicalSize(nw, nh))
-            note_pin_size(pin, nw, nh)
-            shot.status = "贴图缩放：\{nw.to_int()}×\{nh.to_int()}"
-            content.repaint()
-            face.repaint()
-          }
+        return
+      }
+      s.close_armed = false
+      match act {
+        PinAction::Close => {
+          pin_close(s)
+          return
+        }
         _ => ()
       }
-    })
-    pins.push((pin, pw, ph))
-    sync_pin_rows()
+      match act {
+        PinAction::UseTool(t) => {
+          s.tool = t
+          s.pending = None
+          s.drag = PinDrag::Idle
+          s.sel = []
+          s.sel_bases = []
+          s.status = "工具：\{t.label()}"
+        }
+        PinAction::Undo => {
+          s.sel = []
+          s.sel_bases = []
+          s.status = if s.hist.undo() {
+            "撤销（剩 \{s.hist.count()} 条）"
+          } else {
+            "没有可撤销的"
+          }
+        }
+        PinAction::Redo => {
+          s.sel = []
+          s.sel_bases = []
+          s.status = if s.hist.redo() {
+            "重做（当前 \{s.hist.count()} 条）"
+          } else {
+            "没有可重做的"
+          }
+        }
+        PinAction::CycleColor => {
+          let n = style_colors().length()
+          s.color = pin_cycle_next(s.color, n)
+          s.status = "颜色 \{s.color + 1}/\{n}"
+        }
+        PinAction::CycleWidth =>
+          if s.tool == Tool::Text {
+            let n = text_fonts().length()
+            s.font = pin_cycle_next(s.font, n)
+            s.status = "字号 \{style_font_at(s.font).to_int()}pt"
+          } else {
+            let n = style_widths().length()
+            s.width = pin_cycle_next(s.width, n)
+            s.status = "线宽 \{style_width_at(s.tool, s.width, s.font).to_int()}pt"
+          }
+        PinAction::Split => {
+          // 先烧入标注再切：切出来的每段都带着当下看到的标注。
+          let png = pin_bake(s)
+          let parts = if png.length() > 0 {
+            split_png(png, s.parts)
+          } else {
+            []
+          }
+          if parts.length() < 2 {
+            s.status = "切分失败（图太小或烧入没成）"
+            s.canvas.repaint() catch {
+              _ => ()
+            }
+            s.bar.repaint() catch {
+              _ => ()
+            }
+          } else {
+            let (px, py) = @native-common.native_window_position(pin.handle()) catch {
+              _ => (0, 0)
+            }
+            let lx = px.to_double() / scale
+            let ly = py.to_double() / scale
+            let old = s.win
+            let mut k = 0
+            for one in parts {
+              let (bw, bh_img) = pin_size(
+                png_w(one),
+                png_h(one),
+                scale,
+                lw,
+                maxf(lh - PIN_BAR_H, 96.0),
+              )
+              let (bx, by) = pin_cascade(
+                lx,
+                ly,
+                bw,
+                bh_img + PIN_BAR_H,
+                k + 1,
+                lw,
+                lh,
+              )
+              create_box[0](one, bx, by, bw, bh_img + PIN_BAR_H)
+              k = k + 1
+            }
+            shot.status = "已把贴图切成 \{parts.length()} 段"
+            face.repaint() catch {
+              _ => ()
+            }
+            forget_pin(old)
+            old.close()
+            return
+          }
+        }
+        PinAction::Merge =>
+          if pins.length() < 2 {
+            s.status = "至少两张贴图才能拼合"
+            s.bar.repaint() catch {
+              _ => ()
+            }
+          } else {
+            let pngs : Array[Bytes] = []
+            let wins : Array[@moonui.Window[@native-common.NativeBackend]] = []
+            let mut lx = 0.0
+            let mut ly = 0.0
+            let mut first = true
+            for p in pins {
+              pngs.push(pin_bake(p))
+              wins.push(p.win)
+              if first {
+                let (px, py) = @native-common.native_window_position(
+                  p.win.handle(),
+                ) catch {
+                  _ => (0, 0)
+                }
+                lx = px.to_double() / scale
+                ly = py.to_double() / scale
+                first = false
+              }
+            }
+            let merged = join_pngs(pngs)
+            if merged.length() == 0 {
+              s.status = "拼合失败（图拼不起来）"
+              s.bar.repaint() catch {
+                _ => ()
+              }
+            } else {
+              let (bw, bh_img) = pin_size(
+                png_w(merged),
+                png_h(merged),
+                scale,
+                lw,
+                maxf(lh - PIN_BAR_H, 96.0),
+              )
+              create_box[0](merged, lx, ly, bw, bh_img + PIN_BAR_H)
+              for w in wins {
+                forget_pin(w)
+                w.close()
+              }
+              shot.status = "已把 \{wins.length()} 张贴图拼成一张"
+              face.repaint() catch {
+                _ => ()
+              }
+              return
+            }
+          }
+        PinAction::Copy => pin_copy(s)
+        PinAction::Save => pin_save(s)
+        PinAction::Close => ()
+      }
+      s.canvas.repaint() catch {
+        _ => ()
+      }
+      s.bar.repaint() catch {
+        _ => ()
+      }
+    }
+    // 一个处理器挂在三个 target 上（图像面 / 工具栏 / 窗口）：一个事件只有
+    // 一个 target，谁收到谁处理，不会重复落笔。工具栏的坐标在窗口底部，先
+    // 换算成窗口坐标再统一分流。
+    let pin_ev = fn(ev : @moonui.Event) -> Unit raise @moonui.UiError {
+      match pin_index(pin.handle()) {
+        None => ()
+        Some(i) => {
+          let s = pins[i]
+          let target = @moonui.Event::target(ev)
+          let in_bar = target == s.bar.target()
+          let sz = pin.size() catch { _ => @moonui.LogicalSize(s.pw, s.ph) }
+          let win_w = sz.width
+          let img_h = maxf(sz.height - PIN_BAR_H, 1.0)
+          match ev {
+            @moonui.MouseDown(_, @moonui.Left, p, _mods) => {
+              // 点哪都先给正在编辑的文字收尾（与主窗口同一条）。
+              pin_text_commit(s)
+              let (wx, wy) = if in_bar {
+                (p.x, p.y + img_h)
+              } else {
+                (p.x, p.y)
+              }
+              if wy >= img_h {
+                match pin_bar_hit(win_w, PIN_BAR_H, wx, wy - img_h) {
+                  Some(act) => do_action(i, act)
+                  None => ()
+                }
+              } else {
+                // 画布上一动就解除「关」的待确认，避免隔了很久误触就关掉。
+                s.close_armed = false
+                let (ix, iy) = pin_view_to_image(
+                  s.iw,
+                  s.ih,
+                  s.scale,
+                  win_w,
+                  img_h,
+                  wx,
+                  wy,
+                )
+                match s.tool {
+                  Tool::Select => {
+                    // 点中已有标注 → 选中/拖动；点空白 → 仍是搬窗。
+                    let (_, _, k) = pin_fit(s.iw, s.ih, s.scale, win_w, img_h)
+                    let tol = 7.0 / maxf(k, 0.001)
+                    match pin_annot_at(s.hist.items(), ix, iy, tol) {
+                      Some(j) => {
+                        // 每次按下都刷新基准：上一次拖完的位置才是这一次的
+                        // 起点，否则再拖会跳回第一次按下时的位置。
+                        s.sel = [j]
+                        s.sel_bases = [s.hist.items()[j]]
+                        s.drag = PinDrag::MovingAnnots(ix, iy)
+                        s.status = "已选中 1 条 · 拖动移动 · Delete 删除"
+                        s.canvas.repaint() catch {
+                          _ => ()
+                        }
+                        s.bar.repaint() catch {
+                          _ => ()
+                        }
+                      }
+                      None => {
+                        if s.sel.length() > 0 {
+                          s.sel = []
+                          s.sel_bases = []
+                          s.canvas.repaint() catch {
+                            _ => ()
+                          }
+                          s.bar.repaint() catch {
+                            _ => ()
+                          }
+                        }
+                        // 平台能接管交互式拖动（Linux 的合成器 move）就交给它；
+                        // mac / Windows 返 false，继续走全局光标差值搬窗。
+                        if !(@native-common.native_window_begin_move(
+                            pin.handle(),
+                          ) catch {
+                            _ => false
+                          }) {
+                          match @native-common.native_mouse_global() {
+                            Some((gx, gy)) => {
+                              let (w0x, w0y) = @native-common.native_window_position(
+                                pin.handle(),
+                              ) catch {
+                                _ => (0, 0)
+                              }
+                              s.drag = PinDrag::Moving(gx, gy, w0x, w0y)
+                            }
+                            None => ()
+                          }
+                        }
+                      }
+                    }
+                  }
+                  Tool::Text => pin_text_start(s, ix, iy)
+                  Tool::Number => {
+                    let n = s.hist.next_number()
+                    s.hist.push(
+                      Annot::badge(n, ix, iy, style_color_at(s.tool, s.color)),
+                    )
+                    s.status = "已加序号 \{n}"
+                    s.canvas.repaint() catch {
+                      _ => ()
+                    }
+                  }
+                  _ => {
+                    let color = style_color_at(s.tool, s.color)
+                    let width = style_width_at(s.tool, s.width, s.font)
+                    s.drag = PinDrag::Drawing(ix, iy)
+                    s.pen_pts = [(ix, iy)]
+                    s.pending = Some(
+                      Annot::shape(s.tool, ix, iy, ix, iy, color, width),
+                    )
+                    s.canvas.repaint() catch {
+                      _ => ()
+                    }
+                  }
+                }
+              }
+            }
+            @moonui.MouseMove(_, p) => {
+              let (wx, wy) = if in_bar {
+                (p.x, p.y + img_h)
+              } else {
+                (p.x, p.y)
+              }
+              match s.drag {
+                PinDrag::Moving(gx, gy, w0x, w0y) =>
+                  match @native-common.native_mouse_global() {
+                    Some((nx, ny)) => {
+                      // 光标是全局**逻辑**点，窗口原点是**物理**像素：
+                      // 2x 屏上不乘 scale 会只走一半。
+                      let dx = ((nx - gx).to_double() * scale).to_int()
+                      let dy = ((ny - gy).to_double() * scale).to_int()
+                      @native-common.native_window_set_position(
+                        pin.handle(),
+                        w0x + dx,
+                        w0y + dy,
+                      ) catch {
+                        _ => ()
+                      }
+                    }
+                    None => ()
+                  }
+                PinDrag::MovingAnnots(x0, y0) => {
+                  let (ix, iy) = pin_view_to_image(
+                    s.iw,
+                    s.ih,
+                    s.scale,
+                    win_w,
+                    img_h,
+                    wx,
+                    wy,
+                  )
+                  let dx = ix - x0
+                  let dy = iy - y0
+                  if s.sel.length() == s.sel_bases.length() {
+                    let mut si = 0
+                    while si < s.sel.length() {
+                      let idx = s.sel[si]
+                      if idx >= 0 && idx < s.hist.count() {
+                        let _ = s.hist.replace_at(
+                          idx,
+                          s.sel_bases[si].translated(dx, dy),
+                        )
+                      }
+                      si = si + 1
+                    }
+                  }
+                  s.canvas.repaint() catch {
+                    _ => ()
+                  }
+                }
+                PinDrag::Drawing(x0, y0) => {
+                  let (ix, iy) = pin_view_to_image(
+                    s.iw,
+                    s.ih,
+                    s.scale,
+                    win_w,
+                    img_h,
+                    wx,
+                    wy,
+                  )
+                  if s.tool == Tool::Pen ||
+                    s.tool == Tool::Highlighter ||
+                    s.tool == Tool::MosaicBrush {
+                    if s.pen_pts.length() > 0 {
+                      let (lx, ly) = s.pen_pts[s.pen_pts.length() - 1]
+                      let dx = ix - lx
+                      let dy = iy - ly
+                      if (dx * dx + dy * dy).sqrt() >= 1.5 {
+                        s.pen_pts.push((ix, iy))
+                      }
+                    }
+                    s.pending = Some(
+                      Annot::stroke(
+                        s.tool,
+                        s.pen_pts,
+                        style_color_at(s.tool, s.color),
+                        style_width_at(s.tool, s.width, s.font),
+                      ),
+                    )
+                  } else {
+                    s.pending = Some(
+                      Annot::shape(
+                        s.tool,
+                        x0,
+                        y0,
+                        ix,
+                        iy,
+                        style_color_at(s.tool, s.color),
+                        style_width_at(s.tool, s.width, s.font),
+                      ),
+                    )
+                  }
+                  s.canvas.repaint() catch {
+                    _ => ()
+                  }
+                }
+                PinDrag::Idle => ()
+              }
+            }
+            @moonui.MouseUp(_, @moonui.Left, p, _) => {
+              let (wx, wy) = if in_bar {
+                (p.x, p.y + img_h)
+              } else {
+                (p.x, p.y)
+              }
+              match s.drag {
+                PinDrag::Drawing(x0, y0) => {
+                  let (ix, iy) = pin_view_to_image(
+                    s.iw,
+                    s.ih,
+                    s.scale,
+                    win_w,
+                    img_h,
+                    wx,
+                    wy,
+                  )
+                  let a = if s.tool == Tool::Pen ||
+                    s.tool == Tool::Highlighter ||
+                    s.tool == Tool::MosaicBrush {
+                    Annot::stroke(
+                      s.tool,
+                      dedupe(s.pen_pts, 1.5),
+                      style_color_at(s.tool, s.color),
+                      style_width_at(s.tool, s.width, s.font),
+                    )
+                  } else {
+                    Annot::shape(
+                      s.tool,
+                      x0,
+                      y0,
+                      ix,
+                      iy,
+                      style_color_at(s.tool, s.color),
+                      style_width_at(s.tool, s.width, s.font),
+                    )
+                  }
+                  if s.tool == Tool::SpeechBubble {
+                    if a.x1 - a.x0 >= 8.0 && a.y1 - a.y0 >= 8.0 {
+                      s.bubble = Some(a)
+                      let (tx, ty) = bubble_text_anchor(a, TEXT_FONT)
+                      pin_text_start(s, tx, ty)
+                      s.status = "输入气泡正文…"
+                    } else {
+                      s.status = "气泡太小，重新拖一次"
+                    }
+                  } else if a.is_meaningful() {
+                    s.hist.push(a)
+                    s.status = "已加 \{s.tool.label()}"
+                  } else {
+                    s.status = "太短，没记入"
+                  }
+                  s.pending = None
+                  s.pen_pts = []
+                  s.drag = PinDrag::Idle
+                  s.canvas.repaint() catch {
+                    _ => ()
+                  }
+                  s.bar.repaint() catch {
+                    _ => ()
+                  }
+                }
+                PinDrag::Moving(_, _, _, _) => {
+                  s.drag = PinDrag::Idle
+                  s.canvas.repaint() catch {
+                    _ => ()
+                  }
+                }
+                PinDrag::MovingAnnots(_, _) => {
+                  s.drag = PinDrag::Idle
+                  s.status = "已移动 \{s.sel.length()} 条标注"
+                  s.canvas.repaint() catch {
+                    _ => ()
+                  }
+                  s.bar.repaint() catch {
+                    _ => ()
+                  }
+                }
+                PinDrag::Idle => ()
+              }
+            }
+            // 双击关窗只认图像区的空白处：工具栏、画着图、有选中时都不关。
+            @moonui.DoubleClick(_) =>
+              if !in_bar && s.tool == Tool::Select && s.sel.length() == 0 {
+                pin_close(s)
+              }
+            @moonui.Scroll(_, d) =>
+              if d.y != 0.0 {
+                let factor = if d.y > 0.0 { 1.1 } else { 1.0 / 1.1 }
+                let cur = pin.size() catch {
+                  _ => @moonui.LogicalSize(s.pw, s.ph)
+                }
+                let cur_img_h = maxf(cur.height - PIN_BAR_H, 1.0)
+                let (nw, nh) = pin_zoom(
+                  cur.width,
+                  cur_img_h,
+                  factor,
+                  lw,
+                  maxf(lh - PIN_BAR_H, 96.0),
+                )
+                pin.set_size(@moonui.LogicalSize(nw, nh + PIN_BAR_H)) catch {
+                  _ => ()
+                }
+                note_pin_size(pin, nw, nh + PIN_BAR_H)
+                s.canvas.set_custom_size(@moonui.LogicalSize(nw, nh)) catch {
+                  _ => ()
+                }
+                s.bar.set_custom_size(@moonui.LogicalSize(nw, PIN_BAR_H)) catch {
+                  _ => ()
+                }
+                s.status = "贴图缩放：\{nw.to_int()}×\{nh.to_int()}"
+                s.canvas.repaint() catch {
+                  _ => ()
+                }
+                s.bar.repaint() catch {
+                  _ => ()
+                }
+              }
+            @moonui.KeyDown(_, kp) => {
+              s.close_armed = false
+              let k = kp.key
+              let mod = kp.meta || kp.ctrl
+              if s.edit is Some(e) {
+                if k == "Escape" {
+                  pin_text_cancel(s)
+                } else if (k == "Enter" || k == "Return") && !kp.shift {
+                  pin_text_commit(s)
+                } else if (k == "Enter" || k == "Return") && kp.shift {
+                  // Shift+Enter 换行（`T463`）：气泡框仍是单行，不接换行。
+                  if s.bubble is None {
+                    e.insert("\n")
+                    if e.proxy {
+                      @native-common.window_ime_set_state(
+                        s.win.handle(),
+                        e.text,
+                        e.caret,
+                      )
+                    }
+                    s.canvas.repaint() catch {
+                      _ => ()
+                    }
+                  }
+                } else if !e.proxy {
+                  if k == "Backspace" || k == "Delete" {
+                    e.backspace()
+                    s.canvas.repaint() catch {
+                      _ => ()
+                    }
+                  } else {
+                    match key_char(k) {
+                      Some(c) => {
+                        e.insert(c)
+                        s.canvas.repaint() catch {
+                          _ => ()
+                        }
+                      }
+                      None => ()
+                    }
+                  }
+                }
+              } else if s.sel.length() > 0 &&
+                (k == "Delete" || k == "Backspace") {
+                let n = s.sel.length()
+                let mut si = n - 1
+                while si >= 0 {
+                  let idx = s.sel[si]
+                  if idx >= 0 && idx < s.hist.count() {
+                    let _ = s.hist.remove_at(idx)
+                  }
+                  si = si - 1
+                }
+                s.sel = []
+                s.sel_bases = []
+                s.status = "已删除 \{n} 条标注"
+                s.canvas.repaint() catch {
+                  _ => ()
+                }
+                s.bar.repaint() catch {
+                  _ => ()
+                }
+              } else if s.sel.length() > 0 &&
+                (k == "Left" || k == "Right" || k == "Up" || k == "Down") {
+                let step = if kp.shift { 10.0 } else { 1.0 }
+                let (dx, dy) = if k == "Left" {
+                  (-step, 0.0)
+                } else if k == "Right" {
+                  (step, 0.0)
+                } else if k == "Up" {
+                  (0.0, -step)
+                } else {
+                  (0.0, step)
+                }
+                let items = s.hist.items()
+                let mut si = 0
+                while si < s.sel.length() {
+                  let idx = s.sel[si]
+                  if idx >= 0 && idx < items.length() {
+                    let _ = s.hist.replace_at(
+                      idx,
+                      items[idx].translated(dx, dy),
+                    )
+                  }
+                  si = si + 1
+                }
+                s.status = "微调 \{s.sel.length()} 条（\{step.to_int()}pt）"
+                s.canvas.repaint() catch {
+                  _ => ()
+                }
+                s.bar.repaint() catch {
+                  _ => ()
+                }
+              } else if k == "+" || k == "=" {
+                s.parts = split_clamp_n(s.parts + 1)
+                s.status = "切分 \{s.parts} 段（点「切分」执行）"
+                s.bar.repaint() catch {
+                  _ => ()
+                }
+              } else if k == "-" || k == "_" {
+                s.parts = split_clamp_n(s.parts - 1)
+                s.status = "切分 \{s.parts} 段（点「切分」执行）"
+                s.bar.repaint() catch {
+                  _ => ()
+                }
+              } else if k == "Escape" {
+                if s.sel.length() > 0 {
+                  s.sel = []
+                  s.sel_bases = []
+                  s.status = "已取消选择"
+                  s.canvas.repaint() catch {
+                    _ => ()
+                  }
+                  s.bar.repaint() catch {
+                    _ => ()
+                  }
+                } else {
+                  pin_close(s)
+                }
+              } else if mod && (k == "z" || k == "Z") {
+                let ok = if kp.shift { s.hist.redo() } else { s.hist.undo() }
+                s.sel = []
+                s.sel_bases = []
+                s.status = if ok {
+                  "当前 \{s.hist.count()} 条标注"
+                } else if kp.shift {
+                  "没有可重做的"
+                } else {
+                  "没有可撤销的"
+                }
+                s.canvas.repaint() catch {
+                  _ => ()
+                }
+                s.bar.repaint() catch {
+                  _ => ()
+                }
+              } else if mod && (k == "y" || k == "Y") {
+                let ok = s.hist.redo()
+                s.sel = []
+                s.sel_bases = []
+                s.status = if ok {
+                  "当前 \{s.hist.count()} 条标注"
+                } else {
+                  "没有可重做的"
+                }
+                s.canvas.repaint() catch {
+                  _ => ()
+                }
+                s.bar.repaint() catch {
+                  _ => ()
+                }
+              } else if mod && (k == "s" || k == "S") {
+                pin_save(s)
+              } else if mod && (k == "c" || k == "C") {
+                pin_copy(s)
+              } else {
+                match s.keymap.resolve(k, false, kp.shift) {
+                  Some(act) =>
+                    match act.tool() {
+                      Some(t) => {
+                        s.tool = t
+                        s.pending = None
+                        s.drag = PinDrag::Idle
+                        s.sel = []
+                        s.sel_bases = []
+                        s.status = "工具：\{t.label()}"
+                        s.canvas.repaint() catch {
+                          _ => ()
+                        }
+                        s.bar.repaint() catch {
+                          _ => ()
+                        }
+                      }
+                      None => ()
+                    }
+                  None => ()
+                }
+              }
+            }
+            _ => ()
+          }
+        }
+      }
+    }
+    let _ = canvas.on_any(pin_ev)
+    let _ = bar.on_any(pin_ev)
+    let _ = app.on_event(pin.target(), pin_ev)
     pin.show()
     // 图上屏可能要异步解码（与底图控件同一条），补一拍重绘，免得第一帧是空底。
     let t = @moonui.Ticker()
     let start = @native-common.native_time_ms()
-    let _ = app.post_animation(t, 60, fn(_f) -> Bool raise @moonui.UiError {
+    let _ = app.post_animation(t, 60, fn(_f) -> Bool {
       if @native-common.native_time_ms() - start < 150 {
         return true
       }
-      content.repaint()
+      canvas.repaint() catch {
+        _ => ()
+      }
       false
     })
   }
+  create_box.push(create_pin)
   // `P`：把"当前这张图"钉成贴图。走 `bake_target`（与存盘/复制同一条口径），
   // 贴回选区位置；连按几张按 24pt 级联，不原样叠在一起。
   let pin_now = fn() raise @moonui.UiError {
@@ -3869,7 +5179,9 @@ fn main raise {
     }
     let iw = if png.length() >= 24 { be32(png, 16) } else { 0 }
     let ih = if png.length() >= 24 { be32(png, 20) } else { 0 }
-    let (bw, bh) = pin_size(iw, ih, scale, lw, lh)
+    // 图像区先按可见区减去工具栏来算；窗口高 = 图像高 + 工具栏。
+    let (bw, image_h) = pin_size(iw, ih, scale, lw, maxf(lh - PIN_BAR_H, 96.0))
+    let bh = image_h + PIN_BAR_H
     // 贴回选区左上角（用户刚看过那里）；没选区就落原点附近。
     let (rx, ry) = if shot.has_region {
       (shot.rect.x0, shot.rect.y0)
@@ -3884,10 +5196,10 @@ fn main raise {
       pin_cascade(bx, by, bw, bh, n, lw, lh)
     }
     create_pin(png, px, py, bw, bh)
-    shot.status = "已贴图 #\{(n + 1)}：\{bw.to_int()}×\{bh.to_int()} @ \{px.to_int()},\{py.to_int()}"
+    shot.status = "已贴图 #\{(n + 1)}：\{bw.to_int()}×\{image_h.to_int()} @ \{px.to_int()},\{py.to_int()}"
     // 读数：贴图这条链在无人值守跑里唯一可核对的就是这几样。
     println(
-      "pinned #\{(n + 1)} \{bw.to_int()}x\{bh.to_int()} at=\{px.to_int()},\{py.to_int()} bytes=\{png.length()} pins=\{pin_count()}",
+      "pinned #\{(n + 1)} \{bw.to_int()}x\{image_h.to_int()} at=\{px.to_int()},\{py.to_int()} bytes=\{png.length()} pins=\{pin_count()}",
     )
     face.repaint()
   }
@@ -3985,7 +5297,17 @@ fn main raise {
       // 清空的话，新会话一开就会读到上一段文字。
       @native-common.window_ime_set_state(handle, "", 0)
     }
-    shot.edit = Some(TextEdit::new(x, y, proxy, size))
+    shot.edit = Some(
+      TextEdit::new(
+        x,
+        y,
+        proxy,
+        size,
+        align=styled_align(shot),
+        bold=styled_bold(shot),
+        italic=styled_italic(shot),
+      ),
+    )
     shot.status = if proxy {
       "输入文字…"
     } else {
@@ -4251,15 +5573,11 @@ fn main raise {
                     enc_keys.push(
                       @native-common.native_vt_last_key(enc_vt) != 0,
                     )
-                    enc_durs.push(enc_delay * 10)
-                    enc_last = c
-                  } else {
-                    // 编码器丢帧 / 失败：与去重同一处理，并进上一帧时长。
-                    let last = enc_durs.length() - 1
-                    if last >= 0 {
-                      enc_durs[last] = enc_durs[last] + enc_delay * 10
-                    }
                   }
+                  // 无论这一拍有没有样本都记一拍时长：Windows 的 MFT 会攒帧，
+                  // 迟到的样本在末尾 flush 里补；真丢帧由末尾对齐并进上一帧。
+                  enc_durs.push(enc_delay * 10)
+                  enc_last = c
                 } else {
                   let payload = jpeg_encode_rgba(enc_ow, enc_oh, d)
                   if payload.length() > 0 {
@@ -4285,6 +5603,36 @@ fn main raise {
             b""
           }
         } else if enc_vt != 0 {
+          // 排空编码器攒着的帧（Windows MFT），再把时长对齐到实际样本数：
+          // 真丢帧时多出来的时长并进最后一帧，播放总时长不丢。
+          while true {
+            let late = @native-common.native_vt_flush(enc_vt)
+            if late.length() == 0 {
+              break
+            }
+            enc_rgba.push(late)
+            enc_keys.push(@native-common.native_vt_last_key(enc_vt) != 0)
+          }
+          let nsamples = enc_rgba.length()
+          if enc_durs.length() > nsamples {
+            if nsamples > 0 {
+              let mut tail = 0
+              while enc_durs.length() > nsamples {
+                match enc_durs.pop() {
+                  Some(d) => tail = tail + d
+                  None => ()
+                }
+              }
+              let last = enc_durs.length() - 1
+              enc_durs[last] = enc_durs[last] + tail
+            } else {
+              enc_durs.clear()
+            }
+          } else {
+            while enc_durs.length() < nsamples {
+              enc_durs.push(enc_delay * 10)
+            }
+          }
           mp4_encode_h264(
             enc_ow,
             enc_oh,
@@ -4473,7 +5821,7 @@ fn main raise {
           match pinmgr_hit(lw, lh, n, p.x, p.y) {
             Some(i) =>
               if i >= 0 && i < n {
-                let (pwin, _, _) = pins[i]
+                let pwin = pins[i].win
                 if pinmgr_is_close(lw, lh, n, i, p.x) {
                   forget_pin(pwin)
                   pwin.close()
@@ -4547,30 +5895,104 @@ fn main raise {
           face.repaint()
           return
         }
+        // 快捷键页（`T465`）：与设置面板同级模态。点一行进入捕获（新键由
+        // `KeyDown` 收），点页外关闭并清掉捕获。
+        if shot.keys_open {
+          match keymap_hit(lw, lh, p.x, p.y) {
+            Some(a) => {
+              shot.key_capture = Some(a)
+              shot.key_msg = "按下新的快捷键：\{a.label()}（Esc 取消）"
+            }
+            None => {
+              shot.keys_open = false
+              shot.key_capture = None
+              shot.key_msg = ""
+              shot.status = ""
+            }
+          }
+          shot.saved = false
+          face.repaint()
+          return
+        }
+        // 水印页（`T466`）：同级模态。点行调档/进输入，点页外关闭。
+        if shot.wm_open {
+          match watermark_hit(lw, lh, p.x, p.y) {
+            Some(row) => {
+              if row == 0 {
+                shot.wm.enabled = !shot.wm.enabled
+                shot.status = if shot.wm.enabled {
+                  "水印：开"
+                } else {
+                  "水印：关"
+                }
+              } else if row == 1 {
+                shot.wm.angle = wm_next(shot.wm.angle, wm_angles())
+                shot.status = "水印角度：\{shot.wm.angle}°"
+              } else if row == 2 {
+                shot.wm.size = wm_next(shot.wm.size, wm_sizes())
+                shot.status = "水印字号：\{shot.wm.size} pt"
+              } else if row == 3 {
+                shot.wm.gap = wm_next(shot.wm.gap, wm_gaps())
+                shot.status = "水印间距：\{shot.wm.gap} pt"
+              } else {
+                shot.wm_typing = true
+                shot.status = "输入水印文字（ASCII）· Enter 完成 · Esc 结束"
+              }
+              if row != 4 {
+                shot.wm_typing = false
+              }
+              settings.wm = shot.wm
+              persist_settings(settings)
+            }
+            None => {
+              shot.wm_open = false
+              shot.wm_typing = false
+              shot.status = ""
+            }
+          }
+          shot.saved = false
+          face.repaint()
+          return
+        }
         if shot.settings_open {
           match settings_hit(lw, lh, p.x, p.y) {
             Some(row) =>
-              match
-                settings_cycle(
-                  settings,
-                  row,
-                  style_colors().length(),
-                  style_widths().length(),
-                ) {
-                Some((c, wd, th, fmt)) => {
-                  settings.color = c
-                  settings.width = wd
-                  settings.theme = th
-                  settings.rec_format = fmt
-                  shot.style_color = c
-                  shot.style_width = wd
-                  shot.theme = th
-                  shot.rec_format = fmt
-                  persist_settings(settings)
-                  shot.status = "设置已保存：\{settings_path()}"
+              if row == 5 {
+                // 第 6 行是快捷键入口（`T465`）：关设置、开键位页。
+                shot.settings_open = false
+                shot.keys_open = true
+                shot.key_capture = None
+                shot.key_msg = ""
+                shot.status = "快捷键：点一行改键（Esc 关闭）"
+              } else if row == 6 {
+                // 第 7 行是水印入口（`T466`）：关设置、开水印页。
+                shot.settings_open = false
+                shot.wm_open = true
+                shot.wm_typing = false
+                shot.status = "水印：点一行调整（Esc 关闭）"
+              } else {
+                match
+                  settings_cycle(
+                    settings,
+                    row,
+                    style_colors().length(),
+                    style_widths().length(),
+                  ) {
+                  Some((c, wd, th, fmt)) => {
+                    settings.color = c
+                    settings.width = wd
+                    settings.theme = th
+                    settings.rec_format = fmt
+                    shot.style_color = c
+                    shot.style_width = wd
+                    shot.theme = th
+                    shot.rec_format = fmt
+                    persist_settings(settings)
+                    shot.status = "设置已保存：\{settings_path()}"
+                  }
+                  None =>
+                    shot.status = "保存目录靠环境变量 / 设置文件改：\{settings_path()}"
                 }
-                None =>
-                  shot.status = "保存目录靠环境变量 / 设置文件改：\{settings_path()}"
               }
             None => shot.settings_open = false
           }
@@ -4582,11 +6004,40 @@ fn main raise {
         // 命中就改样式并直接返回，不落进画布逻辑（否则点面板会在背后起一个
         // 框选/落一个序号）。
         if shot.tool.is_annot() {
-          match style_hit(lw, lh, p.x, p.y) {
+          match style_hit(lw, lh, p.x, p.y, text_row=shot.tool == Tool::Text) {
             Some((kind, idx)) => {
               if kind == 0 {
                 shot.style_color = idx
                 shot.status = "颜色已选（下一笔生效）"
+              } else if kind == 2 {
+                // 文字排版第三排（`T463`）：0/1/2 左中右，3 加粗，4 斜体。
+                if idx == 3 {
+                  shot.style_bold = !shot.style_bold
+                  shot.status = if shot.style_bold {
+                    "文字加粗（下一段生效）"
+                  } else {
+                    "文字常规字重（下一段生效）"
+                  }
+                } else if idx == 4 {
+                  shot.style_italic = !shot.style_italic
+                  shot.status = if shot.style_italic {
+                    "文字斜体（下一段生效）"
+                  } else {
+                    "文字正体（下一段生效）"
+                  }
+                } else {
+                  shot.style_align = clamp_i32(idx, 0, 2)
+                  let name = if shot.style_align == 1 {
+                    "居中"
+                  } else if shot.style_align == 2 {
+                    "右对齐"
+                  } else {
+                    "左对齐"
+                  }
+                  shot.status = "文字对齐：" +
+                    name +
+                    "（下一段生效）"
+                }
               } else if shot.tool == Tool::Text {
                 // 文字工具下下排是字号档（`T459`）。
                 shot.style_font = clamp_i32(idx, 0, text_fonts().length() - 1)
@@ -5098,6 +6549,83 @@ fn main raise {
         // ⌘ / Ctrl 都认：mac 用 ⌘Z，Windows/Linux 用 Ctrl+Z；截图上没人愿意
         // 为这个记两套。
         let mod = kp.meta || kp.ctrl
+        // 快捷键页（`T465`）：整段按键归它。捕获中把这颗键改绑到目标动作，
+        // 冲突/保留键只提示不改；没在捕获时只有 Esc 能关页。
+        if shot.keys_open {
+          match shot.key_capture {
+            Some(act) =>
+              if k == "Escape" {
+                shot.key_capture = None
+                shot.key_msg = "已取消改键"
+              } else {
+                match chord_of(k, mod, kp.shift) {
+                  Some(chord) => {
+                    let others : Array[String] = []
+                    for a in shot.keymap.actions_at(chord) {
+                      if a != act {
+                        others.push(a.label())
+                      }
+                    }
+                    if others.length() > 0 {
+                      let mut names = ""
+                      for nm in others {
+                        if names.length() > 0 {
+                          names = names + "/"
+                        }
+                        names = names + nm
+                      }
+                      shot.key_msg = "冲突：\{chord_text(chord)} 已绑定 \{names}，未改"
+                    } else {
+                      shot.keymap = shot.keymap.rebind(act, chord)
+                      // 只写与默认表的差异：默认键位以后调整不会被老存档钉死。
+                      settings.keys = shot.keymap.overrides()
+                      persist_settings(settings)
+                      shot.key_capture = None
+                      shot.key_msg = "已改：\{act.label()} = \{chord_text(chord)}"
+                    }
+                  }
+                  None =>
+                    shot.key_msg = "这颗键不能改绑（Esc/Tab/Delete/方向键等）"
+                }
+              }
+            None =>
+              if k == "Escape" {
+                shot.keys_open = false
+                shot.key_msg = ""
+                shot.status = ""
+              }
+          }
+          face.repaint()
+          return
+        }
+        // 水印文字输入（`T466`）：ASCII 单字符进正文，Backspace 删一个，
+        // Enter/Esc 结束并写盘。中文需要 IME，不在这一期（见 TODO 边界）。
+        if shot.wm_typing {
+          if k == "Escape" || k == "Enter" || k == "Return" {
+            shot.wm_typing = false
+            settings.wm = shot.wm
+            persist_settings(settings)
+            shot.status = "水印：\{shot.wm.text}"
+          } else if k == "Backspace" || k == "Delete" {
+            let t = shot.wm.text
+            if t.length() > 0 {
+              shot.wm.text = t[:t.length() - 1].to_owned()
+            }
+          } else if !mod && k.length() == 1 {
+            shot.wm.text = shot.wm.text + k
+          }
+          face.repaint()
+          return
+        }
+        if shot.wm_open {
+          if k == "Escape" {
+            shot.wm_open = false
+            shot.wm_typing = false
+            shot.status = ""
+          }
+          face.repaint()
+          return
+        }
         // 分割/拼合面板（`T460`）开着时整段键位归它：`+`/`-` 调段数、
         // Enter 落盘、Esc 关。不能落进下面的工具键——面板是模态的。
         if shot.split.open {
@@ -5129,8 +6657,21 @@ fn main raise {
         if shot.edit is Some(e) {
           if k == "Escape" {
             text_cancel()
-          } else if k == "Enter" || k == "Return" {
+          } else if (k == "Enter" || k == "Return") && !kp.shift {
             text_commit()
+          } else if (k == "Enter" || k == "Return") && kp.shift {
+            // Shift+Enter 换行（`T463`）：气泡框仍是单行，不接换行。
+            if shot.bubble is None {
+              e.insert("\n")
+              if e.proxy {
+                @native-common.window_ime_set_state(
+                  win_shot.handle(),
+                  e.text,
+                  e.caret,
+                )
+              }
+              face.repaint()
+            }
           } else if !e.proxy {
             if k == "Backspace" || k == "Delete" {
               e.backspace()
@@ -5189,84 +6730,151 @@ fn main raise {
           }
           shot.status = "已移动 \{shot.sel.length()} 条（\{dx.to_int()}, \{dy.to_int()}）"
           face.repaint()
-        } else if (k == "Enter" || k == "Return") && kp.shift {
-          // Shift+Enter 复制图片（`T432`）。必须排在裸 Enter 前面：两个分支
-          // 的键名一样，只差 shift，顺序反了 Shift+Enter 会被存盘吃掉。
-          copy_now() catch {
-            _ => {
-              shot.status = "复制失败"
-              face.repaint()
-            }
-          }
-        } else if mod && (k == "r" || k == "R") {
-          // ⌘R / Ctrl+R（`T464`）：应用内录屏起停。裸 `r` 是矩形工具，所以
-          // 走修饰键，与 ⌘S/⌘P 同族。再次按下停止并按当前选区裁剪保存。
-          if shot.rec is Some(_) {
-            rec_stop()
-          } else {
-            rec_start()
-          }
-        } else if mod && (k == "s" || k == "S") {
-          // ⌘S / Ctrl+S（`T460`）：图片分割/拼合面板。与 ⌘O 同一族修饰键，
-          // 不占任何工具裸键（`s` 是聚光灯）。
-          shot.split.open = !shot.split.open
-          shot.recent_open = false
-          shot.settings_open = false
-          shot.status = if shot.split.open {
-            split_row_text(shot.split.n, shot.split.parts.length())
-          } else {
-            ""
-          }
-          face.repaint()
-        } else if mod && (k == "p" || k == "P") {
-          // ⌘P / Ctrl+P（`T461`）：贴图窗管理页。裸 `p` 是画笔、裸 `P` 是钉图，
-          // 这一档只收带修饰键的，不抢那两颗。
-          shot.pinmgr_open = !shot.pinmgr_open
-          if shot.pinmgr_open {
-            shot.settings_open = false
-            shot.recent_open = false
-            shot.split.open = false
-            sync_pin_rows()
-            shot.status = "贴图管理：\{pins.length()} 张（点一行提到最前 · × 关闭）"
-          } else {
-            shot.status = ""
-          }
-          face.repaint()
-        } else if k == "Enter" || k == "Return" {
-          // 没有底图时无可存之物：`bake_png` 只会返回空，回落那条又藏窗重抓
-          // （拿不到就再失败一次），白闪一下窗口。只留 Esc。
-          if shot.image.length() > 0 {
-            save_now() catch {
-              _ => {
-                shot.status = "保存失败"
-                face.repaint()
+        } else if shot.keymap.resolve(k, mod, kp.shift) is Some(act) {
+          // 快捷键（`T465`）：工具与命令都从一张表查。默认值与旧行为逐条对齐；
+          // 唯一的有意改动是 `Pin` 移到 Shift+P，把被贴图抢走的画笔裸 `p`
+          // 还回来。设置面板开着时只放行"设置"本身——模态面板背后换工具、
+          // 复制色值都看不见发生了什么。
+          if !shot.settings_open || act == KeyAction::Settings {
+            match act.tool() {
+              Some(t) => {
+                shot.tool = t
+                shot.pending = None
+                shot.drag = Drag::Idle
+                shot.status = "工具：\{t.label()}（\{chords_text(shot.keymap.chords_of(act))}）"
               }
+              None =>
+                match act {
+                  KeyAction::Save =>
+                    // 没有底图时无可存之物：`bake_png` 只会返回空，回落那条又
+                    // 藏窗重抓（拿不到就再失败一次），白闪一下窗口。
+                    if shot.image.length() > 0 {
+                      save_now() catch {
+                        _ => shot.status = "保存失败"
+                      }
+                    }
+                  KeyAction::CopyImage =>
+                    copy_now() catch {
+                      _ => shot.status = "复制失败"
+                    }
+                  KeyAction::Undo => {
+                    let ok = shot.hist.undo()
+                    // 撤销/重做会改条数与下标（`T452`）：选中必须放开，否则
+                    // 下次方向键会挪到另一条标注上。
+                    shot.sel = []
+                    shot.sel_bases = []
+                    shot.status = if ok {
+                      "当前 \{shot.hist.count()} 条标注"
+                    } else {
+                      "没有可撤销的"
+                    }
+                  }
+                  KeyAction::Redo => {
+                    let ok = shot.hist.redo()
+                    shot.sel = []
+                    shot.sel_bases = []
+                    shot.status = if ok {
+                      "当前 \{shot.hist.count()} 条标注"
+                    } else {
+                      "没有可重做的"
+                    }
+                  }
+                  KeyAction::CopyColor => copy_color_now()
+                  KeyAction::Pin =>
+                    pin_now() catch {
+                      _ => shot.status = "贴图失败"
+                    }
+                  KeyAction::History => {
+                    // 截图历史（`T457`）：面板是模态的，开它时先把设置关掉。
+                    shot.recent_open = !shot.recent_open
+                    if shot.recent_open {
+                      shot.recent = load_recent()
+                      shot.status = "历史：点一条换回底图继续编辑（Esc / I 关闭）"
+                    } else {
+                      shot.status = ""
+                    }
+                  }
+                  KeyAction::Settings => {
+                    shot.recent_open = false
+                    shot.settings_open = !shot.settings_open
+                    shot.status = if shot.settings_open {
+                      "设置：点一行切换，Esc / 点面板外关闭"
+                    } else {
+                      ""
+                    }
+                  }
+                  KeyAction::Split => {
+                    shot.split.open = !shot.split.open
+                    shot.recent_open = false
+                    shot.settings_open = false
+                    shot.status = if shot.split.open {
+                      split_row_text(shot.split.n, shot.split.parts.length())
+                    } else {
+                      ""
+                    }
+                  }
+                  KeyAction::PinManager => {
+                    shot.pinmgr_open = !shot.pinmgr_open
+                    if shot.pinmgr_open {
+                      shot.settings_open = false
+                      shot.recent_open = false
+                      shot.split.open = false
+                      sync_pin_rows()
+                      shot.status = "贴图管理：\{pins.length()} 张（点一行提到最前 · × 关闭）"
+                    } else {
+                      shot.status = ""
+                    }
+                  }
+                  KeyAction::Record =>
+                    if shot.rec is Some(_) {
+                      rec_stop()
+                    } else {
+                      rec_start()
+                    }
+                  KeyAction::Open => {
+                    // 打开一张图片当底图（`T432` 阶段 3）：换底图之后整条链
+                    // ——选区、手柄、标注、烧入、导出、复制——都按当前底图走。
+                    let picked = app.open_file("打开要裁剪的图片") catch {
+                      _ => None
+                    }
+                    match picked {
+                      Some(path) =>
+                        match @moonui.Fs::read_bytes(path) {
+                          Some(bytes) =>
+                            if is_png(bytes) {
+                              load_image(bytes)
+                              shot.status = "已换底图：\{path}"
+                              println(
+                                "loaded(png) \{bytes.length()}B \{shot.iw}x\{shot.ih} -> \{path}",
+                              )
+                            } else {
+                              shot.status = "这个文件不是 PNG（只支持 PNG 底图）"
+                            }
+                          None => shot.status = "读不到：\{path}"
+                        }
+                      None => ()
+                    }
+                  }
+                  KeyAction::Renumber => {
+                    // 序号清零重排（`T456`）：只动序号、不碰其他标注；一条都
+                    // 没有时如实说"没有序号"，不静默成功。
+                    let n = shot.hist.renumber_from_zero()
+                    if n == 0 {
+                      shot.status = "没有序号可重排"
+                    } else {
+                      shot.status = "序号已从 1 重排（共 \{n} 个）"
+                    }
+                  }
+                  KeyAction::ExitTool =>
+                    if shot.tool.is_annot() {
+                      shot.tool = Tool::Select
+                      shot.status = "回到选择工具"
+                    }
+                  _ => ()
+                }
             }
+            face.repaint()
           }
-        } else if mod && (k == "z" || k == "Z") {
-          // Shift+⌘Z 是重做（mac 与 Windows 的老习惯），Ctrl+Y 也收——两种
-          // 都有人用，收两个比让用户猜便宜。
-          let ok = if kp.shift { shot.hist.redo() } else { shot.hist.undo() }
-          // 撤销/重做会改条数与下标（`T452`）：选中必须放开，否则下次
-          // 方向键会挪到另一条标注上。
-          shot.sel = []
-          shot.sel_bases = []
-          shot.status = if ok {
-            "当前 \{shot.hist.count()} 条标注"
-          } else if kp.shift {
-            "没有可重做的"
-          } else {
-            "没有可撤销的"
-          }
-          face.repaint()
-        } else if mod && (k == "y" || k == "Y") {
-          let ok = shot.hist.redo()
-          shot.status = if ok {
-            "当前 \{shot.hist.count()} 条标注"
-          } else {
-            "没有可重做的"
-          }
-          face.repaint()
         } else if (k == "PageUp" || k == "PageDown") &&
           shot.sel.length() > 0 &&
           !mod {
@@ -5394,60 +7002,6 @@ fn main raise {
             }
           }
           face.repaint()
-        } else if k == "comma" || k == "," {
-          // 设置面板（`T442`）：`,` 是各家截图工具"首选项"的常用键（mac 应用
-          // 菜单里它就在这里），且不占任何工具快捷键
-          // （V/R/E/A/L/P/H/M/K/N/T/S/D/B/G/W/Space）。
-          shot.recent_open = false
-          shot.settings_open = !shot.settings_open
-          shot.status = if shot.settings_open {
-            "设置：点一行切换，Esc / 点面板外关闭"
-          } else {
-            ""
-          }
-          face.repaint()
-        } else if mod == false && (k == "c" || k == "C") {
-          copy_color_now()
-          face.repaint()
-        } else if mod && (k == "o" || k == "O") {
-          // ⌘O / Ctrl+O：打开一张图片当底图，继续在上面框选/标注/出图。
-          //
-          // 这就是「对已有图再裁」（`T432` 阶段 3）的入口：不另开"裁剪模式"，
-          // 因为换底图之后整条链——选区、手柄、标注、烧入、导出、复制——本来
-          // 就都按当前底图走（见 `load_image`）。取消面板 = 什么都不做。
-          let picked = app.open_file("打开要裁剪的图片") catch {
-            _ => None
-          }
-          match picked {
-            Some(path) =>
-              match @moonui.Fs::read_bytes(path) {
-                Some(bytes) =>
-                  if is_png(bytes) {
-                    load_image(bytes)
-                    shot.status = "已换底图：\{path}"
-                    println(
-                      "loaded(png) \{bytes.length()}B \{shot.iw}x\{shot.ih} -> \{path}",
-                    )
-                  } else {
-                    shot.status = "这个文件不是 PNG（只支持 PNG 底图）"
-                  }
-                None => shot.status = "读不到：\{path}"
-              }
-            None => ()
-          }
-          face.repaint()
-        } else if mod == false && (k == "i" || k == "I") && !shot.settings_open {
-          // 截图历史（`T457`）：`i` 是 info/history 的惯用键，且不占工具快捷键
-          // （V/R/E/A/L/P/H/M/K/N/T/S/D/B/G/W/Space）。面板是模态的，开它时先把
-          // 设置面板关掉，反之亦然。
-          shot.recent_open = !shot.recent_open
-          if shot.recent_open {
-            shot.recent = load_recent()
-            shot.status = "历史：点一条换回底图继续编辑（Esc / I 关闭）"
-          } else {
-            shot.status = ""
-          }
-          face.repaint()
         } else if k == "Escape" {
           // 先退标注工具（画到一半想退出当前工具是最常见的误按），再退选中，
           // 最后才退出（`T452` 插在中间：Esc 的第一直觉是"放开我抓着的东西"）。
@@ -5489,49 +7043,6 @@ fn main raise {
           } else {
             app.quit()
           }
-        } else if k == " " || k == "Space" {
-          // 空格也退出工具：与上游一致，且不依赖 Esc 被系统截走与否。
-          if shot.tool.is_annot() {
-            shot.tool = Tool::Select
-            shot.status = "回到选择工具"
-            face.repaint()
-          }
-        } else if mod == false && (k == "p" || k == "P") {
-          // `P` 贴图（`T439`）：必须排在 `tool_by_key` 前面——`p` 是画笔
-          // （`Tool::Pen`）的快捷键，放在后面这颗键会被画笔吃掉，贴图永远
-          // 钉不出来。上游 snow-shot 的贴图也在 P 上，取同一条肌肉记忆。
-          pin_now() catch {
-            _ => {
-              shot.status = "贴图失败"
-              face.repaint()
-            }
-          }
-        } else if mod == false &&
-          (k == "0" || k == "zero") &&
-          !shot.settings_open {
-          // 序号清零重排（`T456`）：上游是「序号工具面板里的清零」。这里没有
-          // 二级面板，`0` 是最贴近"归零"的裸键，且不占工具快捷键
-          // （V/R/E/A/L/P/H/M/K/N/T/S/D/B/G/W/Space）。
-          //
-          // 只动序号、不碰其他标注；一条序号都没有时如实说"没有序号"，
-          // 不静默成功。
-          let n = shot.hist.renumber_from_zero()
-          if n == 0 {
-            shot.status = "没有序号可重排"
-          } else {
-            shot.status = "序号已从 1 重排（共 \{n} 个）"
-          }
-          face.repaint()
-        } else if mod == false &&
-          !shot.settings_open &&
-          tool_by_key(k) is Some(t) {
-          // 设置面板开着时不吃工具键：面板是模态的，背后换工具看不见，
-          // 关掉面板才发现工具被改了。
-          shot.tool = t
-          shot.pending = None
-          shot.drag = Drag::Idle
-          shot.status = "工具：\{t.label()}（\{t.hotkey().to_upper()}）"
-          face.repaint()
         }
       }
       // 右键不再退进程（`T469`）：托盘「退出」是唯一出口。截图页上的右键
@@ -5814,6 +7325,28 @@ fn main raise {
     // 又按了 T 就会少一次点火），而空转一拍只是一次 match。
     true
   })
+  // 贴图窗的文字泵（`T462`）：代理按窗口各挂一只，所以每张有编辑会话的贴图
+  // 各自拉一次。与主窗口那条同一节拍、互不干扰。
+  let pin_pump = @moonui.Ticker()
+  let _ = app.post_animation(pin_pump, 33, fn(_first) -> Bool {
+    for p in pins {
+      match p.edit {
+        Some(e) =>
+          if e.proxy {
+            let changed = @native-common.window_ime_text(p.win.handle())
+            let marked = @native-common.window_ime_marked(p.win.handle())
+            let caret = @native-common.window_ime_caret(p.win.handle())
+            if e.mirror(changed, marked, caret) {
+              p.canvas.repaint() catch {
+                _ => ()
+              }
+            }
+          }
+        None => ()
+      }
+    }
+    true
+  })
   // 无人值守自动保存：设 `MOON_SHOT_AUTOSAVE_MS=<毫秒>` 到点就走完整条
   // "藏窗 → 等 180ms → 按选区重抓 → 落盘"的链路。
   //
@@ -5958,7 +7491,9 @@ fn main raise {
         }
         let mut j = 0
         while j < live {
-          let (p, pw, ph) = pins[j]
+          let p = pins[j].win
+          let pw = pins[j].pw
+          let ph = pins[j].ph
           let bits = @native-common.native_window_frameless(p.handle()) catch {
             _ => -1
           }

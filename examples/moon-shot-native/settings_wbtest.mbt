@@ -51,6 +51,8 @@ test "T442 settings: 序列化再解析往返" {
     width: 2,
     theme: Light,
     rec_format: "mp4",
+    keys: [],
+    wm: Watermark::default(),
   }
   let b = Settings::parse(a.to_text(), Settings::default())
   assert_eq(b.save_dir, "/tmp/x")
@@ -60,9 +62,9 @@ test "T442 settings: 序列化再解析往返" {
 }
 
 ///|
-test "T442 settings: 布局 5 行、行宽一致、居中" {
+test "T442 settings: 布局 7 行、行宽一致、居中" {
   let cells = settings_layout(1000.0, 800.0)
-  assert_eq(cells.length(), 5)
+  assert_eq(cells.length(), 7)
   let (x0, _, w0, _) = cells[0]
   let mut i = 1
   while i < cells.length() {
@@ -99,6 +101,8 @@ test "T442 settings: 轮换取模/翻主题/目录行不轮换" {
     width: 1,
     theme: Dark,
     rec_format: "mp4",
+    keys: [],
+    wm: Watermark::default(),
   }
   // 颜色 8 档：2 → 3。fmt 随行携带的是轮换后的新值（mp4 → gif）。
   match settings_cycle(base, 1, 8, 4) {
@@ -132,7 +136,63 @@ test "T442 settings: 轮换取模/翻主题/目录行不轮换" {
   }
   // 目录行不轮换。
   assert_eq(settings_cycle(base, 0, 8, 4), None)
+  // 快捷键行（`T465`）与水印行（`T466`）都是入口，不在轮换里。
+  assert_eq(settings_cycle(base, 5, 8, 4), None)
+  assert_eq(settings_cycle(base, 6, 8, 4), None)
   assert_eq(settings_cycle(base, 9, 8, 4), None)
+}
+
+///|
+test "T465 settings: key.* 覆盖项解析与写回" {
+  let s = Settings::parse(
+    "color=1\nkey.rect=q\nkey.undo=cmd+u\nkey.bogus=x\n",
+    Settings::default(),
+  )
+  assert_eq(s.keys.length(), 3)
+  assert_eq(s.keys[0], ("rect", "q"))
+  assert_eq(s.keys[1], ("undo", "cmd+u"))
+  let text = s.to_text()
+  assert_eq(
+    text, "# moon-shot 设置（T442）：逐行 key=value\nsave_dir=\ncolor=1\nwidth=1\ntheme=dark\nrec_format=mp4\nwatermark=off\nwatermark_text=moon-shot\nwatermark_angle=30\nwatermark_size=24\nwatermark_gap=200\nkey.rect=q\nkey.undo=cmd+u\nkey.bogus=x\n",
+  )
+  // 往返：覆盖项原样回来。
+  let b = Settings::parse(text, Settings::default())
+  assert_eq(b.keys.length(), 3)
+  assert_eq(b.keys[0], ("rect", "q"))
+  // 空设置不写 key 行。
+  assert_eq(
+    Settings::default().to_text(),
+    "# moon-shot 设置（T442）：逐行 key=value\nsave_dir=\ncolor=0\nwidth=1\ntheme=dark\nrec_format=mp4\nwatermark=off\nwatermark_text=moon-shot\nwatermark_angle=30\nwatermark_size=24\nwatermark_gap=200\n",
+  )
+}
+
+///|
+test "T466 settings: 水印字段解析与写回" {
+  let s = Settings::parse(
+    "watermark=on\nwatermark_text=internal\nwatermark_angle=45\nwatermark_size=32\nwatermark_gap=280\n",
+    Settings::default(),
+  )
+  assert_true(s.wm.enabled)
+  assert_eq(s.wm.text, "internal")
+  assert_eq(s.wm.angle, 45)
+  assert_eq(s.wm.size, 32)
+  assert_eq(s.wm.gap, 280)
+  // 写回再读：五个字段都回来了。
+  let b = Settings::parse(s.to_text(), Settings::default())
+  assert_true(b.wm.enabled)
+  assert_eq(b.wm.text, "internal")
+  assert_eq(b.wm.angle, 45)
+  assert_eq(b.wm.size, 32)
+  assert_eq(b.wm.gap, 280)
+  // 开关认 1/true，也认 0/false 关。
+  assert_false(Settings::parse("watermark=0\n", Settings::default()).wm.enabled)
+  assert_false(
+    Settings::parse("watermark=false\n", Settings::default()).wm.enabled,
+  )
+  assert_true(
+    Settings::parse("watermark=true\n", Settings::default()).wm.enabled,
+  )
+  assert_true(Settings::parse("watermark=1\n", Settings::default()).wm.enabled)
 }
 
 ///|

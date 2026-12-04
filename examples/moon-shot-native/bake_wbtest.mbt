@@ -622,6 +622,9 @@ test "moon-shot 烧入：序号画出实心圆且不越界" {
     pts: [(10.0, 5.0)],
     label: 1,
     text: "",
+    align: 0,
+    bold: false,
+    italic: false,
   }
   let out = bake_png(shot, 40, 20, region, 2.0, [small])
   assert_true(out.length() > 0)

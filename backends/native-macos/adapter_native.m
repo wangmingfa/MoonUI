@@ -2224,6 +2224,15 @@ void moonui_native_window_set_position(moonui_ptr w, int x, int y) {
   }
 }
 
+/* 交互式搬窗（`T462` 修复）：mac 半不接管——`set_position` 逐帧搬窗就是原路
+ * （拖动期位置另有 WindowServer 轮询，见 `drag_step` 那段）。恒返 0，让 Core
+ * 继续走逐帧位移。 */
+int moonui_native_window_begin_move(moonui_ptr w) {
+  TRACE("window_begin_move");
+  (void)w;
+  return 0;
+}
+
 /* 测试缝：模拟"WindowServer 把窗挪走了、AppKit 没有通知"的外部移动——用户拖动
  * 的中途态（frame 不动、didMove 不发）。绕过 suppress_move 的回声抑制、不登记
  * 位置、不开抑制窗：后续由拖动期轮询（windowWillMove 起表）从 WindowServer 读到
@@ -12674,8 +12683,14 @@ moonui_ptr moonui_native_walk_dir(const char *path, int len) {
  * 深度取 32：CG 那边也没有硬上限，但我们的 DrawList 每帧的嵌套只有
  * `save/clip/restore` 一层，32 足够，溢出时 save 返回 -1（不静默丢）。 */
 typedef struct {
-  float tx;
-  float ty;
+  /* `T466`：2×3 仿射（x' = a·x + c·y + e; y' = b·x + d·y + f）。平移与旋转
+   * 都乘进来，与 CG 的 CTM 同序；save/restore 整份压弹。 */
+  float a;
+  float b;
+  float c;
+  float d;
+  float e;
+  float f;
   MTLScissorRect scissor;
   int scissor_set;
 } MoonuiMtlGState;
@@ -12708,9 +12723,13 @@ typedef struct {
    * c->data 仍保持 w*4 紧凑步长（read_pixel / present_into 都按它读），
    * 这里只用于分配回读 buffer 与逐行拷回。 */
   size_t mtl_row_padded;
-  /* T190 P2：Metal 侧的当前变换与 gstate 栈（CG 路径全不用）。 */
-  float mtl_tx;
-  float mtl_ty;
+  /* T190 P2 / T466：Metal 侧的当前 CTM 与 gstate 栈（CG 路径全不用）。 */
+  float mtl_a;
+  float mtl_b;
+  float mtl_c;
+  float mtl_d;
+  float mtl_e;
+  float mtl_f;
   int mtl_gs_sp;
   MoonuiMtlGState mtl_gs[32];
   /* T473：CG 路径的"半透明直角填充"快路径。实测（5K）CG 的 alpha 混合
@@ -12808,24 +12827,31 @@ int moonui_native_set_canvas_font_family(const char *name, int name_len) {
 
 static NSFont *moonui_canvas_font(int font_permille, int weight) {
   CGFloat size = (CGFloat)font_permille / 1000.0;
+  /* `T463`：weight 是位掩码——bit1 粗体、bit2 斜体。先取字面（显式族或系统
+   * 字），再按位加 trait；两档都走 NSFontManager，族没有对应变体时它返回
+   * nil，我们保留已拿到的字（倾斜失败比整段消失好）。 */
+  NSFont *f = nil;
   if (moonui_canvas_family != nil) {
-    NSFont *named = [NSFont fontWithName:moonui_canvas_family size:size];
-    if (named != nil) {
-      if (weight == 2) {
-        NSFont *bold = [[NSFontManager sharedFontManager]
-            convertFont:named
-            toHaveTrait:NSBoldFontMask];
-        if (bold != nil) {
-          return bold;
-        }
-      }
-      return named;
+    f = [NSFont fontWithName:moonui_canvas_family size:size];
+  }
+  if (f == nil) {
+    f = (weight & 2) ? [NSFont boldSystemFontOfSize:size]
+                     : [NSFont systemFontOfSize:size];
+  } else if (weight & 2) {
+    NSFont *bold = [[NSFontManager sharedFontManager] convertFont:f
+                                                      toHaveTrait:NSBoldFontMask];
+    if (bold != nil) {
+      f = bold;
     }
   }
-  if (weight == 2) {
-    return [NSFont boldSystemFontOfSize:size];
+  if (weight & 4) {
+    NSFont *it = [[NSFontManager sharedFontManager] convertFont:f
+                                                   toHaveTrait:NSItalicFontMask];
+    if (it != nil) {
+      f = it;
+    }
   }
-  return [NSFont systemFontOfSize:size];
+  return f;
 }
 
 /* 0xRRGGBB + alpha(0..255) → CGColorRef（调用方 release）。颜色必须用
@@ -13719,15 +13745,15 @@ int moonui_canvas_translate(moonui_ptr canvas, int dx, int dy) {
   if (c == 0) {
     return -1;
   }
-  /* Metal 侧没有 CTM，累积成一对偏移量，几何生成时统一加上（见
-   * moonui_mtl_draw_tris）。与 CG 的 CTM 一样是"累积"语义，且受
-   * save/restore 管辖。 */
+  /* Metal 侧没有 CTM，自存 2×3 仿射，几何生成时统一乘（见
+   * moonui_mtl_xform）。与 CG 的 CTM 一样是"累积"语义，且受 save/restore
+   * 管辖；M = M · T，平移按本地坐标叠。 */
   if (c->backend == MOONUI_RENDER_METAL) {
     if (c->mtl_encoder == nil) {
       return -1;
     }
-    c->mtl_tx = c->mtl_tx + (float)dx;
-    c->mtl_ty = c->mtl_ty + (float)dy;
+    c->mtl_e = c->mtl_a * (float)dx + c->mtl_c * (float)dy + c->mtl_e;
+    c->mtl_f = c->mtl_b * (float)dx + c->mtl_d * (float)dy + c->mtl_f;
     return 0;
   }
   if (c->ctx == nil) {
@@ -13736,6 +13762,40 @@ int moonui_canvas_translate(moonui_ptr canvas, int dx, int dy) {
   /* T473：快路径按缓冲绝对坐标写，不认 CTM；有平移时退回 CG。 */
   c->cg_fast = 0;
   CGContextTranslateCTM(c->ctx, (CGFloat)dx, (CGFloat)dy);
+  return 0;
+}
+
+int moonui_canvas_rotate(moonui_ptr canvas, int deg_permille) {
+  MoonuiCanvas *c = moonui_canvas_of(canvas);
+  TRACE("canvas_rotate");
+  if (c == 0) {
+    return -1;
+  }
+  double rad = (double)deg_permille / 1000.0 * M_PI / 180.0;
+  if (c->backend == MOONUI_RENDER_METAL) {
+    if (c->mtl_encoder == nil) {
+      return -1;
+    }
+    /* y 向下、顺时针为正（与 GDI+/Cairo 同口径）：R = [cos -sin; sin cos]，
+     * 乘在现有变换之后（M = M · R）。 */
+    float cs = (float)cos(rad);
+    float sn = (float)sin(rad);
+    float a = c->mtl_a;
+    float b = c->mtl_b;
+    float cc = c->mtl_c;
+    float d = c->mtl_d;
+    c->mtl_a = a * cs + cc * sn;
+    c->mtl_b = b * cs + d * sn;
+    c->mtl_c = cc * cs - a * sn;
+    c->mtl_d = d * cs - b * sn;
+    return 0;
+  }
+  if (c->ctx == nil) {
+    return -1;
+  }
+  /* T473：快路径按缓冲绝对坐标写，不认 CTM；有旋转时退回 CG。 */
+  c->cg_fast = 0;
+  CGContextRotateCTM(c->ctx, (CGFloat)rad);
   return 0;
 }
 
@@ -15211,11 +15271,22 @@ static int moonui_canvas_begin_frame_metal(MoonuiCanvas *c, int w, int h) {
   c->mtl_scissor_set = 0;
   /* 每帧 CTM 归零、gstate 栈清空——CG 路径是每帧重建 CGContext（CTM 天然
    * 从零开始），Metal 复用同一只 encoder 之外的画布状态，不重置的话上一帧的
-   * translate 会漏到下一帧（P2 加 translate 时补的这条）。 */
-  c->mtl_tx = 0.0f;
-  c->mtl_ty = 0.0f;
+   * translate/rotate 会漏到下一帧。 */
+  c->mtl_a = 1.0f;
+  c->mtl_b = 0.0f;
+  c->mtl_c = 0.0f;
+  c->mtl_d = 1.0f;
+  c->mtl_e = 0.0f;
+  c->mtl_f = 0.0f;
   c->mtl_gs_sp = 0;
   return 0;
+}
+
+/* Metal 侧的用户坐标 → 设备坐标（`T466`）：2×3 仿射。所有顶点在交给 GPU
+ * 前都要过这一道——平移和旋转都记在 c->mtl_[a..f] 里（CG 有真 CTM，这里没有）。 */
+static void moonui_mtl_xform(MoonuiCanvas *c, float x, float y, float *ox, float *oy) {
+  *ox = c->mtl_a * x + c->mtl_c * y + c->mtl_e;
+  *oy = c->mtl_b * x + c->mtl_d * y + c->mtl_f;
 }
 
 /* Metal 实心矩形。直角走 P1 那条最快的 TriangleStrip；圆角走 P2 的
@@ -15247,10 +15318,19 @@ static int moonui_canvas_fill_rect_metal(MoonuiCanvas *c, int x, int y, int w, i
    * (TL,TR,BL) 与 (TR,BL,BR) 两个三角形，恰好拼成整矩形。若写成
    * TL,TR,BR,BL 会退化成"右上半+右下半"两个三角形，漏掉中间的左指对角
    * 空洞（这就是之前 Metal 帧左侧出现透明带的真正根因）。 */
-  v[0][0] = (float)x + c->mtl_tx;       v[0][1] = (float)y + c->mtl_ty;
-  v[1][0] = (float)(x + w) + c->mtl_tx; v[1][1] = (float)y + c->mtl_ty;
-  v[2][0] = (float)x + c->mtl_tx;       v[2][1] = (float)(y + h) + c->mtl_ty;
-  v[3][0] = (float)(x + w) + c->mtl_tx; v[3][1] = (float)(y + h) + c->mtl_ty;
+  v[0][0] = (float)x; v[0][1] = (float)y;
+  v[1][0] = (float)(x + w); v[1][1] = (float)y;
+  v[2][0] = (float)x; v[2][1] = (float)(y + h);
+  v[3][0] = (float)(x + w); v[3][1] = (float)(y + h);
+  {
+    int vi;
+    for (vi = 0; vi < 4; vi++) {
+      float ox, oy;
+      moonui_mtl_xform(c, v[vi][0], v[vi][1], &ox, &oy);
+      v[vi][0] = ox;
+      v[vi][1] = oy;
+    }
+  }
   r = (float)((rgb >> 16) & 0xFF) / 255.0f;
   g = (float)((rgb >> 8) & 0xFF) / 255.0f;
   b = (float)(rgb & 0xFF) / 255.0f;
@@ -15314,8 +15394,8 @@ static void moonui_mtl_color(float out[4], int64_t rgb, int alpha) {
 }
 
 /* 画一串三角形（TriangleList，nverts 必须是 3 的倍数），单色。
- * 顶点是屏幕物理像素坐标；CTM 在这里统一加——CG 靠 CTM 干的事，Metal 没有
- * CTM，只能逐顶点加（translate 的账在 c->mtl_tx/mtl_ty）。 */
+ * 顶点是屏幕物理像素坐标；CTM 在这里统一乘——CG 靠 CTM 干的事，Metal 没有
+ * CTM，只能逐顶点过 2×3 仿射（见 c->mtl_[a..f]）。 */
 static int moonui_mtl_draw_tris(MoonuiCanvas *c, const float *xy, int nverts,
                                 int64_t rgb, int alpha) {
   @autoreleasepool {
@@ -15337,8 +15417,7 @@ static int moonui_mtl_draw_tris(MoonuiCanvas *c, const float *xy, int nverts,
       return -1;
     }
     for (i = 0; i < nverts; i++) {
-      buf[i * 2] = xy[i * 2] + c->mtl_tx;
-      buf[i * 2 + 1] = xy[i * 2 + 1] + c->mtl_ty;
+      moonui_mtl_xform(c, xy[i * 2], xy[i * 2 + 1], &buf[i * 2], &buf[i * 2 + 1]);
     }
     /* setVertexBytes 的官方上限是 4KB，超了会静默截断（画出来缺一块）——
      * 超过就换临时 MTLBuffer。大顶点表来自复杂多边形，正常 UI 的弧/线
@@ -15670,8 +15749,12 @@ static int moonui_canvas_save_metal(MoonuiCanvas *c) {
   if (c->mtl_gs_sp >= 32) {
     return -1;   // 深度用尽：不静默丢，让调用方看见
   }
-  c->mtl_gs[c->mtl_gs_sp].tx = c->mtl_tx;
-  c->mtl_gs[c->mtl_gs_sp].ty = c->mtl_ty;
+  c->mtl_gs[c->mtl_gs_sp].a = c->mtl_a;
+  c->mtl_gs[c->mtl_gs_sp].b = c->mtl_b;
+  c->mtl_gs[c->mtl_gs_sp].c = c->mtl_c;
+  c->mtl_gs[c->mtl_gs_sp].d = c->mtl_d;
+  c->mtl_gs[c->mtl_gs_sp].e = c->mtl_e;
+  c->mtl_gs[c->mtl_gs_sp].f = c->mtl_f;
   c->mtl_gs[c->mtl_gs_sp].scissor = c->mtl_scissor;
   c->mtl_gs[c->mtl_gs_sp].scissor_set = c->mtl_scissor_set;
   c->mtl_gs_sp = c->mtl_gs_sp + 1;
@@ -15686,8 +15769,12 @@ static int moonui_canvas_restore_metal(MoonuiCanvas *c) {
     return -1;
   }
   c->mtl_gs_sp = c->mtl_gs_sp - 1;
-  c->mtl_tx = c->mtl_gs[c->mtl_gs_sp].tx;
-  c->mtl_ty = c->mtl_gs[c->mtl_gs_sp].ty;
+  c->mtl_a = c->mtl_gs[c->mtl_gs_sp].a;
+  c->mtl_b = c->mtl_gs[c->mtl_gs_sp].b;
+  c->mtl_c = c->mtl_gs[c->mtl_gs_sp].c;
+  c->mtl_d = c->mtl_gs[c->mtl_gs_sp].d;
+  c->mtl_e = c->mtl_gs[c->mtl_gs_sp].e;
+  c->mtl_f = c->mtl_gs[c->mtl_gs_sp].f;
   c->mtl_scissor = c->mtl_gs[c->mtl_gs_sp].scissor;
   c->mtl_scissor_set = c->mtl_gs[c->mtl_gs_sp].scissor_set;
   if (c->mtl_scissor_set) {
@@ -15886,8 +15973,10 @@ static int *g_mtl_atlas_rowh = nil;
 static int g_mtl_atlas_pages = 0;
 
 static uint64_t moonui_mtl_glyph_key(int font_permille, int weight, int glyph) {
-  return ((uint64_t)(uint32_t)font_permille << 21) |
-         ((uint64_t)(weight == 2 ? 1u : 0u) << 20) | (uint64_t)(uint32_t)glyph;
+  /* `T463`：weight 的粗体/斜体位（bit1/bit2）必须进键，否则斜体与正体共用
+   * 同一张图集字形，倾斜那一笔会拿错覆盖层。字号挪到 bit24 起，给两位留够。 */
+  return ((uint64_t)(uint32_t)font_permille << 24) |
+         ((uint64_t)(uint32_t)(weight & 6) << 20) | (uint64_t)(uint32_t)glyph;
 }
 
 static unsigned moonui_mtl_glyph_hash(uint64_t key) {
@@ -16216,20 +16305,30 @@ static int moonui_canvas_draw_text_metal(MoonuiCanvas *c, const char *utf8,
         if (g->page != page) {
           continue;
         }
-        qx = pxs[i] + (float)g->ox + c->mtl_tx;
-        qy = pys[i] - (float)g->oy + c->mtl_ty;
+        qx = pxs[i] + (float)g->ox;
+        qy = pys[i] - (float)g->oy;
         u0 = (float)g->gx / (float)MTL_ATLAS_PAGE;
         v0 = (float)g->gy / (float)MTL_ATLAS_PAGE;
         u1 = (float)(g->gx + g->gw) / (float)MTL_ATLAS_PAGE;
         v1 = (float)(g->gy + g->gh) / (float)MTL_ATLAS_PAGE;
-        /* 两三角形 TL,TR,BL / TR,BL,BR——与 P1 的 strip 顺序同一条教训：
-         * (TL,TR,BL) 与 (TR,BL,BR) 拼成整矩形，别写成 TL,TR,BR,BL。 */
-        verts[k++] = qx;          verts[k++] = qy;           verts[k++] = u0; verts[k++] = v0;
-        verts[k++] = qx + g->gw;  verts[k++] = qy;           verts[k++] = u1; verts[k++] = v0;
-        verts[k++] = qx;          verts[k++] = qy + g->gh;   verts[k++] = u0; verts[k++] = v1;
-        verts[k++] = qx + g->gw;  verts[k++] = qy;           verts[k++] = u1; verts[k++] = v0;
-        verts[k++] = qx;          verts[k++] = qy + g->gh;   verts[k++] = u0; verts[k++] = v1;
-        verts[k++] = qx + g->gw;  verts[k++] = qy + g->gh;   verts[k++] = u1; verts[k++] = v1;
+        {
+          /* `T466`：字形四角也要过 CTM（watermark 是旋转文字）。 */
+          float qx1 = qx + g->gw;
+          float qy1 = qy + g->gh;
+          float ax, ay, bx, by, cx2, cy2, dx2, dy2;
+          moonui_mtl_xform(c, qx, qy, &ax, &ay);
+          moonui_mtl_xform(c, qx1, qy, &bx, &by);
+          moonui_mtl_xform(c, qx, qy1, &cx2, &cy2);
+          moonui_mtl_xform(c, qx1, qy1, &dx2, &dy2);
+          /* 两三角形 TL,TR,BL / TR,BL,BR——与 P1 的 strip 顺序同一条教训：
+           * (TL,TR,BL) 与 (TR,BL,BR) 拼成整矩形，别写成 TL,TR,BR,BL。 */
+          verts[k++] = ax;  verts[k++] = ay;  verts[k++] = u0; verts[k++] = v0;
+          verts[k++] = bx;  verts[k++] = by;  verts[k++] = u1; verts[k++] = v0;
+          verts[k++] = cx2; verts[k++] = cy2; verts[k++] = u0; verts[k++] = v1;
+          verts[k++] = bx;  verts[k++] = by;  verts[k++] = u1; verts[k++] = v0;
+          verts[k++] = cx2; verts[k++] = cy2; verts[k++] = u0; verts[k++] = v1;
+          verts[k++] = dx2; verts[k++] = dy2; verts[k++] = u1; verts[k++] = v1;
+        }
       }
       [c->mtl_encoder setFragmentTexture:g_mtl_atlas_tex[page] atIndex:0];
       if (bytes <= 4096) {
@@ -16330,8 +16429,7 @@ static int moonui_mtl_draw_tris_colored(MoonuiCanvas *c, const float *xy,
       return -1;
     }
     for (i = 0; i < nverts; i++) {
-      buf[i * 2] = xy[i * 2] + c->mtl_tx;
-      buf[i * 2 + 1] = xy[i * 2 + 1] + c->mtl_ty;
+      moonui_mtl_xform(c, xy[i * 2], xy[i * 2 + 1], &buf[i * 2], &buf[i * 2 + 1]);
       cbuf[i * 4] = cols[i * 4];
       cbuf[i * 4 + 1] = cols[i * 4 + 1];
       cbuf[i * 4 + 2] = cols[i * 4 + 2];
@@ -16580,8 +16678,16 @@ static int moonui_canvas_draw_image_metal(MoonuiCanvas *c, const char *bytes, in
       [c->mtl_encoder setScissorRect:c->mtl_scissor];
     }
     {
-      float qx = (float)x + c->mtl_tx;
-      float qy = (float)y + c->mtl_ty;
+      float qx = (float)x;
+      float qy = (float)y;
+      /* `T466`：图像四角也过 CTM（旋转后水印若走图元也不会歪）。 */
+      float qx1 = qx + w;
+      float qy1 = qy + h;
+      float ax, ay, bx, by, cx2, cy2, dx2, dy2;
+      moonui_mtl_xform(c, qx, qy, &ax, &ay);
+      moonui_mtl_xform(c, qx1, qy, &bx, &by);
+      moonui_mtl_xform(c, qx, qy1, &cx2, &cy2);
+      moonui_mtl_xform(c, qx1, qy1, &dx2, &dy2);
       /* 两三角形 TL,TR,BL / TR,BL,BR（P1 的顶点顺序教训）。**v 是反着贴的**
        * ——朝向契约与 CG 对齐：NSImage drawInRect 在 flipped 的
        * NSGraphicsContext 里画出来，位图行序相对屏幕上下颠倒（实测 CG 屏幕
@@ -16593,9 +16699,9 @@ static int moonui_canvas_draw_image_metal(MoonuiCanvas *c, const char *bytes, in
       float vt = upright ? 0.0f : 1.0f;
       float vb = upright ? 1.0f : 0.0f;
       float qv[6][4] = {
-          {qx, qy, 0.0f, vt},           {qx + w, qy, 1.0f, vt},
-          {qx, qy + h, 0.0f, vb},       {qx + w, qy, 1.0f, vt},
-          {qx, qy + h, 0.0f, vb},       {qx + w, qy + h, 1.0f, vb},
+          {ax, ay, 0.0f, vt},   {bx, by, 1.0f, vt},
+          {cx2, cy2, 0.0f, vb}, {bx, by, 1.0f, vt},
+          {cx2, cy2, 0.0f, vb}, {dx2, dy2, 1.0f, vb},
       };
       for (i = 0; i < 6; i++) {
         verts[i][0] = qv[i][0];
@@ -19456,6 +19562,13 @@ moonbit_bytes_t moonui_native_vt_encode(moonui_ptr handle, const char *rgba,
   s->out_len = 0;
   s->out_ready = 0;
   return out;
+}
+
+/* 排空攒着的样本（`T476` 起共享 ABI 有这条：Windows 的 MFT 会攒帧）。
+ * macOS 这条链路每帧 `CompleteFrames` 已经同步吐完，恒为空包。 */
+moonbit_bytes_t moonui_native_vt_flush(moonui_ptr handle) {
+  (void)handle;
+  return moonbit_make_bytes(0, 0);
 }
 
 /* 上一个输出样本是不是同步帧（关键帧）。空样本时无意义，调用方先看长度。 */

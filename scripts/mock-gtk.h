@@ -14,6 +14,7 @@
 
 typedef int gboolean;
 typedef unsigned int guint;
+typedef unsigned int guint32;
 typedef int gint;
 typedef char gchar;
 typedef long long gint64;
@@ -50,6 +51,7 @@ typedef struct _GtkGestureZoom GtkGestureZoom;
 typedef struct _GtkGestureRotate GtkGestureRotate;
 typedef struct _GtkGestureSwipe GtkGestureSwipe;
 typedef struct _GdkEvent GdkEvent;
+typedef struct _GdkDevice GdkDevice;
 typedef struct _GdkSurface GdkSurface;
 typedef struct _GdkDisplay GdkDisplay;
 typedef struct _GMainContext GMainContext;
@@ -159,6 +161,8 @@ GdkEvent *gtk_event_controller_get_current_event(GtkEventController *c);
 
 GdkModifierType gdk_event_get_modifier_state(GdkEvent *e);
 guint gdk_button_event_get_button(GdkEvent *e);
+GdkDevice *gdk_event_get_device(GdkEvent *e);
+guint32 gdk_event_get_time(GdkEvent *e);
 const char *gdk_keyval_name(guint keyval);
 
 GdkSurface *gtk_native_get_surface(GtkNative *n);

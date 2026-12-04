@@ -731,6 +731,17 @@ int moonui_canvas_translate(moonui_ptr canvas, int dx, int dy) {
   return 0;
 }
 
+int moonui_canvas_rotate(moonui_ptr canvas, int deg_permille) {
+  MoonuiCanvasGtk *c = moonui_canvas_gtk_of(canvas);
+  if (c == NULL || c->cr == NULL) {
+    return -1;
+  }
+  /* 顺时针为正（y 向下），与 CG / GDI+ 同口径；cairo 的角度是弧度。 */
+  cairo_rotate(c->cr,
+               (double)deg_permille / 1000.0 * 3.14159265358979323846 / 180.0);
+  return 0;
+}
+
 /* ---- 绘制 ---- */
 
 int moonui_canvas_fill_rect(moonui_ptr canvas, int x, int y, int w, int h,
@@ -1001,12 +1012,17 @@ static PangoFontDescription *moonui_gtk_font_desc(int font_permille, int weight)
   if (moonui_gtk_canvas_family[0] != '\0') {
     pango_font_description_set_family(d, moonui_gtk_canvas_family);
   }
-  if (weight >= 2) {
+  if (weight & 2) {
     pango_font_description_set_weight(d, PANGO_WEIGHT_BOLD);
-  } else if (weight == 1) {
+  } else if (weight & 1) {
     pango_font_description_set_weight(d, PANGO_WEIGHT_MEDIUM);
   } else {
     pango_font_description_set_weight(d, PANGO_WEIGHT_NORMAL);
+  }
+  /* `T463`：weight 的 bit2 是斜体（位掩码见 adapter.h）。Pango 的 style 与
+   * weight 正交，粗斜可以同时生效。 */
+  if (weight & 4) {
+    pango_font_description_set_style(d, PANGO_STYLE_ITALIC);
   }
   return d;
 }

@@ -344,6 +344,16 @@ static int moonui_mouse_px = 0, moonui_mouse_py = 0;
 static double moonui_mouse_wx = 0, moonui_mouse_wy = 0;
 static int moonui_mouse_ldx = 0, moonui_mouse_ldy = 0;
 
+/* 交互式搬窗（T462 修复）：左键按下那一刻的设备 / 按钮 / 时间戳 / 窗口内坐标。
+ * Core 处理完这次按下后才来调 moonui_native_window_begin_move，GTK 的信号早已
+ * 返回、get_current_event 取不到，只能按下时先记一笔。只记左键，每颗新按下
+ * 覆盖上一颗。 */
+static GtkWidget *moonui_press_win = NULL;
+static GdkDevice *moonui_press_device = NULL;
+static guint moonui_press_button = 1;
+static guint32 moonui_press_time = 0;
+static double moonui_press_x = 0, moonui_press_y = 0;
+
 /* 手势全局状态 */
 static moonui_closure_fn moonui_gesture_fn = 0;
 static void *moonui_gesture_closure = 0;
@@ -1463,6 +1473,15 @@ static void moonui_click_pressed(GtkGestureClick *gesture, int n_press, double x
   double cx, cy;
   (void)data;
   if (button < 0) return; /* ABI 里没有这颗钮，整条丢掉 */
+  /* T462：记下这一击，供 moonui_native_window_begin_move 交给合成器。 */
+  if (ev != NULL && button == 0) {
+    moonui_press_win = win;
+    moonui_press_device = gdk_event_get_device(ev);
+    moonui_press_button = gdk_button_event_get_button(ev);
+    moonui_press_time = gdk_event_get_time(ev);
+    moonui_press_x = x;
+    moonui_press_y = y;
+  }
   moonui_client_xy(win, x, y, &cx, &cy);
   moonui_mouse_owner_ptr = moonui_owner_at(win, x, y);
   /* 指针捕获（T355，同 mac 半）：左键在自绘面（kind 18）上按下 → 记下这块面，
@@ -3441,6 +3460,7 @@ const IMPL_FILES = [
   "backends/native-linux/hud_gtk.inc",
   "backends/native-linux/popup_gtk.inc",
   "backends/native-linux/screen_gtk.inc",
+  "backends/native-linux/video_gtk.inc",
 ];
 
 const ABSENT = new Map();

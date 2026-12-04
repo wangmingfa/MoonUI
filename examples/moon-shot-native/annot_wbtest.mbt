@@ -954,6 +954,204 @@ test "moon-shot 标注：文字标注的落点与成立条件" {
 }
 
 ///|
+/// 折行（`T463`）：显式 `\n` 硬切、超宽软折、空串仍占一行。
+///
+/// 咬的是"只认 `\n` 不软折"（长句冲出图外）与"空串返回 0 行"（编辑态
+/// 光标没地方站）。
+test "moon-shot 标注：正文按显式换行与实测宽度折行" {
+  let m = fn(t : String, _s : Double, _b : Bool) {
+    (t.length().to_double() * 10.0, 10.0)
+  }
+  let hard = text_lines("ab\ncd", 0.0, 10.0, false, m)
+  assert_eq(hard.length(), 2)
+  assert_eq(hard[0], "ab")
+  assert_eq(hard[1], "cd")
+  // 每字符 10pt：25pt 只放得下两个字符。
+  let soft = text_lines("abcd", 25.0, 10.0, false, m)
+  assert_eq(soft.length(), 2)
+  assert_eq(soft[0], "ab")
+  assert_eq(soft[1], "cd")
+  // 末尾的显式换行保留一条空行（光标要能落到下一行）。
+  let tail = text_lines("a\n", 0.0, 10.0, false, m)
+  assert_eq(tail.length(), 2)
+  assert_eq(tail[1], "")
+  let empty = text_lines("", 50.0, 10.0, false, m)
+  assert_eq(empty.length(), 1)
+  assert_eq(empty[0], "")
+}
+
+///|
+/// 多行文字的包围盒（`T463`）：宽度取最长一行、高度按行数累加，
+/// 命中/选择框才不会只套住第一行。
+test "moon-shot 标注：多行文字的包围盒按行数与最长行估" {
+  let one = Annot::text("ab", 10.0, 20.0, 18.0, 0)
+  let two = Annot::text("ab\ncd", 10.0, 20.0, 18.0, 0)
+  assert_true(near(two.x1, one.x1))
+  assert_true(two.y1 > one.y1 + 10.0)
+  // 最长行决定宽度：第二行更长时 x1 跟它走。
+  let wide = Annot::text("a\nabcd", 10.0, 20.0, 18.0, 0)
+  assert_true(wide.x1 > two.x1)
+  assert_true(wide.x1 <= 10.0 + 4.0 * 18.0 * 0.55 + 0.01)
+}
+
+///|
+/// 文字逐行发命令（`T463`）：两行发两个 `Text`，且 y 相差一个行高。
+test "moon-shot 标注：多行文字逐行绘制" {
+  let dl = @moonui.DrawList::DrawList()
+  draw_annot(
+    dl,
+    fn(_t, _s, _b) { (10.0, 10.0) },
+    Annot::text("ab\ncd", 10.0, 20.0, 18.0, 0xFF3B30),
+    None,
+    0,
+    0,
+    1.0,
+  )
+  let ys : Array[Double] = []
+  for cmd in dl.commands() {
+    match cmd {
+      @moonui.Text(_, _, y, _, _, _) => ys.push(y)
+      _ => fail("多行文字用了 Text 之外的图元")
+    }
+  }
+  assert_eq(ys.length(), 2)
+  assert_true(near(ys[1] - ys[0], 18.0 * TEXT_LINE))
+}
+
+///|
+/// 对齐偏移（`T463`）：左 0、居中差一半、右对齐差整段；行比块宽时不会出负值
+/// （调用方保证块宽 >= 行宽）。
+test "moon-shot 标注：行内对齐偏移" {
+  assert_true(near(text_align_offset(20.0, 100.0, 0), 0.0))
+  assert_true(near(text_align_offset(20.0, 100.0, 1), 40.0))
+  assert_true(near(text_align_offset(20.0, 100.0, 2), 80.0))
+  // 未知档按左对齐，不把行甩到块外。
+  assert_true(near(text_align_offset(20.0, 100.0, 9), 0.0))
+}
+
+///|
+/// 对齐与字重真的进了绘制命令（`T463`）：多行右对齐时短行 x 更靠右、
+/// 第二行贴住块左缘；粗体标记传进 `Text`。
+test "moon-shot 标注：右对齐与加粗进入绘制命令" {
+  let m = fn(t : String, _s : Double, _b : Bool) {
+    (t.length().to_double() * 10.0, 10.0)
+  }
+  let dl = @moonui.DrawList::DrawList()
+  draw_annot(
+    dl,
+    m,
+    Annot::text("a\nabc", 10.0, 20.0, 10.0, 0xFF3B30, align=2, bold=true),
+    None,
+    0,
+    0,
+    1.0,
+  )
+  let xs : Array[Double] = []
+  let bs : Array[Bool] = []
+  for cmd in dl.commands() {
+    match cmd {
+      @moonui.Text(_, x, _, _, bold, _) => {
+        xs.push(x)
+        bs.push(bold)
+      }
+      _ => fail("文字用了 Text 之外的图元")
+    }
+  }
+  assert_eq(xs.length(), 2)
+  // 块宽 30：短行 "a" 起点 10+20，长行 "abc" 起点 10+0。
+  assert_true(near(xs[0], 30.0))
+  assert_true(near(xs[1], 10.0))
+  assert_true(bs[0] && bs[1])
+}
+
+///|
+/// 文字会话把对齐/字重/斜体带到落章（`T463`）：编辑态与落章不能两个样子。
+test "moon-shot 标注：文字会话保留对齐、字重与斜体" {
+  let e = TextEdit::new(
+    10.0,
+    20.0,
+    false,
+    18.0,
+    align=1,
+    bold=true,
+    italic=true,
+  )
+  e.insert("hi")
+  match e.to_annot(0xFFFFFF) {
+    Some(a) => {
+      assert_eq(a.align, 1)
+      assert_eq(a.bold, true)
+      assert_eq(a.italic, true)
+    }
+    None => fail("有正文却没落章")
+  }
+  // 默认值不变：老调用点仍是左对齐、常规字重、正体。
+  let d = Annot::text("hi", 0.0, 0.0, 18.0, 0)
+  assert_eq(d.align, 0)
+  assert_eq(d.bold, false)
+  assert_eq(d.italic, false)
+}
+
+///|
+/// 斜体真的进了绘制命令（`T463`）：多开一条 `TextItalic` 而不是给 `Text`
+/// 加参数，存量匹配不动；粗体位仍然透传。
+test "moon-shot 标注：斜体进入 TextItalic 命令" {
+  let dl = @moonui.DrawList::DrawList()
+  draw_annot(
+    dl,
+    fn(_t, _s, _b) { (10.0, 10.0) },
+    Annot::text("ab", 10.0, 20.0, 18.0, 0xFF3B30, bold=true, italic=true),
+    None,
+    0,
+    0,
+    1.0,
+  )
+  let mut hits = 0
+  for cmd in dl.commands() {
+    match cmd {
+      @moonui.TextItalic(_, _, _, _, bold, _) => {
+        hits = hits + 1
+        assert_true(bold)
+      }
+      _ => fail("斜体文字用了 TextItalic 之外的图元")
+    }
+  }
+  assert_eq(hits, 1)
+}
+
+///|
+/// 样式面板文字模式的第三排（`T463`）：多 5 格、整块上移一行，命中给 kind=2。
+test "moon-shot 样式：文字排版第三排与命中" {
+  let plain = style_layout(800.0, 600.0)
+  let text = style_layout(800.0, 600.0, text_row=true)
+  assert_eq(text.length(), plain.length() + 5)
+  assert_true(text[0].1 <= plain[0].1 - 31.0)
+  let n = style_colors().length()
+  let m = if style_widths().length() > text_fonts().length() {
+    style_widths().length()
+  } else {
+    text_fonts().length()
+  }
+  let (cx, cy, cw, ch) = text[n + m]
+  assert_true(near(cy, text[0].1 + 64.0))
+  assert_eq(
+    style_hit(800.0, 600.0, cx + cw / 2.0, cy + ch / 2.0, text_row=true),
+    Some((2, 0)),
+  )
+  let (bx, by, bw, bh) = text[n + m + 3]
+  assert_eq(
+    style_hit(800.0, 600.0, bx + bw / 2.0, by + bh / 2.0, text_row=true),
+    Some((2, 3)),
+  )
+  // 第 5 格是斜体（idx 4）。
+  let (ix, iy, iw, ih) = text[n + m + 4]
+  assert_eq(
+    style_hit(800.0, 600.0, ix + iw / 2.0, iy + ih / 2.0, text_row=true),
+    Some((2, 4)),
+  )
+}
+
+///|
 /// 文字会话：插入 / 退格都在**插入点**处做，不是总在末尾。
 ///
 /// 咬的是"实现成 `text + s`"这种写法——末尾追加在光标移到中间之后就错了，

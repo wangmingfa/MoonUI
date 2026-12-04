@@ -373,14 +373,43 @@ fn draw_baked(
     Tool::Text =>
       if a.text.length() > 0 {
         let (tx, ty) = map_xy(a.x0, a.y0, ox, oy, scale)
-        @native-common.canvas_draw_text(
-          c,
-          a.text,
-          tx,
-          ty,
-          a.width * scale,
-          rgb=a.rgb,
-        )
+        let size = a.width * scale
+        // 与预览同一条折行规则（`T463`）：显式 `\n` + 超出图右缘的软折行。
+        // 度量也用后端的实测宽度，保证"预览几行、落盘就几行"。
+        let measure = fn(t : String, sz : Double, b : Bool) {
+          @native-common.canvas_measure_text(t, sz, bold=b) catch {
+            _ => (0.0, 0.0)
+          }
+        }
+        let max_w = sw.to_double() - tx.to_double() - 8.0 * scale
+        let lh = a.width * TEXT_LINE * scale
+        let lines = text_lines(a.text, max_w, size, a.bold, measure)
+        // 对齐（`T463`）：与预览同一份块宽/偏移，落盘不会左右错位。
+        let ws : Array[Double] = []
+        let mut block_w = 0.0
+        for line in lines {
+          let (w, _) = measure(line, size, a.bold)
+          ws.push(w)
+          block_w = maxf(block_w, w)
+        }
+        let mut li = 0
+        let mut ly = ty
+        for line in lines {
+          if line.length() > 0 {
+            @native-common.canvas_draw_text(
+              c,
+              line,
+              tx + text_align_offset(ws[li], block_w, a.align).to_int(),
+              ly,
+              size,
+              bold=a.bold,
+              italic=a.italic,
+              rgb=a.rgb,
+            )
+          }
+          ly = ly + lh.to_int()
+          li = li + 1
+        }
       }
     // 角度（`T450`）：与预览同一份几何（`angle_geometry`），只换单位。
     Tool::Angle =>
@@ -553,6 +582,38 @@ fn maxi(a : Int32, b : Int32) -> Int32 {
 }
 
 ///|
+/// 水印烧入（`T466`）：与预览同一份 `watermark_centers`，坐标是**输出画布**
+/// 逻辑原点，字号/间距按 `scale` 换成物理像素。旋转走画布 `canvas_rotate`
+/// （save/translate/rotate/draw/restore），三端同一套语义。
+fn draw_watermark_baked(
+  c : @native-common.Canvas,
+  wm : Watermark,
+  region : Rect,
+  scale : Double,
+) -> Unit raise @moonui.UiError {
+  let px_size = wm.size.to_double() * scale
+  let (tw, th) = @native-common.canvas_measure_text(wm.text, px_size)
+  for (cx, cy) in watermark_centers(region.width(), region.height(), wm.gap) {
+    @native-common.canvas_save(c)
+    @native-common.canvas_translate(
+      c,
+      (cx * scale).to_int(),
+      (cy * scale).to_int(),
+    )
+    @native-common.canvas_rotate(c, wm.angle.to_double())
+    @native-common.canvas_draw_text(
+      c,
+      wm.text,
+      -(tw / 2.0).to_int(),
+      -(th / 2.0).to_int(),
+      px_size,
+      rgb=wm_rgb(),
+    )
+    @native-common.canvas_restore(c)
+  }
+}
+
+///|
 /// 真正干活的那一半（会 raise；`bake_png` 负责兜住并销毁画布）。
 fn bake_into(
   c : @native-common.Canvas,
@@ -567,11 +628,21 @@ fn bake_into(
   scale : Double,
   annots : Array[Annot],
   src : @native-common.Canvas?,
+  watermark : Watermark?,
 ) -> Bytes raise @moonui.UiError {
   @native-common.canvas_begin_frame(c, w, h)
   // 底图：整张图正立贴在画布上、左上角偏移 (-x,-y)，越界的部分由画布自己
   // 裁掉——这样就不需要"先裁再贴"两步，也就少一处能算错的地方。
   @native-common.canvas_draw_image_upright(c, png, -x, -y, iw, ih)
+  // 水印（`T466`）：底图之上、标注之下。这一段必须与水印烧入路径共用
+  // `watermark_centers` 与同一套旋转——预览与保存才不会是两张图。
+  match watermark {
+    Some(wm) =>
+      if wm.enabled && wm.text.length() > 0 {
+        draw_watermark_baked(c, wm, region, scale)
+      }
+    None => ()
+  }
   let mut i = 0
   while i < annots.length() {
     draw_baked(c, annots[i], region.x0, region.y0, scale, src, w, h)
@@ -638,6 +709,7 @@ pub fn bake_png(
   region : Rect,
   scale : Double,
   annots : Array[Annot],
+  watermark~ : Watermark? = None,
 ) -> Bytes {
   if png.length() < 24 {
     return b""
@@ -652,7 +724,9 @@ pub fn bake_png(
   } else {
     None
   }
-  let out = bake_into(c, png, iw, ih, x, y, w, h, region, scale, annots, src) catch {
+  let out = bake_into(
+    c, png, iw, ih, x, y, w, h, region, scale, annots, src, watermark,
+  ) catch {
     _ => b""
   }
   @native-common.canvas_destroy(c) catch {

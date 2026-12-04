@@ -140,6 +140,20 @@ int64_t moonui_native_window_min_size(moonui_ptr w);
 int moonui_native_window_in_live_resize(moonui_ptr w);
 /* 窗口外层左上角，屏幕物理像素坐标（Win32 的语义，不是客户区）。 */
 void moonui_native_window_set_position(moonui_ptr w, int x, int y);
+/* 交互式搬窗（`T462` 修复）：把"按下的这一击"交给平台的窗口管理器 / 合成器，
+ * 由它接管到松手为止的拖动。返回 1 = 平台已接管（调用方不要再自己算位移）；
+ * 0 = 本平台不接管，调用方走 `set_position` 逐帧搬。
+ *
+ * 为什么单列一条：GTK4 去掉了 `gtk_window_move` / `gtk_window_set_position`，
+ * 顶层窗口的位置归合成器；Wayland 协议更是根本没有客户端摆位的入口。Linux
+ * 上唯一公开的搬窗路径是 `gdk_toplevel_begin_move`（X11 的
+ * `_NET_WM_MOVERESIZE` / Wayland 的 `xdg_toplevel.move`）——它是"交互式拖动"、
+ * 不是"设一个坐标"，塞不进 `set_position`。
+ *
+ * 调用时机：必须在左键按下那颗事件之后、松手之前。Linux 半用按下时记下的
+ * 设备 / 按钮 / 时间戳 / 窗口内坐标；目标窗口对不上或还没按过键时返回 0。
+ * mac / Windows 半恒返 0（那两侧 `set_position` 本来就能逐帧搬窗）。 */
+int moonui_native_window_begin_move(moonui_ptr w);
 /* 打包 (x, y)。mac 半要拿"当下真在哪"：拖标题栏时 NSWindow.frame 是旧值（窗由
  * WindowServer 移动、AppKit 缓存不同步），那边的实现会问 WindowServer（见
  * adapter_native.m 的 moonui_native_server_frame 段注）。 */
@@ -645,6 +659,10 @@ int moonui_canvas_save(moonui_ptr canvas);
 int moonui_canvas_restore(moonui_ptr canvas);
 int moonui_canvas_clip_rect(moonui_ptr canvas, int x, int y, int w, int h);
 int moonui_canvas_translate(moonui_ptr canvas, int dx, int dy);
+/* 旋转坐标系（`T466`）：绕当前原点顺时针转 deg_permille/1000 度，受
+ * save/restore 管。口径与 stroke_arc 一致（y 向下、顺时针为正）。三端
+ * 都作用在文字/图形/图像的上屏变换上；Metal 侧用 2×3 矩阵自行合成。 */
+int moonui_canvas_rotate(moonui_ptr canvas, int deg_permille);
 /* 圆角矩形填充：radius_permille < 0 时当 0（直角）。alpha 0..255（255=不透明）。 */
 int moonui_canvas_fill_rect(moonui_ptr canvas, int x, int y, int w, int h,
                             int radius_permille, int64_t rgb, int alpha);
@@ -683,7 +701,12 @@ int moonui_canvas_stroke_arc(moonui_ptr canvas, int cx, int cy, int r,
 int moonui_canvas_fill_polygon(moonui_ptr canvas, moonui_ptr points, int n,
                                int64_t rgb, int alpha);
 /* 文本度量与绘制同一套参数（量出来的就是画出来的）。y 是顶边；
- * 度量返回 (w<<32)|h 打包的 int64，物理像素。 */
+ * 度量返回 (w<<32)|h 打包的 int64，物理像素。
+ *
+ * `weight` 是位掩码（`T463`）：bit1（2）= 粗体，bit2（4）= 斜体，可叠加
+ * （6 = 粗斜）。用位而不是加参数，既有三端签名与调用方逐字不变：老值 0/2
+ * 的意义不变，只是多了 bit2。三端字体创建都按 `weight & 2` / `weight & 4`
+ * 取样式；度量走同一只字，斜体宽度也一致。 */
 int64_t moonui_canvas_measure_text(const char *utf8, int len,
                                    int font_permille, int weight);
 int moonui_canvas_draw_text(moonui_ptr canvas, const char *utf8, int len,
@@ -2949,18 +2972,21 @@ int moonui_native_local_date(char *buf, int cap);
  * 时间戳坏了。成功返回写入的字节数；缓冲不足/失败 -1。 */
 int moonui_native_local_datetime(char *buf, int cap);
 
-/* ---- VideoToolbox H.264 视频轨（`T464`，仅 macOS 有真实现）----
+/* ---- 平台 H.264 视频轨编码器（`T464` macOS / `T476` Windows）----
  *
- * 录屏 mp4 的原生编码档：macOS 用系统 VideoToolbox（硬件 H.264）逐帧编，
- * MoonBit 侧负责把 AVCC 样本装进 MP4（`mp4.mbt` 的 `mp4_encode_h264`）。
- * Windows / Linux 的 adapter 给空桩（create 返回 0、encode/avcc 返回空包），
- * 调用方据此落回 MJPEG。
+ * 录屏 mp4 的原生编码档：macOS 用系统 VideoToolbox（硬件 H.264），Windows
+ * 用 Media Foundation 的同步 H.264 编码 MFT；MoonBit 侧负责把 AVCC 样本
+ * 装进 MP4（`mp4.mbt` 的 `mp4_encode_h264`）。Linux 的 adapter 仍给空桩
+ * （create 返回 0、encode/flush/avcc 返回空包），调用方据此落回 MJPEG。
  *
  * 口径：
  *   - create: 宽高必须是**偶数**（H.264 色度块要求），否则返回 0。fps/bitrate
  *     传 0 = 用默认值。返回会话句柄；0 = 平台缺席或系统拒绝。
  *   - encode: rgba 是紧打包 RGBA（w*h*4），pts_ms 是毫秒时间戳。同步返回一个
- *     AVCC 样本（4 字节 NAL 长度前缀）；空包 = 失败或被丢帧。
+ *     AVCC 样本（4 字节 NAL 长度前缀）；空包 = 这一拍还没有样本（编码器在
+ *     攒帧）或失败。
+ *   - flush: 收尾时排空编码器里攒着的样本，一次一个；返回空包 = 排完了。
+ *     macOS 的 VideoToolbox 逐帧同步，恒为空；Windows 的 MF MFT 可能攒帧。
  *   - last_key: 上一个样本是不是同步帧（写 stss 用）。
  *   - avcc: `avcC` box 的载荷（SPS/PPS）；还没编出第一帧时为空包。
  *   - destroy: 幂等；之后句柄作废。
@@ -2968,6 +2994,7 @@ int moonui_native_local_datetime(char *buf, int cap);
 moonui_ptr moonui_native_vt_create(int width, int height, int fps, int bitrate);
 moonbit_bytes_t moonui_native_vt_encode(moonui_ptr session, const char *rgba,
                                         int rgba_len, int pts_ms);
+moonbit_bytes_t moonui_native_vt_flush(moonui_ptr session);
 int moonui_native_vt_last_key(moonui_ptr session);
 moonbit_bytes_t moonui_native_vt_avcc(moonui_ptr session);
 void moonui_native_vt_destroy(moonui_ptr session);

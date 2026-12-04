@@ -44,8 +44,11 @@ X11 明确不做，诚实缺席）。
 `T460`（图片分割/拼合的应用内入口：`⌘S` 开面板、`+`/`-` 调段数、Enter 切完落盘
 并顺手拼回一张记进历史，零新 ABI）、
 `T461`（贴图窗管理页：`⌘P` 开面板列每张贴图的尺寸与落点，点行提到最前、
-点 × 关闭，零新 ABI）。
-后续条目取新号（下一条 `T477`；`T466` 不进 Dock/任务栏、`T467` 放大镜跟随延迟、
+点 × 关闭，零新 ABI）、
+`T462`（贴图编辑：贴图窗加 94pt 工具栏 + 22pt 状态行，16 个工具 + 撤销/重做/
+换色/换粗细/切分/拼合/复制/保存/关闭；「移动」下点已有标注可选中/拖动/删除，
+点空白拖窗，零新 ABI）。
+后续条目取新号（下一条 `T478`；`T466` 不进 Dock/任务栏、`T467` 放大镜跟随延迟、
 `T469` 主设置页 + 托盘常驻、`T470` 两窗改造、`T471` 悬停框选自有窗、`T472` 选区
 过渡动画、`T473` 过渡卡顿的帧内光栅、`T474` 悬停换框闪、`T475` `T474` 判据过紧
 废掉自动框选，已在主清单「真后端：Demo 覆盖」节收账，别复用这九个号）。
@@ -491,8 +494,7 @@ X11 明确不做，诚实缺席）。
   真跑：`MOON_SHOT_DEMO_TOOL=t MOON_SHOT_DEMO_FONT=3` 5120×2880 离屏快照裁样式
   面板：下排四格从左到右 "A" 由小到大（14/18/24/32 等比示意），选中框落在
   **最右一格**（下标 3），颜色排与工具条高亮不受影响。
-  **边界**：①只有字号一档，没有对齐/换行/字重/斜体（上游"排版设置"是全景，
-  这里只补最影响读图的一档）；②字号档不写进设置文件（`T442` 的存/读仍只管
+  **边界**：①本条只补字号；对齐/换行/字重/斜体见 `T463`（已补齐）；②字号档不写进设置文件（`T442` 的存/读仍只管
   颜色/线宽/主题/保存目录），重启回默认 18pt；③编辑中不能再改字号，要改就
   Esc 重开一段。
 - [x] **画笔式马赛克**（`T458`，2026-12-01）
@@ -922,20 +924,81 @@ X11 明确不做，诚实缺席）。
   把结果图拖到其他应用（`on_file_drop` 是入向；出向要新 ABI）。
   **阻塞**：缺出向注入 ABI（`NSDraggingSession` / `DoDragDrop` 两头都要新入口），
   不是补一段 UI 能收的。
-- [ ] **贴图编辑**（`T462`，2026-12-01 记）
-  上游贴图窗里的图还能继续标注、再复制/保存。现在贴图窗（`T439`/`T461`）只是
-  `NSImageView` 显示一张已烧好的 PNG，窗口侧没有画布也没有历史——要做就得把
-  贴图窗升级成一只带 `Canvas` + `History` 的迷你 session（`pin.mbt` 里没有
-  任何绘制/历史字段）。
-  **阻塞**：无外部阻塞，是工作量与取舍问题——一枚贴图窗等于把主窗那套标注
-  层层复制一遍；先把接口面（工具栏/保存/复制/关闭）想清楚再动。
-- [ ] **文字排版：对齐 / 换行 / 字重 / 斜体**（`T463`，2026-12-01 记）
+- [x] **贴图编辑**（`T462`，2026-12-03）
+  贴图窗从"只读一张 PNG"升级成迷你标注会话：图像区 + 72pt 工具栏，16 个工具
+  与主窗口同一份（`tool_all()`），外加撤销/重做/换色/换粗细/复制/保存/关闭；
+  默认「移动」工具拖窗（`set_drag_band(0)` 关掉系统整窗拖动，免得画一笔把窗
+  拖走；按下时先问 `native_window_begin_move`，平台能接管就交给它，否则用
+  `native_mouse_global` 差值 + `set_position`）。
+  `pin_edit.mbt`：`PinSession`（窗/两个自绘面/画布/历史/工具状态）、
+  `pin_bar_layout`+`pin_bar_hit` 同源、`pin_fit`/`pin_view_to_image` 视图↔
+  图像逻辑坐标、`pin_view_annot` 缩放标注、马赛克按物理像素单独映射落位、
+  `pin_text_*` 把 IME 挂在贴图窗上。标注存在**图像逻辑坐标**，保存/复制走
+  `bake_png` 整图烧入；`draw_annot` 加可选 `view_k` 只缩放常量字号（主窗口
+  不传，行为不变）。
+  **判据**：`pin_edit_wbtest.mbt` 6 条（工具栏同源 / 坐标互逆 / 标注缩放不丢
+  方向 / 马赛克落位 / 样式口径 / 档位轮换），`moon test -p
+  examples/moon-shot-native` **183/183**（既有 `paint_pin`「覆盖层不画位图」
+  仍绿）。
+  **Linux 拖动修复（2026-12-04）**：GTK4 没有 `gtk_window_move`、Wayland 也没有
+  客户端摆位，`set_position` 在 Linux 只能是空桩。新增 ABI
+  `moonui_native_window_begin_move`：三端各一条，Linux 用
+  `gdk_toplevel_begin_move`（X11 `_NET_WM_MOVERESIZE` / Wayland
+  `xdg_toplevel.move`）把按下的这一击交给合成器接管到松手；mac / Windows 恒返
+  0，Core 继续逐帧搬。按下时的设备/按钮/时间戳/坐标在 GTK 的按下信号里先记一笔
+  （Core 处理事件时信号早已返回）。判据：`mock-gtk-check.sh` 688 项全绿、
+  `abi-symbols.sh` 三端 293 条全有定义、`moon test` 183/183。
+  **边界**：①工具栏格子最小 16pt，极窄的贴图（<260pt）文字会挤；②双击仍关窗
+  （画图时误双击会关掉，与旧行为一致）；③工具/样式的当前值只在工具栏上显示，
+  贴图窗没有主窗口那样的状态行；④mac/Windows 仍走逐帧搬窗（那两侧不需要交互式
+  接管），Linux 的合成器拖动在 X11/Wayland 上的手感差异未逐端真机复验。
+  **续做（2026-12-04）**：①「移动」工具点已有标注即选中（`pin_annot_at` 从后往前、
+  文字按估算宽度 `pin_text_width` 判），拖动整条标注、方向键 1pt（Shift 10pt）微调、
+  Delete/Backspace 删除；选中框 `pin_view_box` 与命中同口径。②工具栏涨到 94pt，
+  底下 22pt 状态行跟主窗口同一条纪律（有选中/动作结果/默认提示三种文案），窄窗
+  格宽收到 12pt 自动换单字标签。③「切分」把烧入后的图按 `s.parts` 段（`+`/`-`
+  调，夹 2..9）纵向切开、每段新开一张贴图窗再关原窗；「拼合」把所有贴图烧入后
+  用 `join_pngs` 拼成一张。④双击只在「移动」且无选中时关窗，Esc 先取消选择再关窗；
+  「关」按钮在有标注时按两次确认（第一次只在状态行提示，画布一动就解除）。
+  判据：`pin_edit_wbtest.mbt` 8 条（新增窄窗单字档/状态行不压按钮、文字可点选与
+  选框同宽），`moon test` **185/185**。
+  **边界**（更新）：①极窄（<260pt）工具栏收到 12pt 单字档，仍会横向压边；
+  ②双击改为「移动」+无选中才关，其他工具下双击不再误关；③切分/拼合按纵向切、
+  拼合以第一张宽度为准（宽度不一时裁到最窄的，不做等比缩放）；④三端真机手感
+  仍只验过 macOS。
+- [x] **文字排版：对齐 / 换行 / 字重 / 斜体**（`T463`，2026-12-01 记，2026-12-04 完成）
   `T459` 只补了字号档。`DrawList::text` 只有 `bold` 一个样式参，没有对齐、
   没有自动换行、没有斜体；`Annot::text` 也只存一行正文与一个字号
   （`width` 复用为字号）。补法：`Annot` 加 `mut align`/`mut wrap_w`，
   绘制端按 `measure_text` 逐行排；斜体需要后端新增 `italic` 参（`adapter.h`
   的 `moonui_canvas_draw_text` 一串要跟着加）。
   **阻塞**：斜体一项要动 ABI（三端 C 各加一条），其余三项零新 ABI 可做。
+  **多行与自动换行（2026-12-04）**：Shift+Enter 在编辑会话里插 `\n`（气泡框仍
+  单行）；`text_lines` 先按 `\n` 硬切、再按 `measure` 实测宽度贪心软折，预览
+  （`draw_annot`）、编辑框（`draw_text_edit`）、烧入（`bake.mbt`）共用同一份，
+  不会"预览两行、落盘一行"；`Annot::text` 的包围盒按最长行与行数估算，
+  贴图的命中/选框也按最长行取宽。判据：`text_lines` 硬切/软折/尾空行/空串、
+  多行包围盒、逐行 `Text` 命令、贴图多行选框，`moon test` **189/189**。
+  **对齐与字重（2026-12-04）**：`Annot` 加 `align`（0/1/2）与 `bold`，文字工具
+  的样式面板多一排「左/中/右/加粗」（整块面板上移一行，不压工具条）；对齐按
+  "块宽取最长一行、每行在块内靠"，单行看起来与左对齐相同；预览、编辑框、烧入
+  三处共用 `text_align_offset` 与 `a.bold`，不会"预览右对齐、落盘左对齐"。
+  `TextEdit` 也带对齐/字重，编辑态与落章同貌。判据：对齐偏移、右对齐两行 x
+  真不同且粗体标记进命令、会话落章保留、面板第三排多 4 格与 `kind=2` 命中，
+  `moon test` **193/193**。斜体仍未做（三端 ABI，见上）。
+  **斜体（2026-12-04）**：不动画布 ABI——`weight` 从"0/2"扩成位掩码（bit1 粗体、
+  bit2 斜体，见 `adapter.h`），三端字体创建按位取样式（mac `NSItalicFontMask`、
+  Windows `FontStyleItalic`、Linux `PANGO_STYLE_ITALIC`），老值逐位不变。
+  `DrawCmd` 新开 `TextItalic` 而不是给 `Text` 加参数（与 `TextKern` 同一条：
+  `replay` 是唯一穷尽匹配，改签名要动几十处测试）；`DrawList::text` 多 `italic~`，
+  `Painter` 多 `text_italic`（参考器按正体画）。样式面板第三排加第 5 格「I」
+  （自己就用斜体画），`Annot`/`TextEdit` 带 `italic`，预览/编辑/烧入/贴图同貌。
+  判据：斜体进 `TextItalic` 命令、会话落章保留、面板第三排多 5 格与 idx 4 命中；
+  `moon test` **201/201**；`mock-gtk-check.sh`（688 项）、`abi-symbols.sh`
+  三端 293 符号、`gtk4-sysroot-check.sh` 均通过。
+  **边界**：①对齐/字重/斜体只作用于**接下来**落下的文字，已有文字改不了对齐/字重
+  （要接"选中后改样式"的链路）；②贴图窗没有样式面板，贴图里新打的字固定
+  左对齐、常规字重；③气泡框仍单行，Shift+Enter 不生效。
 - [x] **录屏：应用内开始/停止 + 裁剪**（`T464`，2026-12-01 记，2026-12-03 完成）
   `T445` 打通了"帧 → GIF/APNG"，但录制仍靠环境变量（`MOON_SHOT_REC_*`）。
   现已补上应用内交互：`⌘R` / Ctrl+R 起停一段 `RecSession`（`rec.mbt`）——
@@ -1079,23 +1142,50 @@ X11 明确不做，诚实缺席）。
   **边界**：只有 macOS 有真实现；Windows/Linux 的 `moonui_native_vt_*`
   是返回 0 / 空包的桩，调用方按平台落回 MJPEG。原生编码器在同一帧上
   也吃硬件/分辨率，4fps 的录屏仍按 4fps 编码（帧率没改）。
-- [ ] **Windows / Linux 录屏 mp4 接平台硬编**（`T476`，2026-12-03 记）
-  macOS 已走 VideoToolbox H.264；Windows / Linux 仍走 MJPEG（体积大、无帧间
-  压缩）。补法：两端各实现同一套 `moonui_native_vt_*` ABI——Windows 走
-  Media Foundation 的 H.264 编码器（`MFT` / `IMFSinkWriter`），Linux 走
-  VAAPI（或目标发行版上的系统编码器）。MoonBit 侧 `mp4_encode_h264`、
-  帧去重、落盘链都不用改，原生侧只要吐出同样的 AVCC 样本 + SPS/PPS +
-  同步帧标记即可；现有 `MOON_SHOT_MP4_H264_OUT` 探针可直接复用。
-  **阻塞**：本机没有 Windows / Linux 真机，只能做编译级验证；VAAPI 还依赖
-  发行版的驱动/库，得先钉一条最小依赖与提示（口径同 `T396`）。
-  **判据**：两端各跑 `MOON_SHOT_MP4_H264_OUT` → `ffmpeg -v error` 零错误 +
-  本平台播放器能开；`scripts/abi-symbols.sh` 三端符号齐。
-- [ ] **快捷键可配置 + 冲突检测**（`T465`，2026-12-01 记）
-  设置面板（`T442`）只有颜色/线宽/主题/保存目录；`tool_by_key` 与全局热键
-  都是写死的表。补法：把"键 → 动作"抽成 `KeyMap`（默认表 + 存档覆盖），
-  设置面板加一页逐条改键，改的时候扫冲突。
-  **阻塞**：本条零新 ABI；改键要接"按键捕获"，本机注入不了按键，只能靠
-  `MOON_SHOT_DEMO_KEYMAP` 这类开关验解析与冲突检测，真按仍要辅助功能授权。
+- [x] **Windows 录屏 mp4 接 Media Foundation H.264**（`T476`，2026-12-03 完成，
+  编译级验证）
+  `moonui_native_vt_*` 在 Windows 侧真实现：`MFTEnumEx` 找同步 H.264 编码
+  MFT（NV12 输入），RGBA→NV12 后逐帧 `ProcessInput`，输出 Annex B 统一转
+  4 字节长度前缀的 AVCC，并抽 SPS/PPS 与关键帧标记；`MFT` 会攒帧，所以共享
+  ABI 加了 `moonui_native_vt_flush`（macOS 侧恒为空），收尾排空后再装
+  `avc1` 轨。CodecAPI 关 B 帧、设 GOP=5s、RealTime/LowLatency。
+  **证据**：`x86_64-w64-mingw32-gcc -Wall -Wextra` 交叉编 0 error；
+  `scripts/abi-symbols.sh` 三端 292 个符号全有定义；macOS 探针回归仍
+  零错误。**仍未真机验证**（没有 Windows 机器）：MFT 枚举结果、NV12 支持、
+  攒帧行为都只能等真机读数。
+- [x] **Linux 录屏 mp4 接 VAAPI H.264**（`T477`，2026-12-03 完成，编译级 +
+  同源真跑）
+  实现落在 `backends/native-linux/video_gtk.inc`：同一套 `moonui_native_vt_*`
+  ABI，编码器顺序 `h264_vaapi`（硬件 VAAPI）→ `libx264`（软件回退）→ 都没有
+  就返回 0 让 MoonBit 落回 MJPEG。没有直接调 libva：VAAPI 编码要自己写
+  SPS/PPS、按驱动能力拼 packed header、再分叉 low-power / 普通 entrypoint，
+  各家驱动行为不一致；走 libavcodec 的 `h264_vaapi` 仍是硬件 VAAPI，但把
+  这些收口好了，代价是多一个可选运行期依赖。构建期用 pkg-config 探测
+  libavcodec + libavutil：有就 `-DMOONUI_HAVE_AVCODEC` 并链进来，没有就编
+  空桩，GTK 构建不受影响。
+  **证据**：Linux adapter 带 `MOONUI_HAVE_AVCODEC` 用 ffmpeg 8.1 头 +
+  `-Wall -Wextra` 编 0 error；同一份 `video_gtk.inc` 在 macOS 上用 libx264
+  真跑 32 帧（256×256）→ 32 个样本 / avcC 37 字节 → 还原成 Annex B 后
+  `ffmpeg -v error` 解码 0 错误；`scripts/mock-gtk-check.sh` 688 项全绿；
+  `scripts/abi-symbols.sh` 三端 292 符号齐。
+  **仍未真机验证**（没有 Linux 机器）：VAAPI 设备初始化（
+  `av_hwdevice_ctx_create`）与 NV12 上传只在 macOS 上走了 x264 分支；
+  真 Linux 若 VAAPI 不可用会自动退到 x264，两者都没有才 MJPEG。
+- [x] **快捷键可配置 + 冲突检测**（`T465`，2026-12-01 记，2026-12-03 完成）
+  `keymap.mbt`：`KeyAction`（16 工具 + 14 命令）→ `KeyMap`（默认表 + 设置文件
+  `key.<动作>=<chord>` 覆盖）。纯函数负责键名归一化、查表、改绑、冲突扫描、
+  差量写盘；`keymap_wbtest.mbt` 6 条判据覆盖默认表/归一化/改绑/冲突/覆盖/布局。
+  设置面板（`T442`）加第 6 行「快捷键」，点进去是两列键位页：点一行进入捕获，
+  再按新键即改绑并当场写盘；与已有键冲突/保留键只提示不改。
+  主截图页的 `tool_by_key` 与命令键分支收成一次 `KeyMap::resolve` 分派；贴图窗
+  创建时拷一份键表，新贴图跟随改键、已开贴图保持旧表。
+  **行为修正**：贴图从裸 `p` 改到 `Shift+P`——旧版裸 `p` 被贴图抢走，画笔的
+  `p` 实际按不出来。裸 `p` 现在归画笔，`Shift+P` 仍是贴图（旧肌肉记忆不丢）。
+  **边界**：主设置页暂不提供快捷键页（只从截图页设置面板进）；全局热键仍是
+  固定表（`T441` 的通道），不在本次范围。
+  **取证**：`MOON_SHOT_DEMO_KEYMAP="rect=q;arrow=q;bogus=x"` 启动打印
+  `KEYMAP actions=30 overrides=3 ignored=1 conflicts=[q:rect/arrow]`；真按键
+  捕获仍要辅助功能授权，本机注入不了按键。`moon test` 200/200。
 
 ## 阶段 4：进阶（上游有、本轮不做）
 

@@ -104,6 +104,47 @@ pub fn text_font_default() -> Int32 {
 }
 
 ///|
+/// 按下标取落笔颜色（`T462` 把 `styled_color` 的取值拆到这里）。
+///
+/// 贴图窗（`PinSession`）与主窗口各存一份"当前色下标"，但"哪些工具不吃选中
+/// 色"这条语义必须只有一份——马赛克吃底图像素、聚光灯压黑，染色没有意义。
+/// 两个窗口各写一遍的话，迟早一个窗口能染马赛克、另一个不能。
+pub fn style_color_at(t : Tool, idx : Int32) -> Int32 {
+  if t == Tool::Mosaic || t == Tool::MosaicBrush || t == Tool::Spotlight {
+    return 0x000000
+  }
+  let n = style_colors().length()
+  style_colors()[clamp_i32(idx, 0, n - 1)]
+}
+
+///|
+/// 按下标取字号（逻辑点）：`text_fonts()` 的四档，越界夹紧。
+pub fn style_font_at(idx : Int32) -> Double {
+  let n = text_fonts().length()
+  text_fonts()[clamp_i32(idx, 0, n - 1)]
+}
+
+///|
+/// 按下标取实际线宽（`T462` 拆自 `styled_width`）。
+///
+/// 三个"宽度另有含义"的工具不读线宽档：马赛克拿 12 当块边长、涂抹拿 14 当
+/// 笔刷半径、序号拿 12 当圆半径、文字读字号档。主窗口与贴图窗共用这一份。
+pub fn style_width_at(t : Tool, w_idx : Int32, f_idx : Int32) -> Double {
+  match t {
+    Tool::Mosaic => 12.0
+    Tool::MosaicBrush => 14.0
+    Tool::Number => 12.0
+    Tool::Highlighter => 16.0
+    Tool::Text => style_font_at(f_idx)
+    Tool::Spotlight => 0.0
+    _ => {
+      let n = style_widths().length()
+      style_widths()[clamp_i32(w_idx, 0, n - 1)]
+    }
+  }
+}
+
+///|
 /// 样式面板的格子布局：两行（上色下宽），每格 30×26，返回 `[x,y,w,h]`。
 ///
 /// 与工具条同一条纪律：画与判各写一份坐标是这类界面最经典的错位来源，所以
@@ -113,6 +154,7 @@ pub fn text_font_default() -> Int32 {
 pub fn style_layout(
   vw : Double,
   vh : Double,
+  text_row~ : Bool = false,
 ) -> Array[(Double, Double, Double, Double)] {
   let cell = 30.0
   let gap = 6.0
@@ -125,7 +167,8 @@ pub fn style_layout(
   let cols = if n > m { n } else { m }
   let total = cols.to_double() * cell + (cols - 1).to_double() * gap
   let x0 = vw - total - 20.0
-  let y0 = vh - 34.0 - 10.0 - 26.0 - 40.0
+  // 文字工具多一排对齐/字重（`T463`）：整块面板往上让一行，不压住工具条。
+  let y0 = vh - 34.0 - 10.0 - 26.0 - 40.0 - (if text_row { 32.0 } else { 0.0 })
   if x0 < 8.0 {
     return []
   }
@@ -140,29 +183,46 @@ pub fn style_layout(
     out.push((x0 + k.to_double() * (cell + gap), y0 + 32.0, cell, 26.0))
     k = k + 1
   }
+  if text_row {
+    let mut j = 0
+    // 第三排：左/中/右 + B（加粗）+ I（斜体），共 5 格（`T463`）。
+    while j < 5 {
+      out.push((x0 + j.to_double() * (cell + gap), y0 + 64.0, cell, 26.0))
+      j = j + 1
+    }
+  }
   out
 }
 
 ///|
 /// 命中样式面板：返回 `Some((kind, index))`——`kind` 0=颜色、1=下排档位（线宽，
-/// 文字工具下是字号，`T459`）；`None` = 点在面板外。`Select` 工具下面板不显示，调用方也不该调用（这里不重复判断，
-/// 免得两处判断不一致）。
+/// 文字工具下是字号，`T459`）、2=文字排版的第三排（0/1/2 左中右、3 加粗、
+/// 4 斜体，`T463`）；`None` = 点在面板外。`Select` 工具下面板不显示，调用方也不该调用
+/// （这里不重复判断，免得两处判断不一致）。
 pub fn style_hit(
   vw : Double,
   vh : Double,
   x : Double,
   y : Double,
+  text_row~ : Bool = false,
 ) -> (Int32, Int32)? {
-  let cells = style_layout(vw, vh)
+  let cells = style_layout(vw, vh, text_row~)
   let n = style_colors().length()
+  let m = if style_widths().length() > text_fonts().length() {
+    style_widths().length()
+  } else {
+    text_fonts().length()
+  }
   let mut i = 0
   while i < cells.length() {
     let (cx, cy, cw, ch) = cells[i]
     if x >= cx && x < cx + cw && y >= cy && y < cy + ch {
       if i < n {
         return Some((0, i))
+      } else if i < n + m {
+        return Some((1, i - n))
       }
-      return Some((1, i - n))
+      return Some((2, i - n - m))
     }
     i = i + 1
   }
@@ -271,6 +331,12 @@ pub struct Annot {
   pts : Array[(Double, Double)]
   label : Int32
   text : String
+  /// 文字对齐（`T463`）：0 左 / 1 中 / 2 右。非文字工具不读。
+  align : Int32
+  /// 文字加粗（`T463`）。非文字工具不读。
+  bold : Bool
+  /// 文字斜体（`T463`）。非文字工具不读。
+  italic : Bool
 }
 
 ///|
@@ -296,6 +362,9 @@ pub fn Annot::shape(
     pts: [(ax, ay), (bx, by)],
     label: 0,
     text: "",
+    align: 0,
+    bold: false,
+    italic: false,
   }
 }
 
@@ -316,6 +385,9 @@ pub fn Annot::badge(n : Int32, cx : Double, cy : Double, rgb : Int32) -> Annot {
     pts: [(cx, cy)],
     label: n,
     text: "",
+    align: 0,
+    bold: false,
+    italic: false,
   }
 }
 
@@ -353,11 +425,90 @@ pub const MEASURE_FONT : Double = 14.0
 pub const TEXT_LINE : Double = 1.35
 
 ///|
+/// 单个字符的宽度估算（没有字体度量时用）：CJK / 全角按一个字号宽，ASCII
+/// 按 0.55 个字号。只服务命中框与包围盒——绘制仍然走后端实测宽度。
+pub fn text_char_w(cp : Int32, size : Double) -> Double {
+  if cp >= 0x2E80 {
+    size
+  } else {
+    size * 0.55
+  }
+}
+
+///|
+/// 单行文字的估算宽度（`T463`）：逐字符累加 `text_char_w`。比按字数乘一个
+/// 固定系数准一档——中英混排时不会把 "OK" 算成两个汉字的宽。
+pub fn text_est_width(s : String, size : Double) -> Double {
+  let mut w = 0.0
+  for c in s {
+    w = w + text_char_w(c.to_int(), size)
+  }
+  w
+}
+
+///|
+/// 正文折行（`T463`）：先按 `\n` 硬切，再对每一行按 `measure` 的实测宽度
+/// 贪心软折。`max_w <= 0` 表示不软折（只认显式换行）。
+///
+/// 折行与绘制共用这一份：编辑框的光标、画布的逐行绘制、烧入的逐行绘制都调
+/// 它，才不会出现"预览两行、落盘一行"。
+pub fn text_lines(
+  s : String,
+  max_w : Double,
+  size : Double,
+  bold : Bool,
+  measure : (String, Double, Bool) -> (Double, Double),
+) -> Array[String] {
+  let out : Array[String] = []
+  for raw in s.split("\n") {
+    let line = raw.to_owned()
+    if max_w <= 0.0 {
+      out.push(line)
+      continue
+    }
+    let mut cur = ""
+    for c in line {
+      let next = cur + c.to_string()
+      let (w, _) = measure(next, size, bold)
+      if w > max_w && cur.length() > 0 {
+        out.push(cur)
+        cur = c.to_string()
+      } else {
+        cur = next
+      }
+    }
+    out.push(cur)
+  }
+  if out.length() == 0 {
+    out.push("")
+  }
+  out
+}
+
+///|
+/// 行内对齐偏移（`T463`）：块宽取最长一行，左对齐 0、居中差一半、右对齐
+/// 差整段。单行文字块宽 = 行宽，三种对齐看起来一样——对齐只对多行有意义。
+pub fn text_align_offset(
+  line_w : Double,
+  block_w : Double,
+  align : Int32,
+) -> Double {
+  if align == 1 {
+    (block_w - line_w) / 2.0
+  } else if align == 2 {
+    block_w - line_w
+  } else {
+    0.0
+  }
+}
+
+///|
 /// 文字标注：落点 + 正文。文本从落点往右排，`y` 是**首行顶边**（与
 /// `DrawList::text` / `canvas_draw_text` 同口径，不是基线）。
 ///
-/// 宽度要量字体才知道，这里留 0——绘制、烧入、命中都不读它；高度按行高估
-/// 一个，让包围盒不是零面积（将来按包围盒裁剪/缩放时，文字不该被当成空）。
+/// 宽度与行数按**估算**填进包围盒（`T463`）：真实的字体度量要在绘制回调里
+/// 才有，而包围盒要供命中/选择在回调外使用。估算偏大一点没关系——宁可框大
+/// 一点，也别让用户点不到自己写的字；绘制仍按实测宽度折行。
 /// 正文为空时 `is_meaningful` 为假，落不下去（空标注撤销要按两次）。
 pub fn Annot::text(
   s : String,
@@ -365,18 +516,30 @@ pub fn Annot::text(
   y : Double,
   size : Double,
   rgb : Int32,
+  align~ : Int32 = 0,
+  bold~ : Bool = false,
+  italic~ : Bool = false,
 ) -> Annot {
+  let mut w = 0.0
+  let mut n = 0
+  for raw in s.split("\n") {
+    w = maxf(w, text_est_width(raw.to_owned(), size))
+    n = n + 1
+  }
   Annot::{
     kind: Tool::Text,
     rgb,
     width: size,
     x0: x,
     y0: y,
-    x1: x,
-    y1: y + size * TEXT_LINE,
+    x1: x + w,
+    y1: y + maxi(1, n).to_double() * size * TEXT_LINE,
     pts: [(x, y)],
     label: 0,
     text: s,
+    align,
+    bold,
+    italic,
   }
 }
 
@@ -405,6 +568,11 @@ pub struct TextEdit {
   /// 代理是否接管。`false` = 裸键回落（代理过不来：Windows 的桩、Linux 的
   /// 真输入法未接、或窗口抢焦点失败）——这时字符由 `insert` 自己吃 `KeyDown`。
   proxy : Bool
+  /// 对齐与字重（`T463`）：编辑态就按落章后的样子显示，确认时不跳变。
+  align : Int32
+  bold : Bool
+  /// 斜体（`T463`）：同上，编辑态所见即落章所得。
+  italic : Bool
 }
 
 ///|
@@ -413,8 +581,22 @@ pub fn TextEdit::new(
   y : Double,
   proxy : Bool,
   size : Double,
+  align~ : Int32 = 0,
+  bold~ : Bool = false,
+  italic~ : Bool = false,
 ) -> TextEdit {
-  TextEdit::{ x, y, size, text: "", marked: "", caret: 0, proxy, }
+  TextEdit::{
+    x,
+    y,
+    size,
+    text: "",
+    marked: "",
+    caret: 0,
+    proxy,
+    align,
+    bold,
+    italic,
+  }
 }
 
 ///|
@@ -513,7 +695,18 @@ pub fn TextEdit::to_annot(self : TextEdit, rgb : Int32) -> Annot? {
   if self.text.length() == 0 {
     None
   } else {
-    Some(Annot::text(self.text, self.x, self.y, self.size, rgb))
+    Some(
+      Annot::text(
+        self.text,
+        self.x,
+        self.y,
+        self.size,
+        rgb,
+        align=self.align,
+        bold=self.bold,
+        italic=self.italic,
+      ),
+    )
   }
 }
 
@@ -556,6 +749,9 @@ pub fn Annot::stroke(
       pts,
       label: 0,
       text: "",
+      align: 0,
+      bold: false,
+      italic: false,
     }
   }
   let (fx, fy) = pts[0]
@@ -571,6 +767,9 @@ pub fn Annot::stroke(
     pts,
     label: 0,
     text: "",
+    align: 0,
+    bold: false,
+    italic: false,
   }
 }
 
@@ -1534,6 +1733,9 @@ pub fn History::renumber_from_zero(self : History) -> Int32 {
         pts,
         label: n,
         text: a.text,
+        align: a.align,
+        bold: a.bold,
+        italic: a.italic,
       }
     }
   }

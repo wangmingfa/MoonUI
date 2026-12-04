@@ -231,6 +231,28 @@ pub impl @canvas-common.Painter for CanvasPainter with fn text(
 }
 
 ///|
+pub impl @canvas-common.Painter for CanvasPainter with fn text_italic(
+  self,
+  text,
+  x,
+  y,
+  size,
+  bold,
+  rgb,
+) -> Unit raise @moonui.UiError {
+  canvas_draw_text(
+    self.canvas,
+    text,
+    self.px(x),
+    self.px(y),
+    size * self.scale,
+    bold~,
+    italic=true,
+    rgb~,
+  )
+}
+
+///|
 pub impl @canvas-common.Painter for CanvasPainter with fn text_tabular(
   self,
   text,
@@ -383,6 +405,11 @@ pub impl @canvas-common.Painter for CanvasPainter with fn translate(
 }
 
 ///|
+pub impl @canvas-common.Painter for CanvasPainter with fn rotate(self, degrees) -> Unit raise @moonui.UiError {
+  canvas_rotate(self.canvas, degrees)
+}
+
+///|
 /// 显式把 Painter 方法挂成 CanvasPainter 的普通方法（新语法要求，避免
 /// 隐式提升的弃用告警）。
 pub extend CanvasPainter with @canvas-common.Painter::{
@@ -401,4 +428,5 @@ pub extend CanvasPainter with @canvas-common.Painter::{
   restore,
   clip_rect,
   translate,
+  rotate,
 }

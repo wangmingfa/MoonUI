@@ -44,6 +44,10 @@ sudo zypper install -y gcc pkg-config gtk4-devel cairo-devel
   ——那是同一件事（缺 C 编译器），不是 GTK 的错，先装 `gcc`。
 - 可选：HUD 置顶窗（`T343`）要 `gtk4-layer-shell`（Debian 系
   `libgtk4-layer-shell-dev`，Fedora 系 `gtk4-layer-shell-devel`）；不装就走空桩降级。
+- 可选：录屏 H.264（`T477`）要 libavcodec / libavutil 开发包（Debian 系
+  `libavcodec-dev libavutil-dev`，Fedora 系 `ffmpeg-devel`，Arch 系 `ffmpeg`）。
+  装了就优先走 `h264_vaapi`（无 VAAPI 时回退 `libx264`）；不装则录屏落回 MJPEG，
+  构建不受影响。
 - 装完先 `moon clean` 再跑 moon 命令（`T157`：不 clean 会复用旧产物）。
 - 缺件时 prebuild 与几道 Linux 闸（`canvas-pixel-check.sh` / `gtk-xinput-check.sh` /
   `linux-real-check.sh`）打印的安装命令由 `scripts/linux-deps.js` 按 `/etc/os-release`

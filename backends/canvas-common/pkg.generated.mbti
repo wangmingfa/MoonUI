@@ -141,6 +141,7 @@ pub fn RecordCanvas::line(Self, Double, Double, Double, Double, Double, Int32) -
 pub fn RecordCanvas::lines(Self) -> Array[String]
 pub fn RecordCanvas::measure_text(Self, String, Double, Bool) -> (Double, Double) raise @moonui.UiError
 pub fn RecordCanvas::restore(Self) -> Unit raise @moonui.UiError
+pub fn RecordCanvas::rotate(Self, Double) -> Unit raise @moonui.UiError
 pub fn RecordCanvas::save(Self) -> Unit raise @moonui.UiError
 pub fn RecordCanvas::shadow(Self, Double, Double, Double, Int32) -> Unit raise @moonui.UiError
 pub fn RecordCanvas::stroke_arc(Self, Double, Double, Double, Double, Double, Double, Int32) -> Unit raise @moonui.UiError
@@ -185,6 +186,7 @@ pub(open) trait Painter {
   fn stroke_arc(Self, Double, Double, Double, Double, Double, Double, Int32) -> Unit raise @moonui.UiError
   fn fill_polygon(Self, Array[(Double, Double)], Int32, Int32) -> Unit raise @moonui.UiError
   fn text(Self, String, Double, Double, Double, Bool, Int32) -> Unit raise @moonui.UiError
+  fn text_italic(Self, String, Double, Double, Double, Bool, Int32) -> Unit raise @moonui.UiError
   fn text_tabular(Self, String, Double, Double, Double, Bool, Int32) -> Unit raise @moonui.UiError
   fn text_kern(Self, String, Double, Double, Double, Bool, Int32, Double) -> Unit raise @moonui.UiError
   fn text_runs(Self, Array[(String, Int32, Bool, Double)], Double, Double, Double) -> Unit raise @moonui.UiError
@@ -195,4 +197,5 @@ pub(open) trait Painter {
   fn restore(Self) -> Unit raise @moonui.UiError
   fn clip_rect(Self, Double, Double, Double, Double) -> Unit raise @moonui.UiError
   fn translate(Self, Double, Double) -> Unit raise @moonui.UiError
+  fn rotate(Self, Double) -> Unit raise @moonui.UiError
 }
