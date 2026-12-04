@@ -286,24 +286,30 @@ X11 明确不做，诚实缺席）。
   左时为负）本机只做了源码级核对；Linux Wayland 的显示器枚举走 GDK4 monitors，
   本机编不了 GTK4。判据可整段复制，差的是真机环境。
   **跟随光标切屏（2026-12-04 补）**：在 A 屏进入截图层后把鼠标移到 B，覆盖窗
-  自动迁到 B 并重抓一帧——80ms 轮询 `native_mouse_global`，用 `pick_display`
+  自动迁到 B 并重抓一帧——33ms 轮询 `native_mouse_global`，用 `pick_display`
   求光标所在屏，与当前屏不同就迁。只在没有选区 / 手势 / 录屏 / 面板与文字
   编辑、且底图来自抓屏（`from_capture`）时迁；悬停自动框选出来的选区
   （`auto`）**不挡**切换——鼠标离开 A 后事件就停了，最后一拍悬停到的窗口
   会永远挂成 `has_region`，不例外的话切屏条件被这一条挡死（用户复测"还是
   不行"的根因）；用户手拖的选区仍挡，避免误丢调好的框。`MOON_SHOT_DISPLAY`
-  显式选屏时关掉（否则取证窗口 80ms 就被迁回去）。`lw/lh/pw/ph` 改为可换，
+  显式选屏时关掉（否则取证窗口一拍就被迁回去）。`lw/lh/pw/ph` 改为可换，
   迁移刷新 `display_index/scale/pw/ph/disp_x/disp_y`、窗口尺寸与位置、底图
   与画布、窗口列表与放大镜；成功/失败都打印 `DISPLAY_SWITCH` 读数。
+  **抖动与卡顿（2026-12-04 二次补）**：光标要在另一块屏上待满 80ms 才搬窗
+  （同步抓屏实测 `cap_ms≈231`，接缝上反复跨屏会一碰一卡）；抓屏**先**、挪窗
+  **后**——冻结期间用户还看着旧屏，结束才连图一起跳过去，不再先露出一个
+  尺寸/内容都不对的窗口。悬停命中的节流从 60ms 收到 30ms（命中只是一次数组
+  扫描，窗口列表仍是 250ms 慢节流，实测枚举 <10ms），自动框选跟手更紧。
   **边界**：一次拖选跨两块屏仍不支持（单屏覆盖的固有取舍：一只窗口只有一个
   backing scale）；迁移用独立 `switching` 防重入，Windows / Linux 走"藏窗 →
   180ms → 抓 → 亮窗"，mac 原地按显示器抓 + 排除覆盖窗。
   **证据**：`moon check --deny-warn` + `moon test` 223/223；mac 双屏真跑：
-  `MOON_SHOT_START=capture MOON_SHOT_SMOKE_MS=5000` 启动在主屏（5120×2880，
+  `MOON_SHOT_START=capture MOON_SHOT_SMOKE_MS=6000` 启动在主屏（5120×2880，
   `pos=(0,0)`），用 `CGWarpMouseCursorPosition` 把光标挪到副屏 `(3000,700)` 后，
-  5s 到点的 `SMOKE` 读到 `disp=1 view=2560x1440 content=2560x1440
-  pos=(2560,0)`——覆盖窗确实迁到副屏并重抓。`MOON_SHOT_DISPLAY=1` 下同一读数
-  在 1.2s 后仍是 `disp=1`，证明显式选屏时跟随已关。
+  `DISPLAY_SWITCH` 读到 `idx=1 view=2560x1440 pos=2560,0 cap_ms=231 apply_ms=84
+  total_ms=315`，随后 `SMOKE` 读到 `disp=1 ... pos=(2560,0)`——覆盖窗确实迁到
+  副屏并重抓。`MOON_SHOT_DISPLAY=1` 下同一读数在 1.2s 后仍是 `disp=1`，证明
+  显式选屏时跟随已关。
 
 ## 阶段 2：标注工具
 

@@ -111,7 +111,7 @@ struct Shot {
   /// 自动框选（`T436`）：当前选区是不是"悬停自动命中窗口"来的（而不是用户
   /// 手拖的）。用户一旦按下鼠标就清掉，之后悬停不再抢——只在没有手势时生效。
   mut auto : Bool
-  /// 悬停节流的时间戳（`native_time_ms`），约 60ms 一次重查命中。
+  /// 悬停节流的时间戳（`native_time_ms`），约 30ms 一次重查命中。
   mut hover_ms : Int32
   /// 可见窗口缓存（`T436`/`T471`）：命中查表用。进截图层时重查一次，悬停期间
   /// 按较慢的节流（`winref_ms`）再刷——用户可能在截图时开合别的窗口。列表用
@@ -119,7 +119,7 @@ struct Shot {
   /// 都在里面（它们跟别人的窗一样能框），只有整屏覆盖窗被排除。
   /// 空 = 本平台缺席（Wayland）或没有可见窗，悬停保持手动框选。
   mut windows : Array[@native-common.WindowInfo]
-  /// 窗口列表上次重查的时刻（`native_time_ms`）。与 60ms 的指针命中节流分开：
+  /// 窗口列表上次重查的时刻（`native_time_ms`）。与 30ms 的指针命中节流分开：
   /// 枚举是系统调用 + 一次打包，没必要跟着指针跑。
   mut winref_ms : Int32
   /// 样式面板当前选中的颜色 / 线宽下标（`T427`）：只影响**接下来**画的标注。
@@ -7149,18 +7149,19 @@ fn main raise {
             // 自动框选（`T436`）：没有用户手势时，按鼠标位置命中外部窗口，
             // 把选区预填成那个窗口（物理像素 → 逻辑坐标，除 scale）。只在
             // "当前没有选区"或"选区本身就是自动来的"时覆盖——用户手拖的选区
-            // 不能被悬停抢走。节流约 60ms，避免每帧枚举窗口。
+            // 不能被悬停抢走。节流约 30ms：命中只是一次数组扫描（窗口列表
+            // 另有 250ms 的慢节流重查），跟着指针走 33fps 才不显得拖。
             // 录制中（`T464`）整段让路：停止时按 `shot.rect` 裁剪，悬停跟着
             // 鼠标换框会让"录的就是开始时框住的那块"落空，命中与撤框都停。
             let now = @native-common.native_time_ms()
-            let want_hit = now - shot.hover_ms >= 60 &&
+            let want_hit = now - shot.hover_ms >= 30 &&
               shot.tool == Tool::Select &&
               (!shot.has_region || shot.auto) &&
               shot.rec is None
             if want_hit {
               shot.hover_ms = now
               // 列表慢节流重查（`T471`）：用户可能在截图时开合/挪动别的窗口，
-              // 或者把主设置窗拖到别处。250ms 足够跟上，又不至于每 60ms 枚举一次。
+              // 或者把主设置窗拖到别处。250ms 足够跟上，又不至于每 30ms 枚举一次。
               if now - shot.winref_ms >= 250 {
                 refresh_windows() catch {
                   _ => ()
@@ -7169,7 +7170,7 @@ fn main raise {
               let hpx = (p.x * shot.scale).to_int()
               let hpy = (p.y * shot.scale).to_int()
               // 过渡进行中时 `shot.rect` 还是旧框（done 才落位），拿它比会
-              // 把"已经动画到新窗"误判成换窗、每 60ms 重启一次过渡。`T474`
+              // 把"已经动画到新窗"误判成换窗、每 30ms 重启一次过渡。`T474`
               // 顺手把口径统一成"当前去向"：有过渡看终点，没有看 `rect`。
               let cur = match shot.anim {
                 Some(a) => a.to
@@ -7195,7 +7196,7 @@ fn main raise {
                   // 条的来历见 `hover_stick` 的段注。
                   match hover_stick(held, cand, p.x, p.y) {
                     Some(next) => {
-                      // 换窗才起过渡（`T472`）：同一只窗每 60ms 重命中一次，
+                      // 换窗才起过渡（`T472`）：同一只窗每 30ms 重命中一次，
                       // 重新起过渡会让它永远走不完；`rects_close` 放行亚像素
                       // 抖动。从"没有选区"到"有选区"直接就位，不从屏幕左上
                       // 角飞来。
@@ -8270,7 +8271,7 @@ fn main raise {
   //
   // 条件刻意收得紧，任何一条不满足都保持不动：
   // - `follow_cursor`：`MOON_SHOT_DISPLAY` 显式选屏时关掉。取证开关把窗口
-  //   钉在副屏上，真光标却在主屏——不关的话 80ms 后就被迁回来，读数全丢。
+  //   钉在副屏上，真光标却在主屏——不关的话一拍（33ms）就被迁回来，读数全丢。
   // - 没有用户手拖的选区 / 没有手势 / 没在录屏 / 没有面板与文字编辑：这些
   //   状态下换屏会把正在进行的操作落到另一套坐标上。悬停自动框选出来的
   //   选区例外（见下面的条件注）。
@@ -8328,34 +8329,48 @@ fn main raise {
     }
     loupe_bolt()
     face.repaint()
-    // 可核对读数：真机报"还是不行"时，看这一行有没有出现、参数对不对，
-    // 就能分清是"没触发切换"还是"切了但抓屏失败"。
-    println(
-      "DISPLAY_SWITCH idx=\{display_index} view=\{lw.to_int()}x\{lh.to_int()} pos=\{disp_x.to_int()},\{disp_y.to_int()} img=\{shot.iw}x\{shot.ih} bytes=\{bytes.length()}",
-    )
   }
   let switch_display_to = fn(idx : Int32) -> Unit raise @moonui.UiError {
     if switching || idx < 0 || idx >= displays.length() || idx == display_index {
       return
     }
     switching = true
+    let t0 = @native-common.native_time_ms()
     let d = displays[idx]
-    // 先换全局口径（抓屏尺寸/坐标都按它），再挪窗口。`scale_pm` 异常时退回
-    // 系统 DPI，与启动选屏同一条纪律。
-    display_index = idx
-    scale = if d.scale_pm > 0 {
+    let next_scale = if d.scale_pm > 0 {
       d.scale_pm.to_double() / 1000.0
     } else {
       sys_scale
     }
-    pw = maxi(1, display_px_wide(d))
-    ph = maxi(1, display_px_high(d))
-    disp_x = d.x.to_double()
-    disp_y = d.y.to_double()
-    lw = pw.to_double() / scale
-    lh = ph.to_double() / scale
-    win_shot.set_size(@moonui.LogicalSize(lw, lh))
-    win_shot.set_position(@moonui.LogicalPoint(disp_x, disp_y))
+    let next_pw = maxi(1, display_px_wide(d))
+    let next_ph = maxi(1, display_px_high(d))
+    let next_dx = d.x.to_double()
+    let next_dy = d.y.to_double()
+    // 抓屏**先**、挪窗**后**：抓屏在 mac 上是同步阻塞的（SCK 一整帧），
+    // 期间用户还看着旧屏；先挪的话画面会先跳到一个尺寸/内容都不对的窗口上，
+    // 冻结结束才刷新，看起来就是"切过去卡一下"。
+    let finish = fn(
+      bytes : Bytes,
+      cap_ms : Int32,
+    ) -> Unit raise @moonui.UiError {
+      let t1 = @native-common.native_time_ms()
+      display_index = idx
+      scale = next_scale
+      pw = next_pw
+      ph = next_ph
+      disp_x = next_dx
+      disp_y = next_dy
+      lw = next_pw.to_double() / next_scale
+      lh = next_ph.to_double() / next_scale
+      win_shot.set_size(@moonui.LogicalSize(lw, lh))
+      win_shot.set_position(@moonui.LogicalPoint(disp_x, disp_y))
+      apply_switched_capture(bytes)
+      switching = false
+      let t2 = @native-common.native_time_ms()
+      println(
+        "DISPLAY_SWITCH idx=\{display_index} view=\{lw.to_int()}x\{lh.to_int()} pos=\{disp_x.to_int()},\{disp_y.to_int()} img=\{shot.iw}x\{shot.ih} bytes=\{bytes.length()} cap_ms=\{cap_ms} apply_ms=\{t2 - t1} total_ms=\{t2 - t0}",
+      )
+    }
     // mac：按显示器抓屏可以只排掉覆盖窗、原地抓；Windows / Linux 没有排除
     // 档，要先把覆盖窗藏起来、等 compositor 撤掉再抓（与 `recapture` 同一
     // 条纪律，节拍也用独立的 Ticker）。
@@ -8364,14 +8379,13 @@ fn main raise {
         idx,
         0,
         0,
-        pw,
-        ph,
+        next_pw,
+        next_ph,
         win_shot.handle(),
       ) catch {
         _ => b""
       }
-      apply_switched_capture(bytes)
-      switching = false
+      finish(bytes, @native-common.native_time_ms() - t0)
     } else {
       win_shot.hide()
       let start = @native-common.native_time_ms()
@@ -8381,21 +8395,27 @@ fn main raise {
         if @native-common.native_time_ms() - start < 180 {
           return true
         }
+        let c0 = @native-common.native_time_ms()
         let bytes = @native-common.native_screen_capture_display(
-          idx, 0, 0, pw, ph,
+          idx, 0, 0, next_pw, next_ph,
         )
+        finish(bytes, @native-common.native_time_ms() - c0)
         win_shot.show()
-        apply_switched_capture(bytes)
-        switching = false
         false
       })
     }
   }
   let screen_ticker = @moonui.Ticker()
-  let _ = app.post_animation(screen_ticker, 80, fn(
+  // 边界防抖：光标要在另一块屏上**待满** `pending_need_ms` 才搬窗。同步抓屏
+  // 实测 ~230ms（`DISPLAY_SWITCH cap_ms`），没有这一条的话用户在屏幕接缝上
+  // 来回挪几下，每跨一次都冻结主线程一次，手感就是"一碰就卡"。
+  let mut pending_idx = -1
+  let mut pending_ms = 0
+  let pending_need_ms = 80
+  let _ = app.post_animation(screen_ticker, 33, fn(
     _first,
   ) -> Bool raise @moonui.UiError {
-    if follow_cursor &&
+    let ready = follow_cursor &&
       shot.mode is ShotPage &&
       !switching &&
       !recapturing &&
@@ -8416,15 +8436,30 @@ fn main raise {
       !shot.split.open &&
       !shot.keys_open &&
       !shot.wm_open &&
-      !shot.fonts_open {
-      match @native-common.native_mouse_global() {
-        Some((cx, cy)) =>
-          match pick_display(displays, Some((cx, cy))) {
-            Some(idx) => if idx != display_index { switch_display_to(idx) }
-            None => ()
-          }
-        None => ()
-      }
+      !shot.fonts_open
+    if !ready {
+      pending_idx = -1
+      return true
+    }
+    match @native-common.native_mouse_global() {
+      Some((cx, cy)) =>
+        match pick_display(displays, Some((cx, cy))) {
+          Some(idx) =>
+            if idx == display_index {
+              pending_idx = -1
+            } else {
+              let now = @native-common.native_time_ms()
+              if pending_idx != idx {
+                pending_idx = idx
+                pending_ms = now
+              } else if now - pending_ms >= pending_need_ms {
+                pending_idx = -1
+                switch_display_to(idx)
+              }
+            }
+          None => pending_idx = -1
+        }
+      None => pending_idx = -1
     }
     true
   })
