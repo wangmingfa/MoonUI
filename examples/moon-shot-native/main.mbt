@@ -8271,8 +8271,9 @@ fn main raise {
   // 条件刻意收得紧，任何一条不满足都保持不动：
   // - `follow_cursor`：`MOON_SHOT_DISPLAY` 显式选屏时关掉。取证开关把窗口
   //   钉在副屏上，真光标却在主屏——不关的话 80ms 后就被迁回来，读数全丢。
-  // - 没有选区 / 没有手势 / 没在录屏 / 没有面板与文字编辑：这些状态下换屏
-  //   会把正在进行的操作落到另一套坐标上。
+  // - 没有用户手拖的选区 / 没有手势 / 没在录屏 / 没有面板与文字编辑：这些
+  //   状态下换屏会把正在进行的操作落到另一套坐标上。悬停自动框选出来的
+  //   选区例外（见下面的条件注）。
   // - `from_capture`：`⌘O` 打开的图是在编辑既有图片，换屏等于把它换成桌面。
   let follow_cursor = @env.get_env_var("MOON_SHOT_DISPLAY") is None
   let switch_ticker = @moonui.Ticker()
@@ -8327,6 +8328,11 @@ fn main raise {
     }
     loupe_bolt()
     face.repaint()
+    // 可核对读数：真机报"还是不行"时，看这一行有没有出现、参数对不对，
+    // 就能分清是"没触发切换"还是"切了但抓屏失败"。
+    println(
+      "DISPLAY_SWITCH idx=\{display_index} view=\{lw.to_int()}x\{lh.to_int()} pos=\{disp_x.to_int()},\{disp_y.to_int()} img=\{shot.iw}x\{shot.ih} bytes=\{bytes.length()}",
+    )
   }
   let switch_display_to = fn(idx : Int32) -> Unit raise @moonui.UiError {
     if switching || idx < 0 || idx >= displays.length() || idx == display_index {
@@ -8393,11 +8399,17 @@ fn main raise {
       shot.mode is ShotPage &&
       !switching &&
       !recapturing &&
-      !shot.has_region &&
+      // 悬停自动框选（`shot.auto`）留下的选区不算"用户已选"：光标一离开 A，
+      // 覆盖窗就收不到鼠标事件了，最后一拍悬停到的窗口会一直挂在
+      // `has_region` 上，把切屏条件永远挡死——这正是"鼠标移到 B 还是没反应"
+      // 的根因。这种选区本来就要随旧屏一起丢掉，所以放行；用户手拖出来的
+      // 选区（`!auto`）仍然挡住切换，避免误丢已调好的框。
+      (!shot.has_region || shot.auto) &&
       shot.drag is Drag::Idle &&
       shot.rec is None &&
       shot.from_capture &&
-      shot.image.length() > 0 &&
+      // 不要求 `image` 非空：启动那一拍抓屏失败（锁屏 / 授权刚恢复）时，
+      // 允许把光标移到另一块屏再试一次，而不是把用户锁死在"抓屏失败"态。
       !shot.settings_open &&
       !shot.recent_open &&
       !shot.pinmgr_open &&

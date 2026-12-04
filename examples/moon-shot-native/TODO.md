@@ -288,10 +288,13 @@ X11 明确不做，诚实缺席）。
   **跟随光标切屏（2026-12-04 补）**：在 A 屏进入截图层后把鼠标移到 B，覆盖窗
   自动迁到 B 并重抓一帧——80ms 轮询 `native_mouse_global`，用 `pick_display`
   求光标所在屏，与当前屏不同就迁。只在没有选区 / 手势 / 录屏 / 面板与文字
-  编辑、且底图来自抓屏（`from_capture`）时迁；`MOON_SHOT_DISPLAY` 显式选屏时
-  关掉（否则取证窗口 80ms 就被迁回去）。`lw/lh/pw/ph` 改为可换，迁移刷新
-  `display_index/scale/pw/ph/disp_x/disp_y`、窗口尺寸与位置、底图与画布、
-  窗口列表与放大镜。
+  编辑、且底图来自抓屏（`from_capture`）时迁；悬停自动框选出来的选区
+  （`auto`）**不挡**切换——鼠标离开 A 后事件就停了，最后一拍悬停到的窗口
+  会永远挂成 `has_region`，不例外的话切屏条件被这一条挡死（用户复测"还是
+  不行"的根因）；用户手拖的选区仍挡，避免误丢调好的框。`MOON_SHOT_DISPLAY`
+  显式选屏时关掉（否则取证窗口 80ms 就被迁回去）。`lw/lh/pw/ph` 改为可换，
+  迁移刷新 `display_index/scale/pw/ph/disp_x/disp_y`、窗口尺寸与位置、底图
+  与画布、窗口列表与放大镜；成功/失败都打印 `DISPLAY_SWITCH` 读数。
   **边界**：一次拖选跨两块屏仍不支持（单屏覆盖的固有取舍：一只窗口只有一个
   backing scale）；迁移用独立 `switching` 防重入，Windows / Linux 走"藏窗 →
   180ms → 抓 → 亮窗"，mac 原地按显示器抓 + 排除覆盖窗。
