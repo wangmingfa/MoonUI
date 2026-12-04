@@ -2578,10 +2578,11 @@ fn jpeg_probe_rgba(w : Int32, h : Int32, phase : Int32) -> Array[Byte] {
 
 ///|
 fn main raise {
-  // 进程形态（`T469` 补修⑧）：托盘常驻、两页都不要 Dock 图标，所以"不要
-  // Dock"要在 init 之前说——init 一步选 Accessory，不存在"先亮图标、再播
-  // tile 退场动画"的启动闪烁。init 之后再调 `set_dock_visible(false)` 就晚了。
-  let app = @moonui-app.new_app(dock_visible=false)
+  // 进程形态（`T469`，2026-12-04 用户改口径）：主设置页要亮 Dock 图标，
+  // **只有**关掉主窗口收进托盘时才摘；托盘「设置」叫回主窗口时再补上。
+  // 启动用默认 `dock_visible=true`，不再在 init 前声明 Accessory——那条
+  // "先亮再摘"的退场闪烁只针对常驻 Accessory 的形态，这里不适用。
+  let app = @moonui-app.new_app()
   // 应用图标（`T469` 收尾）：`assets/logo/moonshot`（自绘，见
   // `assets/logo/moonshot_draw.js`）。Dock / 任务栏与托盘用**同一枚**主图：
   // `set_app_icon` 在 mac 上会按苹果图标网格给满幅图补留白，同一份 PNG 在
@@ -3298,9 +3299,9 @@ fn main raise {
       }
     None => ()
   }
-  // 这里不再调 set_dock_visible：形态已由 `new_app(dock_visible=false)` 在 init
-  // 前定死为 Accessory（见上面 main 开头）。再调一次虽是同值空操作，但"谁决定
-  // 形态"摊成两处反而容易漂——形态的唯一入口留在 init 之前。
+  // Dock 形态（`T469` 补修⑨）：不再由 init 前定死。主设置窗可见 → 图标在；
+  // 关窗收托盘 → 摘（见下面 `Close` 订阅）；托盘「设置」/截图页返回 → 补回
+  // （见 `exit_capture`）。
   // 两窗（`T470`）：主设置窗 + 截图覆盖窗，跟 Snow Shot 同形。之前是"一个窗
   // 两页"（`T469`），切页把同一只窗改成整屏——于是截图时主界面必然消失，用户
   // 也没法把它拍进去（Snow Shot 的快捷键截图能拍到主界面）。
@@ -3469,8 +3470,8 @@ fn main raise {
     loupe.repaint()
   }
   // 关闭钮 = 收进托盘（`T469`）：`CloseAction::Hide` 让关闭只 `hide()`，内容
-  // 树与句柄都留着，托盘「设置」能原样叫回来。Dock 图标本来就常摘（主设置页
-  // 也不亮 Dock，用户要求），这里只剩读数。
+  // 树与句柄都留着，托盘「设置」能原样叫回来。关窗同时摘掉 Dock 图标
+  // （补修⑨：主窗口在才亮，收进托盘就不亮）；回来时由 `exit_capture` 补上。
   win_main.set_close_action(@moonui.CloseAction::Hide)
   let _ = app.on(win_main.target(), fn(ev) { ev is @moonui.Close(_) }, fn(_) {
     app.set_dock_visible(false) catch {
@@ -5637,6 +5638,10 @@ fn main raise {
     shot.status = ""
     win_shot.hide()
     win_main.show()
+    // 回到主设置页就把 Dock 图标补回来（补修⑨：主窗口在 ↔ 图标在）。
+    app.set_dock_visible(true) catch {
+      _ => ()
+    }
     main_face.repaint()
     println("MODE main")
   }
@@ -7373,10 +7378,10 @@ fn main raise {
           recapture()
         }
       Settings => {
-        // 设置：回主设置页。Dock 图标**不再补**（用户要求）：托盘常驻的
-        // 应用，主设置页也不亮 Dock——进程策略始终 Accessory。
+        // 设置：回主设置页。`exit_capture` 会顺手把 Dock 图标补回来
+        // （补修⑨：主窗口可见就亮图标）。
         exit_capture()
-        println("TRAY_SETTINGS mode=main dock=hidden")
+        println("TRAY_SETTINGS mode=main dock=visible")
       }
       Quit => {
         println("TRAY_QUIT")
