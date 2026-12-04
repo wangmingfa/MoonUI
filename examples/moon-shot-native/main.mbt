@@ -169,7 +169,7 @@ struct Shot {
   mut key_capture : KeyAction?
   /// 快捷键页的提示（冲突 / 保留键 / 已改绑），画在页脚。
   mut key_msg : String
-  /// 水印参数（`T466`）：settings.wm 的画布侧镜像，面板改它、预览与烧入都读它。
+  /// 水印参数（`T478`）：settings.wm 的画布侧镜像，面板改它、预览与烧入都读它。
   wm : Watermark
   /// 水印页是否打开（从设置面板第 7 行进）。与其它面板同级模态。
   mut wm_open : Bool
@@ -1326,7 +1326,7 @@ fn paint(dl : @moonui.DrawList, env : @moonui.PaintEnv, st : Shot) -> Unit {
   let measure = fn(t : String, s : Double, b : Bool) {
     env.measure_text(t, s, b)
   }
-  // 水印（`T466`）：底图之上、标注之下；有选区时裁进选区（保存也只含选区），
+  // 水印（`T478`）：底图之上、标注之下；有选区时裁进选区（保存也只含选区），
   // 没选区就铺整屏。平铺中心与烧入共用 `watermark_centers`。
   if wm_active(st.wm) {
     let (ax, ay, aw, ah) = if st.has_region {
@@ -1505,7 +1505,7 @@ fn paint(dl : @moonui.DrawList, env : @moonui.PaintEnv, st : Shot) -> Unit {
   if st.keys_open {
     draw_keymap_panel(dl, env, st)
   }
-  // 水印页（`T466`）：从设置面板第 7 行进，同级模态。
+  // 水印页（`T478`）：从设置面板第 7 行进，同级模态。
   if st.wm_open {
     draw_watermark_panel(dl, env, st)
   }
@@ -1697,7 +1697,7 @@ fn draw_pinmgr_panel(
 }
 
 ///|
-/// 水印页（`T466`）：开关 / 角度 / 字号 / 间距 / 文字。文字行点击进入键盘
+/// 水印页（`T478`）：开关 / 角度 / 字号 / 间距 / 文字。文字行点击进入键盘
 /// 输入（ASCII），Enter 或 Esc 结束；其余行点一下换下一档。
 fn draw_watermark_panel(
   dl : @moonui.DrawList,
@@ -2053,7 +2053,7 @@ fn draw_settings_panel(
         rgb=ui.dim_text,
       )
     } else {
-      // 水印（`T466`）：入口行，行尾只写开关与角度，细节点进去调。
+      // 水印（`T478`）：入口行，行尾只写开关与角度，细节点进去调。
       let shown = if !st.wm.enabled {
         "关 ›"
       } else {
@@ -5914,7 +5914,7 @@ fn main raise {
           face.repaint()
           return
         }
-        // 水印页（`T466`）：同级模态。点行调档/进输入，点页外关闭。
+        // 水印页（`T478`）：同级模态。点行调档/进输入，点页外关闭。
         if shot.wm_open {
           match watermark_hit(lw, lh, p.x, p.y) {
             Some(row) => {
@@ -5965,7 +5965,7 @@ fn main raise {
                 shot.key_msg = ""
                 shot.status = "快捷键：点一行改键（Esc 关闭）"
               } else if row == 6 {
-                // 第 7 行是水印入口（`T466`）：关设置、开水印页。
+                // 第 7 行是水印入口（`T478`）：关设置、开水印页。
                 shot.settings_open = false
                 shot.wm_open = true
                 shot.wm_typing = false
@@ -6598,7 +6598,7 @@ fn main raise {
           face.repaint()
           return
         }
-        // 水印文字输入（`T466`）：ASCII 单字符进正文，Backspace 删一个，
+        // 水印文字输入（`T478`）：ASCII 单字符进正文，Backspace 删一个，
         // Enter/Esc 结束并写盘。中文需要 IME，不在这一期（见 TODO 边界）。
         if shot.wm_typing {
           if k == "Escape" || k == "Enter" || k == "Return" {

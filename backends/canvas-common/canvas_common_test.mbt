@@ -267,6 +267,23 @@ test "重放：StrokeArc 落到画笔的 stroke_arc（T109）" {
 }
 
 ///|
+/// 重放层：`Rotate` 落到画笔的 `rotate`（`T478`，水印的旋转坐标系）。
+///
+/// 与 `StrokeArc` 那条同一条理由：`replay` 是唯一一处对 `DrawCmd` 做穷尽匹配
+/// 的地方，漏一条臂不会编译错，只会让旋转在两条后端上同时静默消失。
+test "重放：Rotate 落到画笔的 rotate（T478）" {
+  let p = @canvas-common.RecordCanvas()
+  let dl = @moonui.DrawList()
+  // 水印的调用序列：save → translate → rotate → 画 → restore。
+  dl.save()
+  dl.translate(10.0, 20.0)
+  dl.rotate(30.0)
+  dl.restore()
+  @canvas-common.replay(p, dl)
+  assert_eq(p.lines(), ["save", "translate 10 20", "rotate 30", "restore"])
+}
+
+///|
 /// 重放层：`FillPolygon` 落到画笔的 `fill_polygon`（`T109` 第二刀）。
 ///
 /// 与 `StrokeArc` 那条同一条理由：`replay` 是唯一一处对 `DrawCmd` 做穷尽匹配

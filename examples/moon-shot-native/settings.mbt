@@ -94,7 +94,7 @@ pub(all) struct Settings {
   /// 快捷键覆盖项（`T465`）：`(动作 id, chord)`，只存与默认表的差异。
   /// 空 = 全用默认键位（老存档天然兼容）。
   mut keys : Array[(String, String)]
-  /// 水印参数（`T466`）：开关/正文/角度/字号/间距。
+  /// 水印参数（`T478`）：开关/正文/角度/字号/间距。
   mut wm : Watermark
 }
 
@@ -178,7 +178,7 @@ pub fn Settings::parse(text : String, base : Settings) -> Settings {
           out.rec_format = val
         }
       } else if key == "watermark" {
-        // 开关（`T466`）：on/off、1/0 都认；写别的当没写。
+        // 开关（`T478`）：on/off、1/0 都认；写别的当没写。
         if val == "on" || val == "1" || val == "true" {
           out.wm.enabled = true
         } else if val == "off" || val == "0" || val == "false" {

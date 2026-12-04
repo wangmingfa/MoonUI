@@ -582,7 +582,7 @@ fn maxi(a : Int32, b : Int32) -> Int32 {
 }
 
 ///|
-/// 水印烧入（`T466`）：与预览同一份 `watermark_centers`，坐标是**输出画布**
+/// 水印烧入（`T478`）：与预览同一份 `watermark_centers`，坐标是**输出画布**
 /// 逻辑原点，字号/间距按 `scale` 换成物理像素。旋转走画布 `canvas_rotate`
 /// （save/translate/rotate/draw/restore），三端同一套语义。
 fn draw_watermark_baked(
@@ -634,7 +634,7 @@ fn bake_into(
   // 底图：整张图正立贴在画布上、左上角偏移 (-x,-y)，越界的部分由画布自己
   // 裁掉——这样就不需要"先裁再贴"两步，也就少一处能算错的地方。
   @native-common.canvas_draw_image_upright(c, png, -x, -y, iw, ih)
-  // 水印（`T466`）：底图之上、标注之下。这一段必须与水印烧入路径共用
+  // 水印（`T478`）：底图之上、标注之下。这一段必须与水印烧入路径共用
   // `watermark_centers` 与同一套旋转——预览与保存才不会是两张图。
   match watermark {
     Some(wm) =>

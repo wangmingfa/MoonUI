@@ -136,7 +136,7 @@ test "T442 settings: 轮换取模/翻主题/目录行不轮换" {
   }
   // 目录行不轮换。
   assert_eq(settings_cycle(base, 0, 8, 4), None)
-  // 快捷键行（`T465`）与水印行（`T466`）都是入口，不在轮换里。
+  // 快捷键行（`T465`）与水印行（`T478`）都是入口，不在轮换里。
   assert_eq(settings_cycle(base, 5, 8, 4), None)
   assert_eq(settings_cycle(base, 6, 8, 4), None)
   assert_eq(settings_cycle(base, 9, 8, 4), None)
@@ -167,7 +167,7 @@ test "T465 settings: key.* 覆盖项解析与写回" {
 }
 
 ///|
-test "T466 settings: 水印字段解析与写回" {
+test "T478 settings: 水印字段解析与写回" {
   let s = Settings::parse(
     "watermark=on\nwatermark_text=internal\nwatermark_angle=45\nwatermark_size=32\nwatermark_gap=280\n",
     Settings::default(),

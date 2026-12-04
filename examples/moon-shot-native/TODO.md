@@ -47,8 +47,10 @@ X11 明确不做，诚实缺席）。
 点 × 关闭，零新 ABI）、
 `T462`（贴图编辑：贴图窗加 94pt 工具栏 + 22pt 状态行，16 个工具 + 撤销/重做/
 换色/换粗细/切分/拼合/复制/保存/关闭；「移动」下点已有标注可选中/拖动/删除，
-点空白拖窗，零新 ABI）。
-后续条目取新号（下一条 `T478`；`T466` 不进 Dock/任务栏、`T467` 放大镜跟随延迟、
+点空白拖窗，零新 ABI）、
+`T478`（水印旋转：三端补 `rotate` 原语（1 条新 ABI），设置页第 7 行进水印页，
+平铺旋转文字画在底图之上、标注之下，预览与烧入共用同一份布局）。
+后续条目取新号（下一条 `T479`；`T466` 不进 Dock/任务栏、`T467` 放大镜跟随延迟、
 `T469` 主设置页 + 托盘常驻、`T470` 两窗改造、`T471` 悬停框选自有窗、`T472` 选区
 过渡动画、`T473` 过渡卡顿的帧内光栅、`T474` 悬停换框闪、`T475` `T474` 判据过紧
 废掉自动框选，已在主清单「真后端：Demo 覆盖」节收账，别复用这九个号）。
@@ -1186,6 +1188,32 @@ X11 明确不做，诚实缺席）。
   **取证**：`MOON_SHOT_DEMO_KEYMAP="rect=q;arrow=q;bogus=x"` 启动打印
   `KEYMAP actions=30 overrides=3 ignored=1 conflicts=[q:rect/arrow]`；真按键
   捕获仍要辅助功能授权，本机注入不了按键。`moon test` 200/200。
+
+- [x] **水印：平铺旋转文字**（`T478`，2026-12-04）
+  先补框架原语再谈功能：`DrawCmd::Rotate` / `Painter::rotate` / ABI
+  `moonui_canvas_rotate(deg_permille)`，三端统一「绕当前原点、顺时针为正、
+  受 save/restore 管」。mac 的 Metal 半没有 CTM，改成自存 2×3 仿射矩阵
+  （`a,b,c,d,e,f`），所有顶点统一走 `moonui_mtl_xform`；CG 半走
+  `CGContextRotateCTM` 并退出 fast path。Windows 走
+  `GdipRotateWorldTransform(APPEND)`，Linux 走 `cairo_rotate`。
+  `watermark.mbt`：`Watermark { enabled, text, angle, size, gap }`，档位
+  0/30/45/60°、18/24/32/48pt、140/200/280pt；`watermark_centers` 以输出图
+  左上角为原点铺网格、奇数行错开半格、四边各多铺一格覆盖旋转字角。
+  **预览 = 烧入**：两边共用 `watermark_centers`，同样
+  save→translate(cx,cy)→rotate→在原点居中画→restore；有选区时预览裁进选区，
+  烧入画布本来就是选区，坐标按 `scale` 换成物理像素。
+  设置面板加第 7 行「水印」，页内 5 行（开关/角度/字号/间距/文字），
+  文字行进入 ASCII 键盘输入（Enter/Esc 结束并写盘）；设置文件新增
+  `watermark` / `watermark_text` / `watermark_angle` / `watermark_size` /
+  `watermark_gap` 五行。
+  **判据**：`watermark_wbtest.mbt` 6 条（默认值/档位轮换/平铺覆盖与错行/
+  间距下限/面板布局与命中/窄窗最小卡宽）+ `settings_wbtest` 的解析写回与往返
+  （水印字段、7 行布局、入口行不轮换）。`moon test --target native
+  examples/moon-shot-native` 208/208；`mock-gtk-check.sh` 688 项、
+  `canvas-pixel-check.sh` 82 条、`abi-symbols.sh` 三份 294 个声明全有定义。
+  **边界**：①文字命令没有 alpha 通道，水印用固定浅灰 `0x9AA6B2`，不做透明度；
+  ②字体不可选（跟随文字默认字体）；③颜色不可调；④文字输入只收 ASCII，
+  中文要 IME，不在本期；⑤没选区时保存改走烧入路径（否则水印只出现在预览）。
 
 ## 阶段 4：进阶（上游有、本轮不做）
 
