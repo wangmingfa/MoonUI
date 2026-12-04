@@ -1054,41 +1054,84 @@ static PangoLayout *moonui_gtk_layout(const char *utf8, int len,
   return l;
 }
 
-/* T481：按字体档位建 layout。0 默认；1 无衬线 / 2 衬线 / 3 等宽。字体名交给
- * fontconfig 匹配，缺字族会自然回退到本机近似族（截图水印是装饰，不因此
- * 整段消失）。 */
+/* T481/T484：按字体档位/自定义族名建 layout。0 默认；1 无衬线 / 2 衬线 /
+ * 3 等宽；name/len 非空时优先用任意已装族名（UTF-8）。名字交给 fontconfig
+ * 匹配，缺字族会自然回退到本机近似族（截图水印是装饰，不因此整段消失）。 */
 static PangoLayout *moonui_gtk_layout_family(const char *utf8, int len,
                                              int font_permille, int weight,
-                                             int family) {
+                                             int family, const char *name,
+                                             int name_len) {
   PangoLayout *l = moonui_gtk_layout(utf8, len, font_permille, weight);
   const PangoFontDescription *d;
   PangoFontDescription *copy;
-  const char *name = NULL;
-  if (l == NULL || family <= 0) {
+  char *want = NULL;
+  const char *preset = NULL;
+  if (l == NULL) {
     return l;
   }
-  if (family == 1) {
-    name = "DejaVu Sans";
+  if (name != NULL && name_len > 0) {
+    want = g_strndup(name, (gsize)name_len);
+  } else if (family == 1) {
+    preset = "DejaVu Sans";
   } else if (family == 2) {
-    name = "DejaVu Serif";
+    preset = "DejaVu Serif";
   } else if (family == 3) {
-    name = "DejaVu Sans Mono";
+    preset = "DejaVu Sans Mono";
   }
-  if (name == NULL) {
+  if (want == NULL && preset == NULL) {
     return l;
   }
   d = pango_layout_get_font_description(l);
   if (d == NULL) {
+    g_free(want);
     return l;
   }
   copy = pango_font_description_copy(d);
   if (copy == NULL) {
+    g_free(want);
     return l;
   }
-  pango_font_description_set_family(copy, name);
+  pango_font_description_set_family(copy, want != NULL ? want : preset);
   pango_layout_set_font_description(l, copy);
   pango_font_description_free(copy);
+  g_free(want);
   return l;
+}
+
+/* T484：枚举已装字族（Pango 列表，fontconfig 序）。UTF-8 + '\n'。 */
+moonbit_bytes_t moonui_native_font_families(void) {
+  PangoFontMap *fm = pango_cairo_font_map_get_default();
+  PangoFontFamily **fams = NULL;
+  GString *acc;
+  moonbit_bytes_t out;
+  int n = 0;
+  int i;
+  if (fm == NULL) {
+    return moonbit_make_bytes(0, 0);
+  }
+  pango_font_map_list_families(fm, &fams, &n);
+  if (fams == NULL || n <= 0) {
+    g_free(fams);
+    return moonbit_make_bytes(0, 0);
+  }
+  acc = g_string_new(NULL);
+  for (i = 0; i < n; i++) {
+    const char *name = pango_font_family_get_name(fams[i]);
+    if (name == NULL) {
+      continue;
+    }
+    g_string_append(acc, name);
+    g_string_append_c(acc, '\n');
+  }
+  g_free(fams);
+  if (acc->len == 0) {
+    g_string_free(acc, TRUE);
+    return moonbit_make_bytes(0, 0);
+  }
+  out = moonbit_make_bytes((int32_t)acc->len, 0);
+  memcpy(out, acc->str, acc->len);
+  g_string_free(acc, TRUE);
+  return out;
 }
 
 /* T414：带字距（letter-spacing）的 layout。kern_permille 是每字推进补偿
@@ -1156,11 +1199,13 @@ int moonui_canvas_draw_text(moonui_ptr canvas, const char *utf8, int len, int x,
   return 0;
 }
 
-/* T480/T481：带透明度与字体档位的文本。cairo 的 source 用 rgba，alpha 直接
- * 进颜色；family 选字族。 */
+/* T480/T481/T484：带透明度、字体档位与自定义字族的文本。cairo 的 source
+ * 用 rgba，alpha 直接进颜色；family/name 选字族。 */
 int moonui_canvas_draw_text_alpha(moonui_ptr canvas, const char *utf8, int len,
                                   int x, int y, int font_permille, int weight,
-                                  int64_t rgb, int alpha, int family) {
+                                  int64_t rgb, int alpha, int family,
+                                  const char *family_name,
+                                  int family_name_len) {
   MoonuiCanvasGtk *c = moonui_canvas_gtk_of(canvas);
   PangoLayout *l;
   if (c == NULL || c->cr == NULL || utf8 == NULL || len <= 0) {
@@ -1172,7 +1217,8 @@ int moonui_canvas_draw_text_alpha(moonui_ptr canvas, const char *utf8, int len,
   if (alpha > 255) {
     alpha = 255;
   }
-  l = moonui_gtk_layout_family(utf8, len, font_permille, weight, family);
+  l = moonui_gtk_layout_family(utf8, len, font_permille, weight, family,
+                               family_name, family_name_len);
   if (l == NULL) {
     return -1;
   }

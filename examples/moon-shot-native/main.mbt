@@ -175,6 +175,12 @@ struct Shot {
   mut wm_open : Bool
   /// 水印文字输入中（ASCII）：面板里点"文字"行进入，Enter/Esc 结束。
   mut wm_typing : Bool
+  /// 字体选择页是否打开（`T484`，从水印页"字体"行进）。
+  mut fonts_open : Bool
+  /// 字体选择页的页码（0 起）。
+  mut font_page : Int32
+  /// 启动时枚举一次本机已装字族；空 = 本平台没给/枚举失败，仍可用预设。
+  font_list : Array[String]
 }
 
 ///|
@@ -1351,6 +1357,7 @@ fn paint(dl : @moonui.DrawList, env : @moonui.PaintEnv, st : Shot) -> Unit {
         rgb=wm_color(st.wm),
         alpha=st.wm.alpha,
         family=st.wm.font,
+        font_name=st.wm.font_name,
       )
       dl.restore()
     }
@@ -1510,6 +1517,10 @@ fn paint(dl : @moonui.DrawList, env : @moonui.PaintEnv, st : Shot) -> Unit {
   // 水印页（`T478`）：从设置面板第 7 行进，同级模态。
   if st.wm_open {
     draw_watermark_panel(dl, env, st)
+  }
+  // 字体选择页（`T484`）：从水印页"字体"行进，压在最上面。
+  if st.fonts_open {
+    draw_font_panel(dl, env, st)
   }
   // 历史面板（`T457`）：与设置面板同一层，两者不会同时开（键位各自切换时
   // 先关对方）。
@@ -1782,7 +1793,17 @@ fn draw_watermark_panel(
     "\{wm_alpha_percent(st.wm.alpha)}%",
     "\{st.wm.angle}°",
     "\{st.wm.size} pt",
-    wm_font_names()[font_idx],
+    if st.wm.font_name.length() > 0 {
+      // 任意已装字族（`T484`）：太长时只显示尾部（与上面的 ASCII 输入同一口径）。
+      let n = st.wm.font_name
+      if n.length() > 16 {
+        "…" + n[n.length() - 16:].to_owned()
+      } else {
+        n
+      }
+    } else {
+      wm_font_names()[font_idx]
+    },
     "\{st.wm.gap} pt",
     if st.wm_typing {
       // ASCII 输入：末尾画一条竖线当光标。文字过长时只显示尾部（输入时
@@ -1854,6 +1875,140 @@ fn draw_watermark_panel(
     "水印画在底图之上、标注之下；预览与保存同一份平铺"
   }
   dl.text(hint, minx, maxy + 22.0, size=11.0, rgb=ui.dim_text)
+}
+
+///|
+/// 字体选择页（`T484`）：上排 4 个预设，下面一页 8 个已装字族，页脚翻页。
+/// 选中项打勾；点预设清空自定义名，点字族写入任意已装族名。
+fn draw_font_panel(
+  dl : @moonui.DrawList,
+  env : @moonui.PaintEnv,
+  st : Shot,
+) -> Unit {
+  let w = env.size.width
+  let h = env.size.height
+  let ui = chrome(st.theme)
+  let lay = font_picker_layout(w, h)
+  let (cx, cy, cw, ch) = lay.card
+  let (_, fy0, _, _) = lay.families[0]
+  let rows = font_page_rows(st.font_list, st.font_page)
+  let pages = font_page_count(st.font_list.length())
+  let page = if st.font_page < 0 {
+    0
+  } else if st.font_page >= pages {
+    pages - 1
+  } else {
+    st.font_page
+  }
+  dl.fill_rect(0.0, 0.0, w, h, rgb=0x000000, alpha=130)
+  dl.fill_rect(cx, cy, cw, ch, radius=12.0, rgb=ui.panel_bg, alpha=250)
+  dl.stroke_rect(cx, cy, cw, ch, radius=12.0, width=1.0, rgb=ui.accent)
+  dl.text(
+    "字体 · 选一个已装字族（Esc / 点面板外关闭）",
+    cx + 18.0,
+    cy + 12.0,
+    size=13.0,
+    bold=true,
+    rgb=ui.bar_text,
+  )
+  // 4 个预设：当前没用自定义名时高亮。
+  let mut i = 0
+  while i < lay.presets.length() {
+    let (rx, ry, rw, rh) = lay.presets[i]
+    let picked = st.wm.font_name.length() == 0 && st.wm.font == i
+    if picked {
+      dl.fill_rect(rx, ry, rw, rh, radius=5.0, rgb=ui.accent, alpha=60)
+    }
+    dl.text(
+      wm_font_names()[i],
+      rx + 8.0,
+      ry + rh / 2.0 - 7.0,
+      size=12.0,
+      bold=picked,
+      rgb=if picked { ui.ok_text } else { ui.bar_text },
+    )
+    i = i + 1
+  }
+  dl.text("已装字体", cx + 18.0, fy0 - 19.0, size=11.0, rgb=ui.dim_text)
+  // 字族行可能超出卡片：裁一条带，长名字在卡边被切掉而不是压出面板。
+  let rows_top = fy0 - 2.0
+  let rows_h = 8.0 * 26.0 + 4.0
+  dl.save()
+  dl.clip_rect(cx + 1.0, rows_top, cw - 2.0, rows_h)
+  if rows.length() == 0 {
+    dl.text(
+      "（未枚举到字体，仍可用上面的预设）",
+      cx + 26.0,
+      fy0 + 8.0,
+      size=12.0,
+      rgb=ui.dim_text,
+    )
+  } else {
+    i = 0
+    while i < rows.length() {
+      let (rx, ry, rw, rh) = lay.families[i]
+      let picked = st.wm.font_name == rows[i]
+      if picked {
+        dl.fill_rect(rx, ry, rw, rh, radius=5.0, rgb=ui.accent, alpha=60)
+      }
+      dl.text(
+        rows[i],
+        rx + 8.0,
+        ry + rh / 2.0 - 7.0,
+        size=12.0,
+        bold=picked,
+        rgb=if picked { ui.ok_text } else { ui.bar_text },
+      )
+      i = i + 1
+    }
+  }
+  dl.restore()
+  // 页脚：翻页按钮 + 页码。
+  let (px, py, pw, ph) = lay.prev
+  let (nx, ny, nw, nh) = lay.next
+  let can_prev = page > 0
+  let can_next = page + 1 < pages
+  dl.fill_rect(
+    px,
+    py,
+    pw,
+    ph,
+    radius=5.0,
+    rgb=ui.accent,
+    alpha=if can_prev { 60 } else { 20 },
+  )
+  dl.text(
+    "‹ 上一页",
+    px + 10.0,
+    py + ph / 2.0 - 6.0,
+    size=11.0,
+    rgb=if can_prev { ui.bar_text } else { ui.dim_text },
+  )
+  dl.fill_rect(
+    nx,
+    ny,
+    nw,
+    nh,
+    radius=5.0,
+    rgb=ui.accent,
+    alpha=if can_next { 60 } else { 20 },
+  )
+  dl.text(
+    "下一页 ›",
+    nx + 10.0,
+    ny + nh / 2.0 - 6.0,
+    size=11.0,
+    rgb=if can_next { ui.bar_text } else { ui.dim_text },
+  )
+  let label = "第 \{page + 1} / \{pages} 页"
+  let (tw, _) = env.measure_text(label, 11.0, false)
+  dl.text(
+    label,
+    cx + cw / 2.0 - tw / 2.0,
+    py + ph / 2.0 - 6.0,
+    size=11.0,
+    rgb=ui.dim_text,
+  )
 }
 
 ///|
@@ -3037,6 +3192,9 @@ fn main raise {
     wm: settings.wm,
     wm_open: false,
     wm_typing: false,
+    fonts_open: false,
+    font_page: 0,
+    font_list: @native-common.font_families(),
   }
   // 底图：原生 Image 控件（平台解码/方向，Retina 由控件自己处理）。
   let bg = @moonui.Widget::image(b)
@@ -5953,6 +6111,48 @@ fn main raise {
           face.repaint()
           return
         }
+        // 字体选择页（`T484`）：压在其它面板之上，点页外回水印页。
+        if shot.fonts_open {
+          let lay = font_picker_layout(lw, lh)
+          let rows = font_page_rows(shot.font_list, shot.font_page)
+          match font_picker_hit(lay, p.x, p.y, rows.length()) {
+            Preset(i) => {
+              shot.wm.font = i
+              shot.wm.font_name = ""
+              shot.fonts_open = false
+              shot.status = "水印字体：\{wm_font_names()[i]}"
+              settings.wm = shot.wm
+              persist_settings(settings)
+            }
+            Family(i) => {
+              let idx = shot.font_page * 8 + i
+              if idx >= 0 && idx < shot.font_list.length() {
+                shot.wm.font_name = shot.font_list[idx]
+                shot.fonts_open = false
+                shot.status = "水印字体：\{shot.wm.font_name}"
+                settings.wm = shot.wm
+                persist_settings(settings)
+              }
+            }
+            Prev =>
+              if shot.font_page > 0 {
+                shot.font_page = shot.font_page - 1
+                shot.status = ""
+              }
+            Next =>
+              if shot.font_page + 1 < font_page_count(shot.font_list.length()) {
+                shot.font_page = shot.font_page + 1
+                shot.status = ""
+              }
+            None => {
+              shot.fonts_open = false
+              shot.status = "水印：点一行调整（Esc 关闭）"
+            }
+          }
+          shot.saved = false
+          face.repaint()
+          return
+        }
         // 水印页（`T478`）：同级模态。点行调档/进输入，点页外关闭。
         if shot.wm_open {
           match watermark_hit(lw, lh, p.x, p.y) {
@@ -5980,8 +6180,10 @@ fn main raise {
                 shot.wm.size = wm_next(shot.wm.size, wm_sizes())
                 shot.status = "水印字号：\{shot.wm.size} pt"
               } else if row == 5 {
-                shot.wm.font = wm_next_index(shot.wm.font, wm_fonts().length())
-                shot.status = "水印字体：\{wm_font_names()[shot.wm.font]}"
+                // 第 6 行是字体入口（`T484`）：开字体选择页；预设与已装字族都在里面。
+                shot.fonts_open = true
+                shot.font_page = 0
+                shot.status = "字体：点一个预设或已装字族（Esc 关闭）"
               } else if row == 6 {
                 shot.wm.gap = wm_next(shot.wm.gap, wm_gaps())
                 shot.status = "水印间距：\{shot.wm.gap} pt"
@@ -6645,6 +6847,15 @@ fn main raise {
                 shot.key_msg = ""
                 shot.status = ""
               }
+          }
+          face.repaint()
+          return
+        }
+        // 字体选择页（`T484`）：Esc 回水印页，其余键不穿透。
+        if shot.fonts_open {
+          if k == "Escape" {
+            shot.fonts_open = false
+            shot.status = "水印：点一行调整（Esc 关闭）"
           }
           face.repaint()
           return

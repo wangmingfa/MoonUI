@@ -3992,7 +3992,9 @@ int moonui_canvas_draw_text(moonui_ptr canvas, const char *utf8, int len,
                             int64_t rgb) { return 0; }
 int moonui_canvas_draw_text_alpha(moonui_ptr canvas, const char *utf8, int len,
                                   int x, int y, int font_permille, int weight,
-                                  int64_t rgb, int alpha, int family) { return 0; }
+                                  int64_t rgb, int alpha, int family,
+                                  const char *family_name, int family_name_len) { return 0; }
+moonbit_bytes_t moonui_native_font_families(void) { return 0; }
 int64_t moonui_canvas_measure_text_kern(const char *utf8, int len,
                                         int font_permille, int weight,
                                         int kern_permille) { return 0; }

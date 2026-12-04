@@ -112,6 +112,14 @@ pub fn fit_rect(Int32, Int32, Double, Double) -> (Double, Double, Double, Double
 
 pub fn fit_scale(Int32, Double) -> Double
 
+pub fn font_page_count(Int32) -> Int32
+
+pub fn font_page_rows(Array[String], Int32) -> Array[String]
+
+pub fn font_picker_hit(FontPickerLayout, Double, Double, Int32) -> FontHit
+
+pub fn font_picker_layout(Double, Double) -> FontPickerLayout
+
 pub fn gif_encode(Int32, Int32, Array[Bytes], Int32) -> Bytes
 
 pub fn gif_frame_count(Bytes) -> Int32
@@ -451,6 +459,23 @@ pub(all) struct Chrome {
 
 type Drag
 
+#derive(Eq, @debug.Debug)
+pub(all) enum FontHit {
+  None
+  Preset(Int32)
+  Family(Int32)
+  Prev
+  Next
+}
+
+pub(all) struct FontPickerLayout {
+  card : (Double, Double, Double, Double)
+  presets : Array[(Double, Double, Double, Double)]
+  families : Array[(Double, Double, Double, Double)]
+  prev : (Double, Double, Double, Double)
+  next : (Double, Double, Double, Double)
+}
+
 #derive(Eq)
 pub enum Handle {
   NW
@@ -759,6 +784,7 @@ pub(all) struct Watermark {
   mut color : Int32
   mut alpha : Int32
   mut font : Int32
+  mut font_name : String
   mut angle : Int32
   mut size : Int32
   mut gap : Int32

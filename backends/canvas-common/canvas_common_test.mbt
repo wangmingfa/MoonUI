@@ -284,13 +284,25 @@ test "重放：Rotate 落到画笔的 rotate（T478）" {
 }
 
 ///|
-/// 重放层：`TextAlpha` 落到画笔的 `text_alpha`（`T480`/`T481`，半透明 + 字体）。
+/// 重放层：`TextAlpha` 落到画笔的 `text_alpha`（`T480`/`T481`/`T484`，
+/// 半透明 + 字体档位 + 任意字族名）。
 test "重放：TextAlpha 落到画笔的 text_alpha（T480）" {
   let p = @canvas-common.RecordCanvas()
   let dl = @moonui.DrawList()
-  dl.text_alpha("wm", 10.0, 20.0, size=24.0, rgb=0x9AA6B2, alpha=96, family=2)
+  dl.text_alpha(
+    "wm",
+    10.0,
+    20.0,
+    size=24.0,
+    rgb=0x9AA6B2,
+    alpha=96,
+    family=2,
+    font_name="Inter",
+  )
   @canvas-common.replay(p, dl)
-  assert_eq(p.lines(), ["text_alpha \"wm\" 10 20 s24 regular #9aa6b2 a96 f2"])
+  assert_eq(p.lines(), [
+    "text_alpha \"wm\" 10 20 s24 regular #9aa6b2 a96 f2 n\"Inter\"",
+  ])
 }
 
 ///|

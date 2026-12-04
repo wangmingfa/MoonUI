@@ -21,6 +21,8 @@ pub(all) struct Watermark {
   mut alpha : Int32
   /// 字体档位（`T481`）：0 默认 / 1 无衬线 / 2 衬线 / 3 等宽。
   mut font : Int32
+  /// 任意已装字族名（`T484`）；空串 = 用上面的档位。
+  mut font_name : String
   /// 角度（度，顺时针为正）。
   mut angle : Int32
   /// 字号（逻辑点）。
@@ -37,6 +39,7 @@ pub fn Watermark::default() -> Watermark {
     color: 0,
     alpha: 96,
     font: 0,
+    font_name: "",
     angle: 30,
     size: 24,
     gap: 200,

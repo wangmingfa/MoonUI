@@ -29,7 +29,7 @@ pub fn canvas_draw_image_upright(Canvas, Bytes, Int32, Int32, Int32, Int32) -> U
 
 pub fn canvas_draw_text(Canvas, String, Int32, Int32, Double, bold? : Bool, italic? : Bool, rgb~ : Int32) -> Unit raise @moonui.UiError
 
-pub fn canvas_draw_text_alpha(Canvas, String, Int32, Int32, Double, bold? : Bool, rgb~ : Int32, alpha~ : Int32, family? : Int32) -> Unit raise @moonui.UiError
+pub fn canvas_draw_text_alpha(Canvas, String, Int32, Int32, Double, bold? : Bool, rgb~ : Int32, alpha~ : Int32, family? : Int32, font_name? : String) -> Unit raise @moonui.UiError
 
 pub fn canvas_draw_text_kern(Canvas, String, Int32, Int32, Double, Double, bold? : Bool, rgb~ : Int32) -> Unit raise @moonui.UiError
 
@@ -102,6 +102,8 @@ pub fn display_at(Array[DisplayInfo], Int32, Int32) -> DisplayInfo?
 pub fn display_bounds(Array[DisplayInfo]) -> (Int32, Int32, Int32, Int32)?
 
 pub fn displays_uniform_scale(Array[DisplayInfo]) -> Bool
+
+pub fn font_families() -> Array[String]
 
 pub fn hit_window(Array[WindowInfo], Int32, Int32) -> WindowInfo?
 
@@ -644,7 +646,7 @@ pub fn CanvasPainter::shadow(Self, Double, Double, Double, Int32) -> Unit raise 
 pub fn CanvasPainter::stroke_arc(Self, Double, Double, Double, Double, Double, Double, Int32) -> Unit raise @moonui.UiError
 pub fn CanvasPainter::stroke_rect(Self, Double, Double, Double, Double, Double, Double, Int32) -> Unit raise @moonui.UiError
 pub fn CanvasPainter::text(Self, String, Double, Double, Double, Bool, Int32) -> Unit raise @moonui.UiError
-pub fn CanvasPainter::text_alpha(Self, String, Double, Double, Double, Bool, Int32, Int32, Int32) -> Unit raise @moonui.UiError
+pub fn CanvasPainter::text_alpha(Self, String, Double, Double, Double, Bool, Int32, Int32, Int32, String) -> Unit raise @moonui.UiError
 pub fn CanvasPainter::translate(Self, Double, Double) -> Unit raise @moonui.UiError
 pub impl @canvas-common.Painter for CanvasPainter
 

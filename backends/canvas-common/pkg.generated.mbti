@@ -186,7 +186,7 @@ pub(open) trait Painter {
   fn stroke_arc(Self, Double, Double, Double, Double, Double, Double, Int32) -> Unit raise @moonui.UiError
   fn fill_polygon(Self, Array[(Double, Double)], Int32, Int32) -> Unit raise @moonui.UiError
   fn text(Self, String, Double, Double, Double, Bool, Int32) -> Unit raise @moonui.UiError
-  fn text_alpha(Self, String, Double, Double, Double, Bool, Int32, Int32, Int32) -> Unit raise @moonui.UiError
+  fn text_alpha(Self, String, Double, Double, Double, Bool, Int32, Int32, Int32, String) -> Unit raise @moonui.UiError
   fn text_italic(Self, String, Double, Double, Double, Bool, Int32) -> Unit raise @moonui.UiError
   fn text_tabular(Self, String, Double, Double, Double, Bool, Int32) -> Unit raise @moonui.UiError
   fn text_kern(Self, String, Double, Double, Double, Bool, Int32, Double) -> Unit raise @moonui.UiError

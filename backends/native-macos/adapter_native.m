@@ -12786,7 +12786,9 @@ static int moonui_canvas_fill_polygon_metal(MoonuiCanvas *c, moonui_ptr points, 
 static int moonui_canvas_draw_text_metal(MoonuiCanvas *c, const char *utf8,
                                          int len, int x, int y,
                                          int font_permille, int weight,
-                                         int64_t rgb, int alpha, int family);
+                                         int64_t rgb, int alpha, int family,
+                                         const char *font_name,
+                                         int font_name_len);
 /* T190 P4：垂直线性渐变（stops 拆条带 + 逐顶点颜色）。 */
 static int moonui_canvas_fill_linear_metal(MoonuiCanvas *c, int x, int y, int w, int h,
                                            moonui_ptr stops, int n);
@@ -12854,22 +12856,37 @@ static NSFont *moonui_canvas_font(int font_permille, int weight) {
   return f;
 }
 
-/* T481：水印字体档位。0 默认（沿用应用族/系统字）；1 无衬线、2 衬线、3 等宽。
+/* T481/T484：水印字体。0 默认（沿用应用族/系统字）；1 无衬线、2 衬线、
+ * 3 等宽；`name`/`name_len` 非空时优先用任意已装字族名（UTF-8）。
  * 显式族取不到就回默认；粗/斜仍按 weight 位掩码加 trait。 */
 static NSFont *moonui_canvas_font_family(int font_permille, int weight,
-                                         int family) {
+                                         int family, const char *name,
+                                         int name_len) {
   CGFloat size = (CGFloat)font_permille / 1000.0;
   NSFont *f = nil;
-  const char *name = NULL;
-  if (family == 1) {
-    name = "Helvetica Neue";
-  } else if (family == 2) {
-    name = "Times New Roman";
-  } else if (family == 3) {
-    name = "Menlo";
+  const char *preset = NULL;
+  if (name != NULL && name_len > 0) {
+    NSString *s = [[NSString alloc]
+        initWithBytes:name
+               length:(NSUInteger)name_len
+             encoding:NSUTF8StringEncoding];
+    if (s != nil) {
+      f = [NSFont fontWithName:s size:size];
+      [s release];
+    }
   }
-  if (name != NULL) {
-    f = [NSFont fontWithName:[NSString stringWithUTF8String:name] size:size];
+  /* 名字取不到时仍走档位/默认，别让一段选错族名的水印整段消失。 */
+  if (f == nil) {
+    if (family == 1) {
+      preset = "Helvetica Neue";
+    } else if (family == 2) {
+      preset = "Times New Roman";
+    } else if (family == 3) {
+      preset = "Menlo";
+    }
+  }
+  if (f == nil && preset != NULL) {
+    f = [NSFont fontWithName:[NSString stringWithUTF8String:preset] size:size];
   }
   if (f == nil) {
     return moonui_canvas_font(font_permille, weight);
@@ -12889,6 +12906,32 @@ static NSFont *moonui_canvas_font_family(int font_permille, int weight,
     }
   }
   return f;
+}
+
+/* T484：枚举已装字族（AppKit 家族名）。UTF-8 + '\n' 分隔；空包 = 没有。
+ * 末尾多一个 '\n' 由 MoonBit 侧切行时丢掉。 */
+moonbit_bytes_t moonui_native_font_families(void) {
+  @autoreleasepool {
+    NSArray *fams = [[NSFontManager sharedFontManager] availableFontFamilies];
+    NSMutableData *buf = [NSMutableData data];
+    NSUInteger n = [fams count];
+    for (NSUInteger i = 0; i < n; i++) {
+      NSString *s = [fams objectAtIndex:i];
+      NSData *d = [s dataUsingEncoding:NSUTF8StringEncoding];
+      if (d == nil || [d length] == 0) {
+        continue;
+      }
+      [buf appendData:d];
+      [buf appendBytes:"\n" length:1];
+    }
+    NSUInteger size = [buf length];
+    if (size == 0) {
+      return moonbit_make_bytes(0, 0);
+    }
+    moonbit_bytes_t out = moonbit_make_bytes((int32_t)size, 0);
+    memcpy(out, [buf bytes], size);
+    return out;
+  }
 }
 
 /* 0xRRGGBB + alpha(0..255) → CGColorRef（调用方 release）。颜色必须用
@@ -14477,10 +14520,13 @@ int moonui_canvas_fill_polygon(moonui_ptr canvas, moonui_ptr points, int n,
  * `T480`/`T481`：alpha 0..255 进前景色，family 进字体档位；度量侧传
  * alpha=255、family=0（无颜色，值不用）。 */
 static NSDictionary *moonui_canvas_text_attrs(int font_permille, int weight,
-                                              int family, int64_t rgb,
+                                              int family, const char *font_name,
+                                              int font_name_len, int64_t rgb,
                                               int alpha, BOOL with_color,
                                               int kern_permille) {
-  NSFont *font = moonui_canvas_font_family(font_permille, weight, family);
+  NSFont *font =
+      moonui_canvas_font_family(font_permille, weight, family, font_name,
+                                font_name_len);
   NSMutableDictionary *attrs = [NSMutableDictionary dictionary];
   attrs[NSFontAttributeName] = font;
   if (with_color) {
@@ -14515,8 +14561,8 @@ int64_t moonui_canvas_measure_text(const char *utf8, int len,
     }
     as = [[NSAttributedString alloc] initWithString:s
                                          attributes:moonui_canvas_text_attrs(
-                                             font_permille, weight, 0, 0, 255,
-                                             NO, 0)];
+                                             font_permille, weight, 0, NULL, 0,
+                                             0, 255, NO, 0)];
     sz = [as size];
     return ((int64_t)(NSInteger)(sz.width + 0.5) << 32) |
            (int64_t)(NSInteger)(sz.height + 0.5);
@@ -14541,8 +14587,8 @@ int64_t moonui_canvas_measure_text_kern(const char *utf8, int len,
     }
     as = [[NSAttributedString alloc] initWithString:s
                                          attributes:moonui_canvas_text_attrs(
-                                             font_permille, weight, 0, 0, 255,
-                                             NO, kern_permille)];
+                                             font_permille, weight, 0, NULL, 0,
+                                             0, 255, NO, kern_permille)];
     sz = [as size];
     return ((int64_t)(NSInteger)(sz.width + 0.5) << 32) |
            (int64_t)(NSInteger)(sz.height + 0.5);
@@ -14565,7 +14611,7 @@ int moonui_canvas_draw_text(moonui_ptr canvas, const char *utf8, int len,
   /* T190 P3：Metal 后端走字形图集（c->ctx 在 Metal 路径恒 nil，先分发再守卫）。 */
   if (c->backend == MOONUI_RENDER_METAL) {
     return moonui_canvas_draw_text_metal(c, utf8, len, x, y, font_permille,
-                                         weight, rgb, 255, 0);
+                                         weight, rgb, 255, 0, NULL, 0);
   }
   if (c->ctx == nil) {
     return -1;
@@ -14578,8 +14624,8 @@ int moonui_canvas_draw_text(moonui_ptr canvas, const char *utf8, int len,
     }
     as = [[NSAttributedString alloc] initWithString:s
                                          attributes:moonui_canvas_text_attrs(
-                                             font_permille, weight, 0, rgb, 255,
-                                             YES, 0)];
+                                             font_permille, weight, 0, NULL, 0,
+                                             rgb, 255, YES, 0)];
     ns_ctx = [NSGraphicsContext graphicsContextWithCGContext:c->ctx flipped:YES];
     if (ns_ctx == nil) {
       return -1;
@@ -14593,11 +14639,13 @@ int moonui_canvas_draw_text(moonui_ptr canvas, const char *utf8, int len,
   return 0;
 }
 
-/* T480/T481：带透明度与字体档位的文本。CG 把 alpha 放进 NSColor、family
- * 选字；Metal 把 alpha 放进顶点色、family 选字。 */
+/* T480/T481/T484：带透明度、字体档位与自定义字族的文本。CG 把 alpha 放进
+ * NSColor、family/family_name 选字；Metal 把 alpha 放进顶点色、同样选字。 */
 int moonui_canvas_draw_text_alpha(moonui_ptr canvas, const char *utf8, int len,
                                   int x, int y, int font_permille, int weight,
-                                  int64_t rgb, int alpha, int family) {
+                                  int64_t rgb, int alpha, int family,
+                                  const char *family_name,
+                                  int family_name_len) {
   MoonuiCanvas *c = moonui_canvas_of(canvas);
   NSString *s;
   NSAttributedString *as;
@@ -14616,7 +14664,8 @@ int moonui_canvas_draw_text_alpha(moonui_ptr canvas, const char *utf8, int len,
   }
   if (c->backend == MOONUI_RENDER_METAL) {
     return moonui_canvas_draw_text_metal(c, utf8, len, x, y, font_permille,
-                                         weight, rgb, alpha, family);
+                                         weight, rgb, alpha, family, family_name,
+                                         family_name_len);
   }
   if (c->ctx == nil) {
     return -1;
@@ -14629,7 +14678,8 @@ int moonui_canvas_draw_text_alpha(moonui_ptr canvas, const char *utf8, int len,
     }
     as = [[NSAttributedString alloc] initWithString:s
                                          attributes:moonui_canvas_text_attrs(
-                                             font_permille, weight, family, rgb,
+                                             font_permille, weight, family,
+                                             family_name, family_name_len, rgb,
                                              alpha, YES, 0)];
     ns_ctx = [NSGraphicsContext graphicsContextWithCGContext:c->ctx flipped:YES];
     if (ns_ctx == nil) {
@@ -14659,7 +14709,7 @@ int moonui_canvas_draw_text_kern(moonui_ptr canvas, const char *utf8, int len,
   }
   if (c->backend == MOONUI_RENDER_METAL) {
     return moonui_canvas_draw_text_metal(c, utf8, len, x, y, font_permille,
-                                         weight, rgb, 255, 0);
+                                         weight, rgb, 255, 0, NULL, 0);
   }
   if (c->ctx == nil) {
     return -1;
@@ -14672,8 +14722,8 @@ int moonui_canvas_draw_text_kern(moonui_ptr canvas, const char *utf8, int len,
     }
     as = [[NSAttributedString alloc] initWithString:s
                                          attributes:moonui_canvas_text_attrs(
-                                             font_permille, weight, 0, rgb, 255,
-                                             YES, kern_permille)];
+                                             font_permille, weight, 0, NULL, 0,
+                                             rgb, 255, YES, kern_permille)];
     ns_ctx = [NSGraphicsContext graphicsContextWithCGContext:c->ctx flipped:YES];
     if (ns_ctx == nil) {
       return -1;
@@ -14729,7 +14779,7 @@ int moonui_canvas_draw_text_runs(moonui_ptr canvas, const char *runs_blob,
       int64_t m = moonui_canvas_measure_text(tp, text_len, font_permille, weight);
       if (m < 0) { continue; }
       moonui_canvas_draw_text_metal(c, tp, text_len, x + xoff, y, font_permille,
-                                    weight, rgb, 255, 0);
+                                    weight, rgb, 255, 0, NULL, 0);
       xoff += (int)(m >> 32);
     }
     return 0;
@@ -14766,7 +14816,7 @@ int moonui_canvas_draw_text_runs(moonui_ptr canvas, const char *runs_blob,
       off += 4;
       if (s == nil) { continue; }
       NSAttributedString *as = [[NSAttributedString alloc] initWithString:s
-        attributes:moonui_canvas_text_attrs(font_permille, weight, 0, rgb, 255, YES, kern)];
+        attributes:moonui_canvas_text_attrs(font_permille, weight, 0, NULL, 0, rgb, 255, YES, kern)];
       [line appendAttributedString:as];
     }
     NSGraphicsContext *ns_ctx = [NSGraphicsContext graphicsContextWithCGContext:c->ctx flipped:YES];
@@ -16243,7 +16293,9 @@ static int moonui_mtl_atlas_glyph(int font_permille, int weight, CTFontRef font,
 static int moonui_canvas_draw_text_metal(MoonuiCanvas *c, const char *utf8,
                                          int len, int x, int y,
                                          int font_permille, int weight,
-                                         int64_t rgb, int alpha, int family) {
+                                         int64_t rgb, int alpha, int family,
+                                         const char *font_name,
+                                         int font_name_len) {
   @autoreleasepool {
     NSString *s;
     NSAttributedString *as;
@@ -16281,7 +16333,8 @@ static int moonui_canvas_draw_text_metal(MoonuiCanvas *c, const char *utf8,
         initWithString:s
             attributes:@{
               NSFontAttributeName :
-                  moonui_canvas_font_family(font_permille, weight, family)
+                  moonui_canvas_font_family(font_permille, weight, family,
+                                            font_name, font_name_len)
             }];
     [s release];
     line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)as);

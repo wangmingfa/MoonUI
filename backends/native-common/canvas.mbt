@@ -212,11 +212,10 @@ extern "c" fn c_canvas_draw_text(
 ) -> Int32 = "moonui_canvas_draw_text"
 
 ///|
-/// 带透明度的文本绘制（`T480`/`T481`）：alpha 0..255（255 = 不透明），
-/// family 是字体档位（0 = 默认，见各端 `font_family` 映射）。三端 C 各自把
-/// alpha 交给平台的文字着色（Metal 顶点色 / CG NSColor / GDI+ ARGB / cairo
-/// rgba），family 交给平台选字。
-#borrow(text)
+/// 带透明度、字体档位与自定义字族的文本绘制（`T480`/`T481`/`T484`）：
+/// alpha 0..255，family 0..3 档位，family_name 任意已装族名（空串 = 用档位）。
+/// 名字取不到回档位、档位也取不到回默认。
+#borrow(text, family_name)
 extern "c" fn c_canvas_draw_text_alpha(
   c : Int64,
   text : Bytes,
@@ -228,6 +227,8 @@ extern "c" fn c_canvas_draw_text_alpha(
   rgb : Int64,
   alpha : Int32,
   family : Int32,
+  family_name : Bytes,
+  family_name_len : Int32,
 ) -> Int32 = "moonui_canvas_draw_text_alpha"
 
 ///|
@@ -746,8 +747,9 @@ pub fn canvas_draw_text(
 }
 
 ///|
-/// 带透明度与字体档位的文本绘制（`T480`/`T481`，物理像素，y 是顶边）：
-/// 与 `canvas_draw_text` 同一套度量，多 alpha（0..255）与 family。
+/// 带透明度与字体档位/自定义字族的文本绘制（`T480`/`T481`/`T484`，物理
+/// 像素，y 是顶边）：与 `canvas_draw_text` 同一套度量，多 alpha（0..255）、
+/// family（0..3）与 font_name（空串 = 用档位）。
 pub fn canvas_draw_text_alpha(
   c : Canvas,
   text : String,
@@ -758,8 +760,10 @@ pub fn canvas_draw_text_alpha(
   rgb~ : Int32,
   alpha~ : Int32,
   family~ : Int32 = 0,
+  font_name~ : String = "",
 ) -> Unit raise @moonui.UiError {
   let t = @utf8.encode(text)
+  let n = @utf8.encode(font_name)
   canvas_check(
     c_canvas_draw_text_alpha(
       c.ptr,
@@ -776,6 +780,8 @@ pub fn canvas_draw_text_alpha(
       rgb.to_int64(),
       alpha,
       family,
+      n,
+      n.length(),
     ),
     "画半透明字",
   )

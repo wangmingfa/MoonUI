@@ -58,7 +58,7 @@ X11 明确不做，诚实缺席）。
 三端映射到本机可用的族；设置文件写 `watermark_font`，零新 ABI）、
 `T482`（水印间距档位：平铺间距从 3 档扩到 6 档 100~480pt，零新 ABI）、
 `T483`（水印角度档位：从 4 档扩到 8 档，含 -45°/-30° 与 90°，零新 ABI）。
-后续条目取新号（下一条 `T484`；`T466` 不进 Dock/任务栏、`T467` 放大镜跟随延迟、
+后续条目取新号（下一条 `T485`；`T466` 不进 Dock/任务栏、`T467` 放大镜跟随延迟、
 `T469` 主设置页 + 托盘常驻、`T470` 两窗改造、`T471` 悬停框选自有窗、`T472` 选区
 过渡动画、`T473` 过渡卡顿的帧内光栅、`T474` 悬停换框闪、`T475` `T474` 判据过紧
 废掉自动框选，已在主清单「真后端：Demo 覆盖」节收账，别复用这九个号）。
@@ -1273,6 +1273,29 @@ X11 明确不做，诚实缺席）。
   零新 ABI。
   **判据**：`watermark_wbtest` 增加 8 档首尾、0→15、60→90、90→-45 与未知值
   落第一档；211/211。
+
+- [x] **水印任意已装字体**（`T484`，2026-12-04）
+  字体从固定 4 档扩到"本机任意已装字族"：
+  - 新 ABI `moonui_native_font_families()`（UTF-8、`\n` 分隔），mac
+    `NSFontManager.availableFontFamilies`、Windows `EnumFontFamiliesExW`
+    （跳过 `@` 开头的竖排别名并逐行去重）、Linux Pango
+    `pango_font_map_list_families`。
+  - `DrawCmd::TextAlpha` / `Painter::text_alpha` /
+    `moonui_canvas_draw_text_alpha` 再加 `family_name`（UTF-8，len=0 用档位）；
+    后端起名顺序是"名字 → 档位 → 默认"，名字取不到不会让整段水印消失。
+  - 水印页「字体」行不再轮换预设，而是打开模态字体选择页：4 个预设 +
+    每页 8 个已装字族 + 上一页/下一页；选预设清空 `font_name`，选字族写入
+    `font_name`。设置文件新增 `watermark_font_name=`（空 = 用档位）。
+  - 预览与烧入共用 `st.wm.font_name` / `wm.font_name`，两条路同字体。
+  **判据**：`font_picker_wbtest`（页数向上取整、末页切片、页码越界收口、
+  布局居中/行距、预设/可见字族/翻页/页外命中）；`settings_wbtest` 往返带
+  `watermark_font_name=Inter`；`watermark_wbtest` 默认 `font_name == ""`；
+  重放层 `TextAlpha` 期望串带 `n"Inter"`。`moon test --target native
+  examples/moon-shot-native` 215/215；`moon check --deny-warn` 零错；
+  `abi-symbols.sh` 296 个声明三端全有定义；GTK 真头零警告、mingw
+  `-fsyntax-only -Wall -Werror` rc=0。
+  **边界**：枚举失败/平台缺席时只剩 4 个预设；字体页一页固定 8 行，
+  已装字族很多时靠翻页；面板不搜索、不预览字形。
 
 ## 阶段 4：进阶（上游有、本轮不做）
 

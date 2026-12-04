@@ -153,7 +153,7 @@ test "T465 settings: key.* 覆盖项解析与写回" {
   assert_eq(s.keys[1], ("undo", "cmd+u"))
   let text = s.to_text()
   assert_eq(
-    text, "# moon-shot 设置（T442）：逐行 key=value\nsave_dir=\ncolor=1\nwidth=1\ntheme=dark\nrec_format=mp4\nwatermark=off\nwatermark_text=moon-shot\nwatermark_color=0\nwatermark_alpha=96\nwatermark_font=0\nwatermark_angle=30\nwatermark_size=24\nwatermark_gap=200\nkey.rect=q\nkey.undo=cmd+u\nkey.bogus=x\n",
+    text, "# moon-shot 设置（T442）：逐行 key=value\nsave_dir=\ncolor=1\nwidth=1\ntheme=dark\nrec_format=mp4\nwatermark=off\nwatermark_text=moon-shot\nwatermark_color=0\nwatermark_alpha=96\nwatermark_font=0\nwatermark_font_name=\nwatermark_angle=30\nwatermark_size=24\nwatermark_gap=200\nkey.rect=q\nkey.undo=cmd+u\nkey.bogus=x\n",
   )
   // 往返：覆盖项原样回来。
   let b = Settings::parse(text, Settings::default())
@@ -162,14 +162,14 @@ test "T465 settings: key.* 覆盖项解析与写回" {
   // 空设置不写 key 行。
   assert_eq(
     Settings::default().to_text(),
-    "# moon-shot 设置（T442）：逐行 key=value\nsave_dir=\ncolor=0\nwidth=1\ntheme=dark\nrec_format=mp4\nwatermark=off\nwatermark_text=moon-shot\nwatermark_color=0\nwatermark_alpha=96\nwatermark_font=0\nwatermark_angle=30\nwatermark_size=24\nwatermark_gap=200\n",
+    "# moon-shot 设置（T442）：逐行 key=value\nsave_dir=\ncolor=0\nwidth=1\ntheme=dark\nrec_format=mp4\nwatermark=off\nwatermark_text=moon-shot\nwatermark_color=0\nwatermark_alpha=96\nwatermark_font=0\nwatermark_font_name=\nwatermark_angle=30\nwatermark_size=24\nwatermark_gap=200\n",
   )
 }
 
 ///|
 test "T478 settings: 水印字段解析与写回" {
   let s = Settings::parse(
-    "watermark=on\nwatermark_text=internal\nwatermark_color=4\nwatermark_alpha=160\nwatermark_font=2\nwatermark_angle=45\nwatermark_size=32\nwatermark_gap=280\n",
+    "watermark=on\nwatermark_text=internal\nwatermark_color=4\nwatermark_alpha=160\nwatermark_font=2\nwatermark_font_name=Inter\nwatermark_angle=45\nwatermark_size=32\nwatermark_gap=280\n",
     Settings::default(),
   )
   assert_true(s.wm.enabled)
@@ -177,6 +177,7 @@ test "T478 settings: 水印字段解析与写回" {
   assert_eq(s.wm.color, 4)
   assert_eq(s.wm.alpha, 160)
   assert_eq(s.wm.font, 2)
+  assert_eq(s.wm.font_name, "Inter")
   assert_eq(s.wm.angle, 45)
   assert_eq(s.wm.size, 32)
   assert_eq(s.wm.gap, 280)
@@ -187,6 +188,7 @@ test "T478 settings: 水印字段解析与写回" {
   assert_eq(b.wm.color, 4)
   assert_eq(b.wm.alpha, 160)
   assert_eq(b.wm.font, 2)
+  assert_eq(b.wm.font_name, "Inter")
   assert_eq(b.wm.angle, 45)
   assert_eq(b.wm.size, 32)
   assert_eq(b.wm.gap, 280)

@@ -7,6 +7,7 @@ test "T478 watermark: 默认关、浅灰、档位有默认值" {
   assert_eq(wm.color, 0)
   assert_eq(wm.alpha, 96)
   assert_eq(wm.font, 0)
+  assert_eq(wm.font_name, "")
   assert_eq(wm.angle, 30)
   assert_eq(wm.size, 24)
   assert_eq(wm.gap, 200)

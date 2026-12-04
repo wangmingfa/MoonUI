@@ -400,7 +400,7 @@ pub(all) enum DrawCmd {
   BlurRegion(Double, Double, Double, Double, Double)
   Text(String, Double, Double, Double, Bool, Int32)
   TextItalic(String, Double, Double, Double, Bool, Int32)
-  TextAlpha(String, Double, Double, Double, Bool, Int32, Int32, Int32)
+  TextAlpha(String, Double, Double, Double, Bool, Int32, Int32, Int32, String)
   TextTabular(String, Double, Double, Double, Bool, Int32)
   TextKern(String, Double, Double, Double, Bool, Int32, Double)
   TextRuns(Array[(String, Int32, Bool, Double)], Double, Double, Double)
@@ -434,7 +434,7 @@ pub fn DrawList::shadow(Self, Double, Double, Double, Int32) -> Unit
 pub fn DrawList::stroke_arc(Self, Double, Double, Double, Double, Double, width? : Double, rgb~ : Int32) -> Unit
 pub fn DrawList::stroke_rect(Self, Double, Double, Double, Double, radius? : Double, width? : Double, rgb~ : Int32) -> Unit
 pub fn DrawList::text(Self, String, Double, Double, size~ : Double, bold? : Bool, italic? : Bool, rgb~ : Int32, tabular? : Bool) -> Unit
-pub fn DrawList::text_alpha(Self, String, Double, Double, size~ : Double, bold? : Bool, rgb~ : Int32, alpha~ : Int32, family? : Int32) -> Unit
+pub fn DrawList::text_alpha(Self, String, Double, Double, size~ : Double, bold? : Bool, rgb~ : Int32, alpha~ : Int32, family? : Int32, font_name? : String) -> Unit
 pub fn DrawList::text_kern(Self, String, Double, Double, size~ : Double, bold? : Bool, rgb~ : Int32, kern? : Double) -> Unit
 pub fn DrawList::text_runs(Self, Array[(String, Int32, Bool, Double)], Double, Double, size~ : Double) -> Unit
 pub fn DrawList::translate(Self, Double, Double) -> Unit

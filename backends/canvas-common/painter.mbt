@@ -90,10 +90,10 @@ pub(open) trait Painter {
     bold : Bool,
     rgb : Int32,
   ) -> Unit raise @moonui.UiError
-  /// 带透明度的文本（`T480`/`T481`）：与 `text` 同参，多一个 alpha（0..255）
-  /// 与 family（字体档位，0 = 默认）。alpha=255、family=0 的实现必须与 `text`
-  /// 逐像素一致；后端不认就按最接近的默认画（半透明/换字是排版选项，不该让
-  /// 一条文本整段消失）。
+  /// 带透明度的文本（`T480`/`T481`/`T484`）：与 `text` 同参，多一个 alpha
+  /// （0..255）、family（字体档位）、font_name（任意已装字族，空串 = 用档位）。
+  /// alpha=255、family=0、font_name="" 的实现必须与 `text` 逐像素一致；后端
+  /// 不认就按最接近的默认画（半透明/换字是排版选项，不该让一条文本整段消失）。
   fn text_alpha(
     self : Self,
     text : String,
@@ -104,6 +104,7 @@ pub(open) trait Painter {
     rgb : Int32,
     alpha : Int32,
     family : Int32,
+    font_name : String,
   ) -> Unit raise @moonui.UiError
   /// 斜体文本（`T463`）：与 `text` 同参，只是字形倾斜。后端不认就按 `text`
   /// 画（默认回退）——斜体是排版选项，不该让一条文本整段消失。
@@ -344,9 +345,10 @@ pub impl Painter for RecordCanvas with fn text_alpha(
   rgb,
   alpha,
   family,
+  font_name,
 ) -> Unit raise @moonui.UiError {
   let weight = if bold { "bold" } else { "regular" }
-  let line = "text_alpha \"\{text}\" \{fmt(x)} \{fmt(y)} s\{fmt(size)} \{weight} #\{hex(rgb)} a\{alpha} f\{family}"
+  let line = "text_alpha \"\{text}\" \{fmt(x)} \{fmt(y)} s\{fmt(size)} \{weight} #\{hex(rgb)} a\{alpha} f\{family} n\"\{font_name}\""
   self.log.push(line)
 }
 
@@ -510,8 +512,8 @@ pub fn[P : Painter] replay(
         p.blur_region(x, y, w, h, radius)
       @moonui.Text(text, x, y, size, bold, rgb) =>
         p.text(text, x, y, size, bold, rgb)
-      @moonui.TextAlpha(text, x, y, size, bold, rgb, alpha, family) =>
-        p.text_alpha(text, x, y, size, bold, rgb, alpha, family)
+      @moonui.TextAlpha(text, x, y, size, bold, rgb, alpha, family, font_name) =>
+        p.text_alpha(text, x, y, size, bold, rgb, alpha, family, font_name)
       @moonui.TextItalic(text, x, y, size, bold, rgb) =>
         p.text_italic(text, x, y, size, bold, rgb)
       @moonui.TextTabular(text, x, y, size, bold, rgb) =>

@@ -16236,6 +16236,116 @@ static GpFontFamily *moonui_canvas_try_family(const WCHAR *name) {
   return f;
 }
 
+/* T484：任意已装字族（UTF-8 名字）。名字与上次相同就复用同一只 GpFontFamily；
+ * 失败也记下"试过"，避免每帧平铺水印反复去建一只拿不到的族。 */
+static GpFontFamily *moonui_canvas_font_family_utf8(const char *name,
+                                                    int name_len) {
+  static WCHAR cached[LF_FACESIZE];
+  static GpFontFamily *family = 0;
+  static int have;
+  WCHAR want[LF_FACESIZE];
+  int n;
+  if (name == 0 || name_len <= 0) {
+    return 0;
+  }
+  n = MultiByteToWideChar(CP_UTF8, 0, name, name_len, want, LF_FACESIZE - 1);
+  if (n <= 0) {
+    return 0;
+  }
+  want[n] = L'\0';
+  if (have && wcscmp(cached, want) == 0) {
+    return family;
+  }
+  have = 1;
+  wcscpy(cached, want);
+  family = moonui_canvas_try_family(want);
+  return family;
+}
+
+/* T484：枚举已装字族。EnumFontFamiliesExW 按族回调、同一族多字重会来多次，
+ * 这里去重；跳过 '@' 开头的竖排别名。UTF-8 + '\n'。 */
+typedef struct {
+  char *buf;
+  size_t len;
+  size_t cap;
+} MoonuiFontList;
+
+static void moonui_font_list_add(MoonuiFontList *a, const char *name,
+                                 size_t n) {
+  size_t i = 0;
+  size_t need;
+  char *grown;
+  if (n == 0) {
+    return;
+  }
+  while (i < a->len) {
+    size_t at_n = 0;
+    while (i + at_n < a->len && a->buf[i + at_n] != '\n') {
+      at_n++;
+    }
+    if (at_n == n && memcmp(a->buf + i, name, n) == 0) {
+      return;
+    }
+    i += at_n + 1;
+  }
+  need = a->len + n + 1;
+  if (need > a->cap) {
+    size_t cap = a->cap == 0 ? 4096 : a->cap;
+    while (cap < need) {
+      cap *= 2;
+    }
+    grown = (char *)realloc(a->buf, cap);
+    if (grown == 0) {
+      return;
+    }
+    a->buf = grown;
+    a->cap = cap;
+  }
+  memcpy(a->buf + a->len, name, n);
+  a->len += n;
+  a->buf[a->len++] = '\n';
+}
+
+static int CALLBACK moonui_font_enum_cb(const LOGFONTW *lf,
+                                        const TEXTMETRICW *tm, DWORD type,
+                                        LPARAM lp) {
+  char utf8[LF_FACESIZE * 4];
+  int n;
+  (void)tm;
+  (void)type;
+  if (lf->lfFaceName[0] == L'@') {
+    return 1;
+  }
+  n = WideCharToMultiByte(CP_UTF8, 0, lf->lfFaceName, -1, utf8,
+                          (int)sizeof(utf8), 0, 0);
+  if (n > 1) {
+    moonui_font_list_add((MoonuiFontList *)lp, utf8, (size_t)(n - 1));
+  }
+  return 1;
+}
+
+moonbit_bytes_t moonui_native_font_families(void) {
+  MoonuiFontList acc = {0, 0, 0};
+  HDC dc = GetDC(0);
+  LOGFONTW lf;
+  moonbit_bytes_t out;
+  if (dc == 0) {
+    return moonbit_make_bytes(0, 0);
+  }
+  memset(&lf, 0, sizeof(lf));
+  lf.lfCharSet = DEFAULT_CHARSET;
+  EnumFontFamiliesExW(dc, &lf, moonui_font_enum_cb, (LPARAM)&acc, 0);
+  ReleaseDC(0, dc);
+  if (acc.len == 0) {
+    free(acc.buf);
+    return moonbit_make_bytes(0, 0);
+  }
+  out = moonbit_make_bytes((int32_t)acc.len, 0);
+  memcpy(out, acc.buf, acc.len);
+  free(acc.buf);
+  return out;
+}
+
 /* 自绘面的字族：**跟随系统 UI 字体**（`T313`），不再写死微软雅黑。
  *
  * 三端同一条口径：native 半边的控件用系统字体（Windows 是消息字体 / mac 是
@@ -16379,11 +16489,15 @@ static GpFontFamily *moonui_canvas_font_family_named(int family) {
 }
 
 static GpFont *moonui_canvas_font_of_family(int font_permille, int weight,
-                                            int family) {
-  GpFontFamily *fam = moonui_canvas_font_family_named(family);
+                                            int family, const char *name,
+                                            int name_len) {
+  GpFontFamily *fam = moonui_canvas_font_family_utf8(name, name_len);
   GpFont *font = 0;
   int style = ((weight & 2) ? MOONUI_GDIP_FONTSTYLE_BOLD : 0) |
               ((weight & 4) ? MOONUI_GDIP_FONTSTYLE_ITALIC : 0);
+  if (fam == 0) {
+    fam = moonui_canvas_font_family_named(family);
+  }
   if (fam == 0) {
     return 0;
   }
@@ -16993,11 +17107,13 @@ int moonui_canvas_draw_text(moonui_ptr canvas, const char *utf8, int len,
   return 0;
 }
 
-/* T480/T481：带透明度与字体档位的文本。GDI+ 的 brush 用 ARGB，alpha 直接
- * 进颜色；family 选字族。 */
+/* T480/T481/T484：带透明度、字体档位与自定义字族的文本。GDI+ 的 brush 用
+ * ARGB，alpha 直接进颜色；family/name 选字族。 */
 int moonui_canvas_draw_text_alpha(moonui_ptr canvas, const char *utf8, int len,
                                   int x, int y, int font_permille, int weight,
-                                  int64_t rgb, int alpha, int family) {
+                                  int64_t rgb, int alpha, int family,
+                                  const char *family_name,
+                                  int family_name_len) {
   MoonuiCanvas *c = moonui_canvas_of(canvas);
   GpFont *font;
   GpBrush *brush = 0;
@@ -17014,7 +17130,8 @@ int moonui_canvas_draw_text_alpha(moonui_ptr canvas, const char *utf8, int len,
   if (alpha > 255) {
     alpha = 255;
   }
-  font = moonui_canvas_font_of_family(font_permille, weight, family);
+  font = moonui_canvas_font_of_family(font_permille, weight, family,
+                                      family_name, family_name_len);
   w = moonui_native_utf16_of(utf8, len);
   if (font == 0 || w == 0) {
     if (font != 0) {

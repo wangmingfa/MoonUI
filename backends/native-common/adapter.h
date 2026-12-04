@@ -712,14 +712,20 @@ int64_t moonui_canvas_measure_text(const char *utf8, int len,
 int moonui_canvas_draw_text(moonui_ptr canvas, const char *utf8, int len,
                             int x, int y, int font_permille, int weight,
                             int64_t rgb);
-/* T480/T481：带透明度与字体档位的文本绘制。与 `draw_text` 同一套度量，尾参
- * alpha 0..255（255 与不带 alpha 的版本逐像素一致）、family 0..3 字体档位
- * （0 默认，1 无衬线，2 衬线，3 等宽；各端映射到本机可用的族，取不到回默认）。
- * alpha 交给平台的文字着色：Metal 顶点色 / CG 的 NSColor / GDI+ 的 ARGB /
- * cairo 的 rgba。 */
+/* T480/T481/T484：带透明度、字体档位与自定义字族的文本绘制。与 `draw_text`
+ * 同一套度量，尾参 alpha 0..255（255 与不带 alpha 的版本逐像素一致）、
+ * family 0..3 字体档位（0 默认，1 无衬线，2 衬线，3 等宽）、
+ * family_name/family_name_len 是任意已装字族名（UTF-8；len=0 表示用档位）。
+ * 名字取不到就回档位、档位也取不到回默认。alpha 交给平台的文字着色。 */
 int moonui_canvas_draw_text_alpha(moonui_ptr canvas, const char *utf8, int len,
                                   int x, int y, int font_permille, int weight,
-                                  int64_t rgb, int alpha, int family);
+                                  int64_t rgb, int alpha, int family,
+                                  const char *family_name, int family_name_len);
+
+/* T484：本机已装字族列表。UTF-8，`\n` 分隔；空 bytes = 枚举失败/本平台
+ * 缺席。顺序按平台给的原序（mac 字母序 / Windows 枚举序 / Linux Pango 序），
+ * 不在这里排序——UI 选择器自会分页展示。 */
+moonbit_bytes_t moonui_native_font_families(void);
 /* T415：带字距（letter-spacing）的文本。kern_permille 是每字推进补偿
  * （千分 px，负值收紧）；kern_permille=0 与不带 kern 的版本逐位一致。
  * 画布 ABI 加尾参，既有调用方不受影响。 */

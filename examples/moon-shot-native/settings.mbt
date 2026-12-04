@@ -141,6 +141,7 @@ pub fn Settings::parse(text : String, base : Settings) -> Settings {
       color: base.wm.color,
       alpha: base.wm.alpha,
       font: base.wm.font,
+      font_name: base.wm.font_name,
       angle: base.wm.angle,
       size: base.wm.size,
       gap: base.wm.gap,
@@ -198,6 +199,9 @@ pub fn Settings::parse(text : String, base : Settings) -> Settings {
       } else if key == "watermark_font" {
         // 字体档位 0..3（`T481`）：越界在绘制侧回默认，这里照存。
         out.wm.font = parse_i32(val, out.wm.font)
+      } else if key == "watermark_font_name" {
+        // 任意已装字族名（`T484`）；空 = 用档位。
+        out.wm.font_name = val
       } else if key == "watermark_angle" {
         out.wm.angle = parse_i32(val, out.wm.angle)
       } else if key == "watermark_size" {
@@ -239,6 +243,8 @@ pub fn Settings::to_text(self : Settings) -> String {
     self.wm.alpha.to_string() +
     "\nwatermark_font=" +
     self.wm.font.to_string() +
+    "\nwatermark_font_name=" +
+    self.wm.font_name +
     "\nwatermark_angle=" +
     self.wm.angle.to_string() +
     "\nwatermark_size=" +
