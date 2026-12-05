@@ -598,6 +598,25 @@ static void moonui_gtk_area_register(GtkWidget *area, MoonuiCanvasGtk *canvas) {
   moonui_canvas_areas[free_slot].canvas = canvas;
 }
 
+/* `T503`：自绘后端的进程级指针形状（0 箭头 / 1 文本竖线 / 2 手型）。
+ *
+ * GTK4 的 cursor 是**逐控件**的（没有 NSCursor 那种进程单例），但这里要的
+ * 效果是"指针指向哪块自绘面，那块面就换成对应形状"：给登记表里所有自绘面
+ * 都设一遍即可——指针只可能落在其中一块上。原生控件（kind 15 等）各自管
+ * 自己的指针，不动它们。未知 shape 按箭头，与 mac 半"不认识就回默认"同口径。 */
+void moonui_native_set_cursor(int shape) {
+  const char *name;
+  int i;
+  if (shape == 1) name = "text";
+  else if (shape == 2) name = "pointer";
+  else name = "default";
+  for (i = 0; i < MOONUI_CANVAS_AREAS; i++) {
+    if (moonui_canvas_areas[i].area != NULL) {
+      gtk_widget_set_cursor_from_name(moonui_canvas_areas[i].area, name);
+    }
+  }
+}
+
 /* 面被销毁时摘表（GtkWidget::destroy）。留着空槽会被下一次登记复用，所以这里
  * 只清内容、不搬动其它槽位。
  *

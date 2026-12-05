@@ -429,6 +429,13 @@ for (const n of Object.keys(ABSENT_CODES)) {
          scrollInc.includes("get_vscrollbar") &&
          scrollInc.includes("get_hscrollbar"),
      "gutter 仍是空函数，或没走 overlay/size request 这条路");
+  const canvasInc = fs.readFileSync(
+      path.join(ROOT, "backends/native-linux/canvas_gtk.inc"), "utf8");
+  ck("自绘面指针形状真实现（逐面 set_cursor_from_name）",
+     /void moonui_native_set_cursor\b/.test(canvasInc) &&
+         canvasInc.includes("gtk_widget_set_cursor_from_name") &&
+         canvasInc.includes("\"pointer\""),
+     "set_cursor 仍是空函数，或没走 GTK 的逐控件 cursor 通道");
 }
 console.log("[p68-static] " + (fail === 0 ? "OK：静态断言全绿" : "FAIL " + fail + " 条"));
 process.exit(fail === 0 ? 0 : 1);

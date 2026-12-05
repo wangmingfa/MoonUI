@@ -14,7 +14,7 @@
   **永不复用、永不重排**。这文件是会进出的——做完一个月就删（上面第三条），一重排，README、提交信息、
   代码注释里所有"第几号"就集体指错。这坑刚撞过：2026-10-09 之前有条目按**行号**引用（"上面第 30 条"），
   两轮同步之后条目错位两行，那号谁也对不上，所以行号不算锚点，引用一律写永久号。
-  计数器：下一条新条目用 `T503`（2026-12-05 补记：`T495` Linux 自定义全局热键已落地；
+  计数器：下一条新条目用 `T504`（2026-12-05 补记：`T495` Linux 自定义全局热键已落地；
   2026-12-04 补记：`T478` moon-shot 水印旋转——
   三端补 `canvas_rotate` 原语（顺时针为正、受 save/restore 管，1 条新 ABI），
   设置页第 7 行进入水印页，预览与烧入共用同一份平铺布局；`T479` 水印颜色——
@@ -2381,6 +2381,16 @@
   走 overlay + size request 两件 API）；真头类型闸过。
   **边界**：overlay 开关是整只视口的，单轴设轨道时另一轴也退出 overlay；
   精确轨道宽受主题 natural size 下限约束。
+- [x] `T503` **Linux 自绘面指针形状接真实现（2026-12-05 记 / 2026-12-05 完成）**。
+  `moonui_native_set_cursor` 在 Linux 是空函数；`canvas-linux` 落地后这条有了
+  真消费者（`canvas-shared/mouse.mbt` 悬停时按区域切换箭头/竖线/手型），
+  但 Linux 上指针永远不动——就是 mac `T380` 修过的那类"光标卡在竖线"。
+  **实现**（`canvas_gtk.inc`）：给上屏面登记表里每块 `GtkDrawingArea` 调
+  `gtk_widget_set_cursor_from_name`（0 → default / 1 → text / 2 → pointer，
+  未知按箭头）；GTK4 没有进程级 cursor，逐面设等价于"指针落在哪块就换哪块"。
+  原生控件各自管指针，不动。**判据**：`canvas-pixel-check.sh` 新增静态断言
+  （不再空函数、走 set_cursor_from_name 且含 pointer 名）；真头类型闸过。
+  **边界**：只覆盖自绘面；原生控件沿用 GTK 自己的指针。
 - [x] `T497` **Linux 窗口层级 / 摆位 / 读位（2026-12-05 记，当日完成）**。
   `windows_gtk.inc` 新增 KWin 控制脚本：`window_set_level` 写 `keepAbove`
   （2 级另写 `excludeFromCapture`，覆盖窗与录屏 HUD 不进抓图）；

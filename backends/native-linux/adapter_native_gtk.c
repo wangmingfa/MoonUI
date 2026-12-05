@@ -3454,7 +3454,6 @@ int64_t moonui_native_mouse_global(void) {
 
 int64_t moonui_native_mouse_delta(void) { return moonui_pack2(moonui_mouse_ldx, moonui_mouse_ldy); }
 
-void moonui_native_set_cursor(int shape) { }
 int moonui_native_on_gesture(moonui_closure_fn fn, void *closure) {
   moonui_closure_replace(&moonui_gesture_fn, &moonui_gesture_closure, fn, closure);
   return 0;
@@ -4253,6 +4252,7 @@ int moonui_native_menu_item_set_checked(int id, int checked) { return 0; }
 moonui_ptr moonui_native_focused_control(moonui_ptr w) { return 0; }
 int moonui_native_focus_control(moonui_ptr w, moonui_ptr c) { return 0; }
 moonui_ptr moonui_native_mouse_owner(void) { return 0; }
+void moonui_native_set_cursor(int shape) { }
 int moonui_native_request_window_close(const char *title, int title_len) { return 0; }
 int moonui_native_auto_dismiss_dialog(int ms, int index) { return 0; }
 int moonui_native_auto_pick_context_menu(int ms, int index) { return 0; }
