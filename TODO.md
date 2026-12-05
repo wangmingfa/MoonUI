@@ -2331,7 +2331,7 @@
   缺 host app id 也回 -3（先落 `.desktop` 或从菜单启动）；②授权对话框的"组合被占"
   是异步裁决，`hotkey_bind` 同步只回 0（已请求），不能当已生效；③用户可在系统对话框
   里改键，应用侧仍显示原 chord；④Windows 仍 -4。
-- [ ] `T496` **非 KDE Wayland 的窗口枚举空等 500ms（2026-12-05 记）**。
+- [x] `T496` **非 KDE Wayland 的窗口枚举空等 500ms（2026-12-05 记 / 2026-12-05 完成）**。
   `moonui_native_window_list*` 只走 KWin 脚本（`windows_gtk.inc` 的
   `moonui_kwin_enumerate`）。非 KDE 桌面 `loadScript` 失败后 `done` 仍为 0，
   两条入口都在当前线程泵 main context 空等满 500ms 才返回空包；moon-shot 的

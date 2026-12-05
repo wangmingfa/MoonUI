@@ -364,6 +364,9 @@ int moonui_native_window_in_live_resize(moonui_ptr w) {
 
 /* KWin 窗口控制（`T497`）：定义在本文件末尾「KWin 窗口控制」段。先用后定义，
  * 这里只声明。 */
+/* 桌面探测（`T496`）：定义在「KWin 窗口控制」段，窗口枚举也要用。 */
+static int moonui_kwin_enabled(void);
+
 static void moonui_kwin_ctl_set_position(GtkWidget *win, int px, int py);
 static void moonui_kwin_ctl_set_level(GtkWidget *win, int level);
 static int moonui_kwin_ctl_get_position(GtkWidget *win, int *px, int *py);
@@ -1059,9 +1062,14 @@ static moonbit_bytes_t moonui_kwin_pack(int exclude_own,
 }
 
 moonbit_bytes_t moonui_native_window_list(void) {
-  moonui_kwin_ensure();
   moonui_kwin_n = 0;
   moonui_kwin_done = 0;
+  /* `T496`：非 KDE 桌面没有 KWin 脚本通道，直接回空包——不再为一次注定
+   * 失败的 loadScript 在主 context 上空等 500ms。moon-shot 悬停期间每
+   * 250ms 调一次，GNOME 等桌面会把应用逻辑卡住半秒。`moonui_kwin_enabled`
+   * 自带一次性的桌面探测与缓存（环境变量 + session bus 名字属主），
+   * KDE 上仍走原路。 */
+  if (!moonui_kwin_enabled()) return moonui_kwin_pack(0, NULL);
   moonui_kwin_enumerate();
   {
     gint64 deadline = g_get_monotonic_time() + 500 * 1000;
@@ -1083,14 +1091,14 @@ moonbit_bytes_t moonui_native_window_list_excluding_window(moonui_ptr which) {
   /* 拿得到标题：只滤这一只覆盖窗；拿不到（句柄无效/没设标题）：退回
    * "本进程全排除"。 */
   exclude_own = title == NULL || title[0] == '\0';
-  moonui_kwin_ensure();
   moonui_kwin_n = 0;
   moonui_kwin_done = 0;
+  /* `T496`：非 KDE 桌面直接回空包，同 `moonui_native_window_list`。 */
+  if (!moonui_kwin_enabled()) return moonui_kwin_pack(exclude_own, title);
   moonui_kwin_enumerate();
   /* KWin 脚本是异步回传的（callDBus 落在我们的 session 连接上），在**当前
    * 线程**泵主 context 等它收完——与 portal 抓屏同一条等待纪律，上限 500ms
-   * 防住 KWin 不在/脚本挂了的情形（非 KDE 桌面 loadScript 即失败，done
-   * 恒 0，这里就是 500ms 后照常返回空包）。 */
+   * 防住 KWin 不在/脚本挂了的情形（KDE 上脚本仍可能超时）。 */
   {
     gint64 deadline = g_get_monotonic_time() + 500 * 1000;
     while (!moonui_kwin_done && g_get_monotonic_time() < deadline) {
