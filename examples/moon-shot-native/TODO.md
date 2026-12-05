@@ -1543,10 +1543,9 @@ X11 明确不做，诚实缺席）。
   `tray_wbtest.mbt` 5 条纯判据（索引正反/项数/标签/安装条件/常驻分界），
   example 测试 83/83；`bash scripts/abi-symbols.sh` 281×3；
   `node scripts/abi-coverage.js` 无漂移；`moon check --deny-warn` / `moon fmt` 净。
-  **边界**：①Linux GTK4 没有 StatusNotifierItem API（`tray_set_icon` /
-  `tray_set_menu` 显式返回 -1），那里的托盘是**真的没有**，程序照常跑、只是
-  不常驻——要托盘得另立 StatusNotifierItem + D-Bus 那一套；②真点击托盘图标
-  本机验不了（辅助功能授权），探针从菜单项回调之后灌；③托盘菜单没有勾选态
+  **边界**：①Linux 在 `T494` 用 StatusNotifierItem + dbusmenu 接上了托盘（非
+  KDE/没有 watcher 时才返回 -1），不再"真的没有"；②真点击托盘图标本机验不了
+  （辅助功能授权），探针从菜单项回调之后灌；③托盘菜单没有勾选态
   （`set_tray_menu` 的既有限制，整树重设才有新快照）；④`MOON_SHOT_TRAY` 只在
   启动时读一次，运行中改不了。
 - [x] **主设置页 + 托盘常驻**（`T469`，2026-12-02）
@@ -2020,6 +2019,31 @@ X11 明确不做，诚实缺席）。
   224/224；`MOON_SHOT_START=capture MOON_SHOT_DEMO_HOVER=1450,800` 应
   `HOVER miss`（覆盖窗没漏进来），`=768,412` 应命中背后真实应用窗；真机从主
   页面点「开始截图」后，悬停主设置窗所在区域应框到 `Moon Shot`。
+
+---
+
+## T494 Linux 托盘：StatusNotifierItem + dbusmenu（2026-12-05）
+
+- **背景**：`T443` 边界①——GTK4 没有托盘 API，Linux 半 `tray_set_icon` /
+  `tray_set_menu` 一直返回 -1，主窗口关掉后没有入口能叫回来。
+- **实现**（`backends/native-linux/tray_gtk.inc`，走 adapter.h 既有 ABI，
+  零新符号）：
+  - session bus 上注册 `/StatusNotifierItem`（`org.kde.StatusNotifierItem`）
+    与 `/MenuBar`（`com.canonical.dbusmenu`），用对象路径向
+    `org.kde.StatusNotifierWatcher.RegisterStatusNotifierItem` 注册；
+  - 图标读 `<stem>.png`，缩成 32×32，转成网络字节序 ARGB32 写 `IconPixmap`；
+  - 菜单解析 `ffi.mbt` 的 `menu_tree` 字节包；Core id（从 0 起）偏 1 转成
+    dbusmenu id（0 留给根节点），分隔符/子菜单用合成 id；`Event(clicked)`
+    回原 Core id，仍走 `menu_click_semantics`；
+  - `ItemIsMenu=true`：左键由桌面壳弹 dbusmenu；`probe` 读
+    built / icon / menu / 顶层项数四个位。
+- **判据**（真机 KDE Plasma 6 / Wayland）：`TRAY icon_call=true
+  menu_call=true built=true icon=true menu=true items=4`；watcher 的
+  `RegisteredStatusNotifierItems` 出现 `:1.x/StatusNotifierItem`；
+  `GetLayout(0,-1,[])` 回 revision 2 + 4 个子项（截取/设置/分隔符/退出）；
+  `Event(2, "clicked", ...)` → `TRAY_ACTION action=settings`。
+- **边界**：非 KDE/没有 StatusNotifierWatcher 的桌面仍返回 -1；图标按
+  32×32 单尺寸交给宿主缩放。
 
 ---
 

@@ -2461,8 +2461,9 @@ int64_t moonui_native_image_probe(moonui_ptr c);
  * 没有"读回来"的口子），并多打包两项定宽截断的复核口：24..31 位 =
  * szInfoTitle 的字符数（上限 63+终止符）、32..39 位 = szInfo 的字符数
  * （上限 255+终止符）——mac 半这两段恒 0。
- * GTK4 半（`T235` P6-15 / `T252`）恒 0：没有 StatusNotifierItem 托盘 API，
- * 与 tray_set_icon / tray_set_menu 的显式缺席口径一致。 */
+ * GTK4 半（`T494`）同字段读 StatusNotifierItem 的状态：bit0 = 已注册到
+ * `org.kde.StatusNotifierWatcher`、bit1 = IconPixmap 装上了、bit2 = dbusmenu
+ * 树挂上了；8..23 位同样是顶层项数。非 KDE/没有 watcher 时恒 0。 */
 int64_t moonui_native_tray_probe(void);
 
 /* 派发托盘菜单第 index 项的选中（`T91⑥` 的"点一下"那半，mac 半）。
@@ -2741,17 +2742,21 @@ int moonui_native_image_set_data(moonui_ptr c, const char *data, int data_len);
 int moonui_native_image_set_fit(moonui_ptr c, int fit);
 
 /* ---- 系统托盘与通知（`T86⑥`）----
- * 托盘是进程级单例（一个应用一只 NSStatusItem / 一只 NOTIFYICONDATAW），不进
+ * 托盘是进程级单例（一个应用一只 NSStatusItem / 一只 NOTIFYICONDATAW /
+ * 一只 StatusNotifierItem），不进
  * 句柄表：装一只托盘一个 MoonUI 句柄都不建，与剪贴板/对话框同一条理由。图标
  * 参数沿 `moonui_set_app_icon` 的 stem 约定（mac 半补 ".png" 画在状态条上、
- * Windows 半补 ".ico" 走 LoadImageW）。菜单沿 `moonui_set_menu_bar` 同一份
+ * Windows 半补 ".ico" 走 LoadImageW、Linux 半补 ".png" 缩成 32×32 写
+ * IconPixmap）。菜单沿 `moonui_set_menu_bar` 同一份
  * 打包树建（共用读游标/填充底座），可点项指向托盘自己的回调槽位（独立于
  * 菜单栏与上下文菜单那两份）：mac 半 AppKit 点击自动弹（同步阻塞）、Windows
- * 半 park 窗口收托盘回调消息的左键抬起弹（TPM_RETURNCMD）。选中的解析同
+ * 半 park 窗口收托盘回调消息的左键抬起弹（TPM_RETURNCMD）、Linux 半走
+ * `com.canonical.dbusmenu`（`ItemIsMenu=true`，左键由桌面壳弹菜单，
+ * `Event(clicked)` 回 MoonBit 闭包）。选中的解析同
  * `moonui_show_context_menu`：同步嵌套循环内、勾选态不回推（下一次装树照新
  * 快照画），缺席的理由与那条一致。
- * 图标这条先装也行（起 NSStatusItem）、菜单这条先装也行（空图标的菜单托盘
- * 照在，图标随后补）。
+ * 图标这条先装也行（起 NSStatusItem / 注册 SNI）、菜单这条先装也行（空图标
+ * 的菜单托盘照在，图标随后补）。
  * 通知走现代的 UNUserNotificationCenter（NSUserNotification 自 10.14 起已
  * 废弃，查证记在 `T86⑥` 的报告里）。通知中心只对打进 bundle 的应用有连接：
  * 无 bundle 的进程（CLI、测试二进制）问 bundleIdentifier 就返回 -3，不做无
@@ -2759,8 +2764,9 @@ int moonui_native_image_set_fit(moonui_ptr c, int fit);
  * add 那一发照投，未授权的那次失败由 completion 吞掉：投递是异步的，返回码
  * 只表达"投递请求交出去了"。Windows 半是 NIF_INFO 气球（NIM_MODIFY 的
  * szInfoTitle/szInfo，定宽就地截断），气球的载体就是托盘图标，没装过托盘报
- * -1；这半照这一批的口径只到 mingw 语法闸门。
- * 返回码两边同一套：0 = 装上了 / 投递请求交出去了；-1 = 图标读不出来 /
+ * -1；这半照这一批的口径只到 mingw 语法闸门。Linux 半没有可挂的通知中心
+ * （不建 GtkApplication），通知恒 -3。
+ * 返回码三边同一套：0 = 装上了 / 投递请求交出去了；-1 = 图标读不出来 /
  * 树不合法 / 文案没能交给系统（含没托盘）；-2 = 还没初始化；-3 = 通知在这个
  * 进程形态下不可用（无 bundle）。 */
 int moonui_native_tray_set_icon(const char *name, int name_len);

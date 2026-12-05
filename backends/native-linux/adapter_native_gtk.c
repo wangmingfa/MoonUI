@@ -83,12 +83,14 @@
  * 在 mac 私有运行时读不回，要 CI 的 4.6 / X11，见 windows_gtk.inc 头注。
  * P6-7 的 12 条空操作只验「兜底常量守约 + 不破坏几何」；screen_* 与
  * GdkMonitor 读数对拍（真 GTK4 4.24/Quartz 本机可跑）。
- * P6-15 / T252 把剩余 37 条自动桩逐条定性：5 条按契约给如实读数
- * （widget_set_icon / ls_name_dump / window_icon_installed / tray_probe
- * 恒 0 或空包，image_probe 真读 GtkPicture 的纹理尺寸）；30 条进显式
+ * P6-15 / T252 把剩余 37 条自动桩逐条定性：4 条按契约给如实读数
+ * （widget_set_icon / ls_name_dump / window_icon_installed 恒 0 或空包，
+ * image_probe 真读 GtkPicture 的纹理尺寸）；30 条进显式
  * 缺席——合成键鼠 / 输入法 / 拖入 / 手势在 GTK4 没有公开事件构造入口
  * （gdkevents.h 无 gdk_event_new、gtktestutils.h 只剩 wait_for_draw），
  * 一律如实报 -1；Windows/mac 专属探针按各自契约的「问不到」档给常量。
+ * 托盘 3 条（tray_set_icon / tray_set_menu / tray_probe）由 tray_gtk.inc
+ * 用 StatusNotifierItem + dbusmenu 真实现（T494）。
  * P6-16（T235 收口）把最后 2 条从留桩改成真实现：
  *   - file_drop_probe 在 probes_gtk.inc（与 drag_hit_probe 同片）：bit0 读监听闭包、
  *     bit1 读建窗时挂 GtkDropTarget(GDK_TYPE_FILE_LIST) 落下的账、bit2 恒 0 因为 GTK4
@@ -2688,6 +2690,7 @@ static const char *moonui_hotkey_desc(int idx) {
 #include "scroll_gtk.inc"
 #include "widgets2_gtk.inc"
 #include "windows_gtk.inc"
+#include "tray_gtk.inc"
 #include "mpris_gtk.inc"
 #include "hotkeys_gtk.inc"
 #include "probes_gtk.inc"
@@ -3514,12 +3517,6 @@ int64_t moonui_native_image_probe(moonui_ptr c) {
          ((int64_t)gdk_texture_get_height(GDK_TEXTURE(p)) << 32);
 }
 
-int64_t moonui_native_tray_probe(void) {
-  /* adapter.h 1749-1756：没初始化 / 没有托盘 = 0。GTK4 没有 StatusNotifierItem
-   * 托盘 API（与 tray_set_icon / tray_set_menu 的显式缺席口径一致）。 */
-  return 0;
-}
-
 int moonui_native_click_tray_item(int index) {
   return -3;
 }
@@ -3656,15 +3653,6 @@ int moonui_native_image_set_fit(moonui_ptr c, int fit) {
    * Windows 半同缺席（STATIC 无缩放分支），四平台里只有 mac 有真映射。 */
   (void)c;
   (void)fit;
-  return -1;
-}
-
-int moonui_native_tray_set_icon(const char *name, int name_len) {
-  return -1;
-}
-
-int moonui_native_tray_set_menu(const char *tree, int tree_len,
-                        moonui_closure_id_fn fn, void *closure) {
   return -1;
 }
 
@@ -4134,12 +4122,16 @@ int moonui_native_focus_widget_in_window(const char *title, int title_len, int x
                                   int y) { return 0; }
 int64_t moonui_native_file_drop_probe(const char *title, int title_len) { return 0; }
 int moonui_native_drag_hit_probe(const char *title, int title_len, int x, int y) { return 0; }
+int64_t moonui_native_tray_probe(void) { return 0; }
 int moonui_native_set_focus_chain(moonui_ptr window, const char *ids, int ids_len) { return 0; }
 int moonui_native_show_context_menu(const char *tree, int tree_len,
                             moonui_closure_id_fn fn, void *closure) { return 0; }
 void moonui_native_window_set_minimized(moonui_ptr w, int minimized) { }
 void moonui_native_window_set_maximized(moonui_ptr w, int maximized) { }
 int moonui_native_window_state(moonui_ptr w) { return 0; }
+int moonui_native_tray_set_icon(const char *name, int name_len) { return 0; }
+int moonui_native_tray_set_menu(const char *tree, int tree_len,
+                        moonui_closure_id_fn fn, void *closure) { return 0; }
 int moonui_native_media_keys_set(moonui_closure_id_fn fn, void *closure) { return 0; }
 int moonui_native_hotkeys_set(moonui_closure_id_fn fn, void *closure) { return 0; }
 int moonui_native_now_playing_set(const char *title, int title_len,

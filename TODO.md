@@ -102,7 +102,8 @@
   ——逐行签名 + 重叠匹配 + 拼接计划 + 真 PNG 拼接，零新 ABI；驱动别人滚动那一半
   明确单列欠账；当日完成，见条目。`T443` moon-shot 托盘常驻——
   图标 + 截取/设置/退出三项菜单，常驻态保存只藏窗不退出；接现成的
-  `set_tray_icon` / `set_tray_menu`，无新 ABI；Linux GTK4 无托盘 API 是显式缺席。
+  `set_tray_icon` / `set_tray_menu`，无新 ABI；Linux 半的 GTK4 缺席由
+  `T494` 用 StatusNotifierItem + dbusmenu 补上。
   当日完成，见条目；`T442` moon-shot 设置面板——
   逐行 key=value 存档 + 主题换界面色 + 保存目录优先序（环境变量 > 设置 > 桌面），
   无新 ABI；当日完成，见条目；`T441` moon-shot 全局热键唤起重抓——
@@ -1545,7 +1546,7 @@
 
 - [x] `T245` **`T235 P6-8` 应用身份 + 显式缺席 + 目录行走 9 条（2026-11-10 记 / 同日完成）：两条真实现、三条定成 REAL 并写清读数、四条改显式缺席码，把「中性桩 `return 0`」里剩下能定死口径的一批收掉。**
   **为什么不是全实现**：`walk_dir` 与 `set_app_name` 是本机真能落地的（前者纯 POSIX，后者一条 `g_set_application_name`）；`host_platform` 在 Linux 上的**正确**读数就是 0（= 共享层 `Unknown`，Core 今天只用它裁决标准组合是 ⌘ 还是 Ctrl，`Unknown` 与 Windows 同路径 Ctrl），`app_icon_present` 恒 0（本后端从不装图标）——这两条长得像桩，实则不该编数。`set_app_icon` 按 owner 裁决**收下返 0**：GTK4 删掉了 GTK3 的 `gtk_window_set_icon_from_file`，Linux 图标由 `.desktop` 的 `Icon=` 与图标主题决定，边界已写进 `adapter.h` 那条声明（与 Windows 半 `set_app_name` 的「收下但无处显示」同口径），应用侧一份代码三平台不必分叉。
-  **显式缺席 4 条**：`app_icon_content_permille` → -1（契约本写「仅 macOS」= 还没装过）、`notify` → -3（本后端不建 `GtkApplication`，`GNotification` 无处挂）、`tray_set_icon` / `tray_set_menu` → -1（GTK4 无 StatusNotifierItem）；码与 Windows 半逐条对齐，不谎报 0。
+  **显式缺席 2 条**：`app_icon_content_permille` → -1（契约本写「仅 macOS」= 还没装过）、`notify` → -3（本后端不建 `GtkApplication`，`GNotification` 无处挂）；码与 Windows 半逐条对齐，不谎报 0。托盘两条（`tray_set_icon` / `tray_set_menu`）在 `T494` 已改成 `tray_gtk.inc` 的真实现，不再属于缺席。
   **walk_dir 口径**：直接子项、绝对路径、不排序、不转码（与 mac 半同名函数逐字同构）；打包 `[int32 count] + count×[int32 len][字节]` 写进 `moonbit_make_bytes`；`NULL` / `len<=0` / 打不开 / 溢出**一律 0 字节空包，绝不 NULL**（`adapter.h` 记着 MoonBit 侧直接 `.length()` 的选目录闪退案）。生成统计 `real=45→50 absent=34→38 stubs=61→52`（四类相加仍 265）。
   **判据（三层）**：①`scripts/mock-gtk-selftest.c` 第 17 组 25 项纯逻辑（失败支三处 0 字节、空目录 pack=4、2 文件 + 1 子目录的 count / 绝对路径 / 包长总账、尾斜杠不拼 `//`、`set_app_name` 名字真的交到 GLib 替身、四条缺席码、三条如实读数），全组 389→**414** 项，mac 上真跑；②`scripts/canvas-pixel-check.sh` 新增 17 项 P6-8 静态断言（REAL 表 5 条、`<dirent.h>`、头注、`opendir/readdir/closedir`、0 字节失败支 ≥3 处、绝不 `return NULL`、`g_set_application_name`、ABSENT 四条码与生成器逐字对）——读函数体前先剥注释，防注释里的同名串假绿；③真头闸 / canvas 闸 / 全量门禁照旧。
   **负控制（实测）**：c1 `count-1` → 第 17 组红；c2 摘 `closedir` → 静态红；c3 `notify` 改回 0 → 第 17 组点名红；c4 `g_set_application_name(s)` 改 `(void)s` → 名字断言红；c5 REAL 表键名拼成 `walk_dirs` → `[gen]` 点名「adapter.h 中不存在的符号」。每次还原后重生成 md5 一致。
@@ -1632,7 +1633,7 @@
 
 - [x] `T252` **`T235 P6-15` Linux 后端剩余 37 条自动中性桩收口（2026-11-11 记 / 同日完成）：5 条改 REAL 如实读数、30 条改显式缺席码、2 条留桩记账，生成物从 `real=60 impl=125 absent=43 stubs=37` 变成 `real=65 impl=125 absent=73 stubs=2`（四类相加仍 265）。**
   **为什么不是"全填真实现"**：这 37 条从来不是"还没写"，而是"中性桩 `return 0` 把没接读成合法值"。逐条定性前先用 sysroot 真头核实了两个 API 事实：GTK 4.24 的 `gtk/gtktestutils.h` 只剩 `gtk_test_init` / `gtk_test_register_all_types` / `gtk_test_list_all_types` / `gtk_test_widget_wait_for_draw`，**没有** `gtk_test_widget_send_key` / `gtk_test_widget_click`；`gdk/gdkevents.h` 只有 getter/ref/unref，**没有** `gdk_event_new`。⇒ GTK4 上 C 内合成键鼠事件没有公开路线，13 条投递入口按契约报 -1（"造不出事件"），真输入判据已由 `scripts/gtk-xinput-check.sh` 的 xdotool 外部投递承担（`T235 P9`）。
-  **三条去向**：①**REAL 如实读数 5 条**（`widget_set_icon` 恒 0 保持文本外观 / `ls_name_dump` 回空包非 NULL（无 LaunchServices 这层）/ `window_icon_installed` 恒 0（图标归 .desktop）/ `tray_probe` 恒 0（无 StatusNotifierItem 托盘 API）/ `image_probe` 真读 GtkPicture 的 `paintable`，是 `GdkTexture` 就按 `1|(w<<8)|(h<<32)` 打包）；②**显式缺席 30 条**——13 条合成输入（`send_key_in_window` / `type_text_in_window` / `send_mouse_in_window` / `click_button_in_window` / `right_click_in_window` / `click_custom_in_window` / `press_custom_in_window` / `ime_compose_in_window` / `ime_commit_in_window` / `simulate_file_drop` / `magnify_in_window` 等）与粘性修饰设置 `synth_mouse_mods_set` 全 `-1`；16 条平台专属探针按契约"问不到 / 取图失败 / 没初始化"档给常量（如 `custom_probe` -1、`snapshot_all` -3、`click_tray_item` -3、`panel_probe`/`button_probe` `(int64_t)3 << 56`、`slider_knob_probe`/`slider_click_probe` `INT32_MIN`、`icon_pose_probe` `(int64_t)1 << 16`）；③**留桩 2 条**：`file_drop_probe` / `drag_hit_probe` 要真窗 `gtk_widget_pick` 才答得准，本机与 CI 的 xvfb 下都不该伪造，生成器注释里记账并挂本条。
+  **三条去向**：①**REAL 如实读数 5 条**（`widget_set_icon` 恒 0 保持文本外观 / `ls_name_dump` 回空包非 NULL（无 LaunchServices 这层）/ `window_icon_installed` 恒 0（图标归 .desktop）/ `tray_probe` 恒 0（无 StatusNotifierItem 托盘 API；`T494` 起改为真实现）/ `image_probe` 真读 GtkPicture 的 `paintable`，是 `GdkTexture` 就按 `1|(w<<8)|(h<<32)` 打包）；②**显式缺席 30 条**——13 条合成输入（`send_key_in_window` / `type_text_in_window` / `send_mouse_in_window` / `click_button_in_window` / `right_click_in_window` / `click_custom_in_window` / `press_custom_in_window` / `ime_compose_in_window` / `ime_commit_in_window` / `simulate_file_drop` / `magnify_in_window` 等）与粘性修饰设置 `synth_mouse_mods_set` 全 `-1`；16 条平台专属探针按契约"问不到 / 取图失败 / 没初始化"档给常量（如 `custom_probe` -1、`snapshot_all` -3、`click_tray_item` -3、`panel_probe`/`button_probe` `(int64_t)3 << 56`、`slider_knob_probe`/`slider_click_probe` `INT32_MIN`、`icon_pose_probe` `(int64_t)1 << 16`）；③**留桩 2 条**：`file_drop_probe` / `drag_hit_probe` 要真窗 `gtk_widget_pick` 才答得准，本机与 CI 的 xvfb 下都不该伪造，生成器注释里记账并挂本条。
   **判据（三层）**：①`scripts/mock-gtk-selftest.c` 新增第 24 组 39 项（总 556→**595**）：5 条如实读数逐条断言（`image_probe` 用 `moonui_wslot_alloc(img,16)` 造假 GtkPicture，未装图 0、装图精确打包 `1|(4<<8)|(3<<32)`、Label -1、空句柄 -1）、13 条投递 + `synth_mouse_mods_set` 全 -1、16 条探针逐条断言常量；②`scripts/canvas-pixel-check.sh` 新增 `P615_STATIC`：REAL/ABSENT 各条用锚定正则 `^\s*(REAL|ABSENT)\.set\("name"` 确认在对应表（不用 `includes`——注释行会骗过它，这是 N2 当场抓出来的假绿）、函数体含预期读数、两条留桩不进 ABSENT 且生成器有记账、`adapter.h` 段注写明 GDK4 无 `gdk_event_new` / GTK4 无 `gtk_test_widget_send_key` 与 xdotool 路线、假头与 mock 第 24 组在场、生成器去注释后无 `gdk_event_new(`；③`scripts/canvas-pixel-selftest.c` 新增 `t_image_probe()`（真 GTK4 造 GtkPicture，复制同一张 95 字节 4×3 PNG 解码后验精确打包、Label -1、空句柄 -1）。
   **负控制（实测）**：N1 `image_probe` 改 `return 0;` → mock「image_probe 读纹理尺寸 got 0, want 12884902913」+ canvas `FAIL image_probe 读真 GtkPicture 的纹理尺寸`；N2 注释掉 `send_key_in_window` 的 ABSENT → 生成物退回裸桩、mock「send_key 本平台 -1: got 0」+ P615 锚定断言红（首版用 `gen.includes` 时 canvas 不红，当场改成锚定正则）；N3 `ls_name_dump` 改 `return 0;` → mock「ls_name_dump 空包非 NULL: got 0, want 1」。每次还原后重生成，连跑两次 md5 一致 `31f6e9bcb190adae3aa8720b6bbe8d10`。
   **证据边界**：5 条如实读数为「本平台给不出」的契约读数，不是功能实现；16 条探针的常量只表示**本平台问不到**，不代表被测平台行为；`file_drop_probe` / `drag_hit_probe` 仍缺真窗 pick 判据（留桩）。本片零 `.mbt` / `.mbti` 改动；`moon clean && bash scripts/test-local.sh` 86/86 全绿，canvas `pass=70 fail=0 skip=1`（跳过项是本机 gdk-pixbuf 缺 PPM 解码器）。
@@ -2297,8 +2298,8 @@
   纯判据，example 测试 83/83；`bash scripts/abi-symbols.sh` 281×3；
   `node scripts/abi-coverage.js` 无漂移；`moon check --deny-warn` / `moon fmt` 净，
   examples 纯净门通过。
-  **边界**：①Linux GTK4 没有 StatusNotifierItem API（两个托盘函数显式返回 -1），
-  那里真的没有托盘、也就没有常驻——补它要另立 D-Bus 那一套；②真点托盘图标本机
+  **边界**：①Linux 在 `T494` 用 StatusNotifierItem + dbusmenu 接上了托盘（两个
+  托盘函数不再恒 -1；非 KDE/没有 watcher 的桌面仍是 -1）；②真点托盘图标本机
   验不了（辅助功能授权），探针从菜单项回调之后灌；③托盘菜单无勾选态（`set_tray_menu`
   整树重设的既有限制）；④`MOON_SHOT_TRAY` 只在启动时读一次。
 - [x] `T444` **moon-shot 滚动长截图：匹配与拼接链（2026-12-01 记，`T443` 续；当日完成）**。

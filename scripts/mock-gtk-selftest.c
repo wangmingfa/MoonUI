@@ -1774,9 +1774,12 @@ int main(void) {
     expect_int("app_icon_content_permille 缺席 → -1",
                moonui_native_app_icon_content_permille(), -1);
     expect_int("notify 缺席 → -3", moonui_native_notify("t", 1, "b", 1), -3);
-    expect_int("tray_set_icon 缺席 → -1", moonui_native_tray_set_icon("T", 1), -1);
-    expect_int("tray_set_menu 缺席 → -1",
-               moonui_native_tray_set_menu("[]", 2, NULL, NULL), -1);
+    /* T494 起托盘是手写实现，假头构建里走生成器的中性 impl 桩（return 0），
+     * 不再是 ABSENT 的 -1；真 SNI 行为由 gtk4-sysroot / 真机判据覆盖。 */
+    expect_int("tray_set_icon 假头构建走中性桩 → 0",
+               moonui_native_tray_set_icon("T", 1), 0);
+    expect_int("tray_set_menu 假头构建走中性桩 → 0",
+               moonui_native_tray_set_menu("[]", 2, NULL, NULL), 0);
 
     /* walk_dir 的失败支：0 字节空包，指针非 NULL（MoonBit 侧直接 .length()）。
      * moonui_ptr 是整数型句柄，所以拿 0 比，别拿 NULL 比（否则 -Wpointer-integer-compare）。 */

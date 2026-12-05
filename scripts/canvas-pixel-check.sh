@@ -399,14 +399,22 @@ ck("host_platform 回 0（= 共享层 Unknown）",
 const ABSENT_CODES = {
   moonui_native_app_icon_content_permille: "-1",
   moonui_native_notify: "-3",
-  moonui_native_tray_set_icon: "-1",
-  moonui_native_tray_set_menu: "-1",
 };
 for (const n of Object.keys(ABSENT_CODES)) {
   const code = ABSENT_CODES[n];
   ck("生成器 ABSENT 表把 " + n + " 定为 " + code,
      new RegExp('ABSENT\\.set\\("' + n + '",\\s*`\\s*return ' + code + ';').test(gen),
      "缺席码与 Windows 半口径不一致，或仍留在中性桩里");
+}
+{
+  const trayInc = fs.readFileSync(
+      path.join(ROOT, "backends/native-linux/tray_gtk.inc"), "utf8");
+  ck("托盘三条已迁到 tray_gtk.inc（StatusNotifierItem + dbusmenu）",
+     gen.includes('"backends/native-linux/tray_gtk.inc"') &&
+         !/ABSENT\.set\("moonui_native_tray_/.test(gen) &&
+         trayInc.includes("org.kde.StatusNotifierWatcher") &&
+         trayInc.includes("com.canonical.dbusmenu"),
+     "托盘仍在 ABSENT/中性桩，或 tray_gtk.inc 没注册 SNI/dbusmenu");
 }
 console.log("[p68-static] " + (fail === 0 ? "OK：静态断言全绿" : "FAIL " + fail + " 条"));
 process.exit(fail === 0 ? 0 : 1);

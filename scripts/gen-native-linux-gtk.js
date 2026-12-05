@@ -3355,11 +3355,6 @@ REAL.set("moonui_native_window_icon_installed", `int moonui_native_window_icon_i
   (void)title_len;
   return 0;
 }`);
-REAL.set("moonui_native_tray_probe", `int64_t moonui_native_tray_probe(void) {
-  /* adapter.h 1749-1756：没初始化 / 没有托盘 = 0。GTK4 没有 StatusNotifierItem
-   * 托盘 API（与 tray_set_icon / tray_set_menu 的显式缺席口径一致）。 */
-  return 0;
-}`);
 REAL.set("moonui_native_image_probe", `int64_t moonui_native_image_probe(moonui_ptr c) {
   /* adapter.h 1737-1746：低 1 位有没有图，8..23 宽，32..47 高。装进去的是
    * 不是真位图问原生控件自己——GtkPicture 的 paintable 就是 set_data /
@@ -3453,6 +3448,7 @@ const IMPL_FILES = [
   "backends/native-linux/scroll_gtk.inc",
   "backends/native-linux/widgets2_gtk.inc",
   "backends/native-linux/windows_gtk.inc",
+  "backends/native-linux/tray_gtk.inc",
   "backends/native-linux/mpris_gtk.inc",
   "backends/native-linux/hotkeys_gtk.inc",
   "backends/native-linux/probes_gtk.inc",
@@ -3507,14 +3503,13 @@ ABSENT.set("moonui_native_sfx_play", `  return -3;`);
  * 一份 shortcut id 会话并在用户授权后生效，和"换一枚键位就立刻注册"不是同一条
  * 交互，本片不硬凑；调用方按"本平台没有自定义全局热键"处理，不假装成功。 */
 ABSENT.set("moonui_native_hotkey_bind", `  return -4;`);
-/* 应用身份与桌面集成（T235 P6-8）：这四条在 Linux 上不是"还没写"，是"没有
- * 可挂的东西"——本后端不建 GtkApplication（GNotification 无处挂），GTK4 也
- * 没有 StatusNotifierItem/托盘 API。-1 / -3 的口径与 Windows 半逐条对齐：
- * -3 = 这个进程形态下不可用；-1 = 契约里本就含"没装过/没托盘"。 */
+/* 应用身份与桌面集成（T235 P6-8）：通知在 Linux 上不是"还没写"，是"没有
+ * 可挂的东西"——本后端不建 GtkApplication（GNotification 无处挂）。托盘已由
+ * tray_gtk.inc 用 StatusNotifierItem + dbusmenu 接上（T494），不再走缺席表。
+ * -1 / -3 的口径与 Windows 半逐条对齐：-3 = 这个进程形态下不可用；-1 =
+ * 契约里本就含"没装过/没托盘"。 */
 ABSENT.set("moonui_native_app_icon_content_permille", `  return -1;`);
 ABSENT.set("moonui_native_notify", `  return -3;`);
-ABSENT.set("moonui_native_tray_set_icon", `  return -1;`);
-ABSENT.set("moonui_native_tray_set_menu", `  return -1;`);
 /* WebView 5 条（T235 P6-11）：GTK4 本体没有网页视图，接入 WebKitGTK 是新的
  * 运行时依赖决策，本片不做。形状照 adapter.h 1115-1119 的 Windows 半逐条
  * 对齐——控件那一步已经建不出来（kind 19 的 leaf 是 NONE，widget_new 回 0，
@@ -3798,12 +3793,14 @@ function main() {
   lines.push(' * 在 mac 私有运行时读不回，要 CI 的 4.6 / X11，见 windows_gtk.inc 头注。');
   lines.push(' * P6-7 的 12 条空操作只验「兜底常量守约 + 不破坏几何」；screen_* 与');
   lines.push(' * GdkMonitor 读数对拍（真 GTK4 4.24/Quartz 本机可跑）。');
-  lines.push(' * P6-15 / T252 把剩余 37 条自动桩逐条定性：5 条按契约给如实读数');
-  lines.push(' * （widget_set_icon / ls_name_dump / window_icon_installed / tray_probe');
-  lines.push(' * 恒 0 或空包，image_probe 真读 GtkPicture 的纹理尺寸）；30 条进显式');
+  lines.push(' * P6-15 / T252 把剩余 37 条自动桩逐条定性：4 条按契约给如实读数');
+  lines.push(' * （widget_set_icon / ls_name_dump / window_icon_installed 恒 0 或空包，');
+  lines.push(' * image_probe 真读 GtkPicture 的纹理尺寸）；30 条进显式');
   lines.push(' * 缺席——合成键鼠 / 输入法 / 拖入 / 手势在 GTK4 没有公开事件构造入口');
   lines.push(' * （gdkevents.h 无 gdk_event_new、gtktestutils.h 只剩 wait_for_draw），');
   lines.push(' * 一律如实报 -1；Windows/mac 专属探针按各自契约的「问不到」档给常量。');
+  lines.push(' * 托盘 3 条（tray_set_icon / tray_set_menu / tray_probe）由 tray_gtk.inc');
+  lines.push(' * 用 StatusNotifierItem + dbusmenu 真实现（T494）。');
   lines.push(' * P6-16（T235 收口）把最后 2 条从留桩改成真实现：');
   lines.push(' *   - file_drop_probe 在 probes_gtk.inc（与 drag_hit_probe 同片）：bit0 读监听闭包、');
   lines.push(' *     bit1 读建窗时挂 GtkDropTarget(GDK_TYPE_FILE_LIST) 落下的账、bit2 恒 0 因为 GTK4');

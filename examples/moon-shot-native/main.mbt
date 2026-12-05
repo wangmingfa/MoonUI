@@ -8205,8 +8205,8 @@ fn main raise {
   // `recapture()`（异步 ticker），设置只翻一个布尔，退出直接置账。
   //
   // 零新 ABI：`set_tray_icon` / `set_tray_menu` 都是 `T86⑥` 的平台能力。
-  // Linux GTK4 半是显式缺席（返回 -1，见 adapter.h 托盘段）：那里 `catch` 静默
-  // 收下，程序照常跑，只是没有托盘——不假装常驻。
+  // Linux 半在 `T494` 接上了 StatusNotifierItem + dbusmenu；非 KDE/没有
+  // watcher 时仍返回 -1，这里 `catch` 静默收下，程序照常跑，只是没有托盘。
   //
   // 图标 stem：`assets/logo/moonshot`（mac 补 `.png`、Windows 补 `.ico`，
   // 与 Dock/任务栏同一枚）。cwd 是仓库根（`moon run` 的约定，见 moon.pkg 末尾）。

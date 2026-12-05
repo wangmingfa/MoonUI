@@ -3,8 +3,8 @@
 ///
 /// **不新增 ABI**：`PlatformServices::set_tray_icon` / `set_tray_menu` 是
 /// `T86⑥` 就有的平台能力，mac 走 `NSStatusItem`、Windows 走
-/// `Shell_NotifyIconW`；Linux GTK4 半是显式缺席（没有 StatusNotifierItem
-/// API，返回 -1），这里如实报、不假装。
+/// `Shell_NotifyIconW`、Linux 走 StatusNotifierItem + dbusmenu（`T494`，
+/// 非 KDE/没有 watcher 时仍如实返回 -1）。
 ///
 /// 本文件只放**纯逻辑**：索引与动作的对应、标签、菜单布局。真装托盘、真点
 /// 菜单在 `main.mbt`；判据在 `tray_wbtest.mbt`。
