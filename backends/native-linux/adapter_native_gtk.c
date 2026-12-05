@@ -73,9 +73,10 @@
  * 真输入法仍待 Linux 真机复验。
  * 19 WebView 见上 P6-11：已按显式缺席收口（此前是中性桩的谎报）。
  * 十五片手写实现都被本文件 #include 进同一个翻译单元。
- * T306 媒体键 / 正在播放走 MPRIS（mpris_gtk.inc）；T308 全局热键走
- * GlobalShortcuts portal（hotkeys_gtk.inc，异步武装：hotkeys_set 返 0
- * =「已请求」，用户授权对话框同意后快捷键才 firing；portal 缺席 → -3）。
+ * T306 媒体键 / 正在播放走 MPRIS（mpris_gtk.inc）；T308 固定三键与
+ * T495 自定义一枚都走 GlobalShortcuts portal（hotkeys_gtk.inc，两个独立
+ * 会话：portal 一个会话只能 BindShortcuts 一次）。异步武装：返 0 =「已
+ * 请求」，用户授权对话框同意后才 firing；portal 缺席 → -3。
  * P5 的音频 34 条是**显式缺席**：不写 GStreamer/ALSA
  * （T237 裁决③），但按 adapter.h 的口径逐条给 -3 / 哨兵值——中性桩的
  * return 0 在 audio_load 上会被壳当成「歌装上了」。P6-6 那 9 条只真跑
@@ -2631,10 +2632,11 @@ static int moonui_mpris_trackid(char *buf, size_t n, int64_t counter) {
   return snprintf(buf, n, "/org/mpris/MediaPlayer2/Track/%lld", (long long)counter);
 }
 
-/* ---- 全局热键的纯逻辑（T308）----
+/* ---- 全局热键的纯逻辑（T308 / T495）----
  * 不碰 GDBus / GTK，假头构建也能真跑（mock-gtk-selftest 第 26 组）。真实现
  * （GlobalShortcuts portal 客户端）在 hotkeys_gtk.inc，只在那边消费这几个帮手。
- * 命令码 / 注册号表与 mac 半 Carbon RegisterEventHotKey 共用一张（adapter.h 热键段）。 */
+ * 命令码 / 注册号表与 mac 半 Carbon RegisterEventHotKey 共用一张（adapter.h 热键段）；
+ * 自定义键的 chord → preferred-trigger 映射（T495）也在这里，两套格式由调用方选。 */
 
 /* 注册号 → 命令码（与 mac 半 hotkey_handler 的 switch 逐字对齐）：
  * 0(Space)→0 播放暂停、1(Left)→2 上一首、2(Right)→1 下一首；表外按 mac default 落 0。 */
@@ -2670,6 +2672,148 @@ static const char *moonui_hotkey_desc(int idx) {
   if (idx == 1) return "Previous track";
   if (idx == 2) return "Next track";
   return "";
+}
+
+/* 自定义全局热键的 chord 解析（T495）——纯逻辑，假头构建也真跑。
+ *
+ * adapter.h 的 chord 契约：小写、'+' 连接，修饰键 cmd/ctrl/alt/shift，至少
+ * 一枚非 shift；键名 a..z / 0..9 / space / enter / tab / escape / backspace /
+ * left / right / up / down / f1..f12 / 标点。输出 portal BindShortcuts 的
+ * preferred_trigger：
+ *   fmt 0 = XDG shortcuts spec：LOGO+CTRL+ALT+SHIFT+<xkb keysym>
+ *   fmt 1 = GTK accelerator：<Super><Ctrl><Alt><Shift><GDK keyval>
+ * 两种格式的键名同源（xkb keysym / GDK keyval），只有修饰键写法不同。
+ * 空串回 0 且 out 为空；解析失败回 -1。 */
+static int moonui_hotkey_append(char *out, int *o, int out_len, const char *s) {
+  int n = (int)strlen(s);
+  if (*o + n >= out_len) return -1;
+  memcpy(out + *o, s, (size_t)n);
+  *o += n;
+  return 0;
+}
+
+static int moonui_hotkey_parse_chord(const char *chord, int len, int fmt,
+                                     char *out, int out_len) {
+  char buf[128];
+  char key[32];
+  char kname[32];
+  int i, start, tl, j, o;
+  int cmd = 0, ctrl = 0, alt = 0, shift = 0, seen_key = 0;
+  if (out == NULL || out_len <= 0) return -1;
+  out[0] = '\0';
+  if (len == 0) return 0;
+  if (chord == NULL || len < 0 || len >= (int)sizeof(buf)) return -1;
+  memcpy(buf, chord, (size_t)len);
+  buf[len] = '\0';
+  key[0] = '\0';
+  i = 0;
+  while (i < len) {
+    start = i;
+    while (i < len && buf[i] != '+') i += 1;
+    tl = i - start;
+    if (tl == 0) return -1;
+    for (j = start; j < i; j += 1) {
+      char c = buf[j];
+      if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+      buf[j] = c;
+    }
+    if (tl == 3 && memcmp(buf + start, "cmd", 3) == 0) {
+      cmd = 1;
+    } else if ((tl == 4 && memcmp(buf + start, "ctrl", 4) == 0) ||
+               (tl == 7 && memcmp(buf + start, "control", 7) == 0)) {
+      ctrl = 1;
+    } else if ((tl == 3 && memcmp(buf + start, "alt", 3) == 0) ||
+               (tl == 6 && memcmp(buf + start, "option", 6) == 0)) {
+      alt = 1;
+    } else if (tl == 5 && memcmp(buf + start, "shift", 5) == 0) {
+      shift = 1;
+    } else {
+      if (seen_key || tl >= (int)sizeof(key)) return -1;
+      memcpy(key, buf + start, (size_t)tl);
+      key[tl] = '\0';
+      seen_key = 1;
+    }
+    if (i < len) i += 1; /* 跳过 '+' */
+  }
+  if (!seen_key) return -1;
+  if (!(cmd || ctrl || alt)) return -1;
+  if (strlen(key) == 1) {
+    char c = key[0];
+    if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+      kname[0] = c;
+      kname[1] = '\0';
+    } else if (c == ',') {
+      strcpy(kname, "comma");
+    } else if (c == '.') {
+      strcpy(kname, "period");
+    } else if (c == '/') {
+      strcpy(kname, "slash");
+    } else if (c == ';') {
+      strcpy(kname, "semicolon");
+    } else if (c == '\'') {
+      strcpy(kname, "apostrophe");
+    } else if (c == '[') {
+      strcpy(kname, "bracketleft");
+    } else if (c == ']') {
+      strcpy(kname, "bracketright");
+    } else if (c == '-') {
+      strcpy(kname, "minus");
+    } else if (c == '=') {
+      strcpy(kname, "equal");
+    } else if ((int)c == 96) {
+      strcpy(kname, "grave");
+    } else if ((int)c == 92) {
+      strcpy(kname, "backslash");
+    } else {
+      return -1;
+    }
+  } else if (strcmp(key, "space") == 0) {
+    strcpy(kname, "space");
+  } else if (strcmp(key, "enter") == 0 || strcmp(key, "return") == 0) {
+    strcpy(kname, "Return");
+  } else if (strcmp(key, "tab") == 0) {
+    strcpy(kname, "Tab");
+  } else if (strcmp(key, "escape") == 0 || strcmp(key, "esc") == 0) {
+    strcpy(kname, "Escape");
+  } else if (strcmp(key, "backspace") == 0) {
+    strcpy(kname, "BackSpace");
+  } else if (strcmp(key, "left") == 0) {
+    strcpy(kname, "Left");
+  } else if (strcmp(key, "right") == 0) {
+    strcpy(kname, "Right");
+  } else if (strcmp(key, "up") == 0) {
+    strcpy(kname, "Up");
+  } else if (strcmp(key, "down") == 0) {
+    strcpy(kname, "Down");
+  } else if (key[0] == 'f' && key[1] >= '1' && key[1] <= '9' &&
+             key[2] == '\0') {
+    kname[0] = 'F';
+    kname[1] = key[1];
+    kname[2] = '\0';
+  } else if (key[0] == 'f' && key[1] == '1' && key[2] >= '0' && key[2] <= '2' &&
+             key[3] == '\0') {
+    kname[0] = 'F';
+    kname[1] = '1';
+    kname[2] = key[2];
+    kname[3] = '\0';
+  } else {
+    return -1;
+  }
+  o = 0;
+  if (fmt == 0) {
+    if (cmd && moonui_hotkey_append(out, &o, out_len, "LOGO+") != 0) return -1;
+    if (ctrl && moonui_hotkey_append(out, &o, out_len, "CTRL+") != 0) return -1;
+    if (alt && moonui_hotkey_append(out, &o, out_len, "ALT+") != 0) return -1;
+    if (shift && moonui_hotkey_append(out, &o, out_len, "SHIFT+") != 0) return -1;
+  } else {
+    if (cmd && moonui_hotkey_append(out, &o, out_len, "<Super>") != 0) return -1;
+    if (ctrl && moonui_hotkey_append(out, &o, out_len, "<Ctrl>") != 0) return -1;
+    if (alt && moonui_hotkey_append(out, &o, out_len, "<Alt>") != 0) return -1;
+    if (shift && moonui_hotkey_append(out, &o, out_len, "<Shift>") != 0) return -1;
+  }
+  if (moonui_hotkey_append(out, &o, out_len, kname) != 0) return -1;
+  out[o] = '\0';
+  return 0;
 }
 
 /* ===================== 以下为 P3 真实函数体（由 REAL 字典注入） ===================== */
@@ -3788,11 +3932,6 @@ int moonui_native_sfx_play(const char *wav, int len) {
   return -3;
 }
 
-int moonui_native_hotkey_bind(moonui_closure_id_fn fn, void *closure,
-                              const char *chord, int len, int code) {
-  return -4;
-}
-
 moonui_ptr moonui_native_audio_probe(const char *path, int len) {
   return (moonui_ptr)moonbit_make_bytes(0, 0);
 }
@@ -4141,6 +4280,8 @@ int moonui_native_now_playing_set(const char *title, int title_len,
 int moonui_native_media_probe(int code) { return 0; }
 int moonui_native_hotkey_probe(int code) { return 0; }
 int moonui_native_hotkey_probe_id(int id) { return 0; }
+int moonui_native_hotkey_bind(moonui_closure_id_fn fn, void *closure,
+                              const char *chord, int len, int code) { return 0; }
 moonui_ptr moonui_native_hud_create(int x, int y, int w, int h) { return 0; }
 moonui_ptr moonui_native_hud_create_attached(moonui_ptr owner, int corner,
                                              int dx, int dy, int w, int h) { return 0; }

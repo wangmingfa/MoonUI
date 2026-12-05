@@ -4374,7 +4374,8 @@ fn main raise {
   let mut tray_refresh_slot : () -> Unit = fn() { () }
   // 全局截屏热键的装/换/撤（`T486`）：`native_hotkey_bind` 那段要等窗口、
   // 回调、`rec_stop_slot`/`enter_capture` 都在手边才能写，主页的按键捕获却
-  // 先接上了；先占位（-4 = 本平台缺席），装好之后指过去。返回码见 adapter.h。
+  // 先接上了；先占位（-4 = 本平台缺席；Linux 已由 `T495` 接 portal），装好
+  // 之后指过去。返回码见 adapter.h。
   let mut hotkey_apply : (String) -> Int32 = fn(_c) { -4 }
   // 最近一次左键按下的位置（`T488`）：框架的 `DoubleClick` 事件只带"哪个
   // 目标"、不带坐标，而双击的第二击不再产 `MouseDown`（mac 见 `clickCount==2`
@@ -6797,8 +6798,10 @@ fn main raise {
                       -3 => {
                         // 旧的那枚在装新键之前就被撤了：装不上就把上一次的
                         // 键位装回来，别让"换键失败"顺手丢掉原来能用的热键。
+                        // Linux 的 -3 是 portal/会话不可用；"组合被占"由系统
+                        // 授权对话框异步裁决，同步这里拿不到，文案两者都覆盖。
                         let _ = hotkey_apply(settings.hotkey)
-                        shot.status = "该组合已被其它应用占用，换一个（Esc 取消）"
+                        shot.status = "这个组合不可用（可能被占用或系统不允许），换一个（Esc 取消）"
                       }
                       -1 => {
                         let _ = hotkey_apply(settings.hotkey)

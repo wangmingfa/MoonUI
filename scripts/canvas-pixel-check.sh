@@ -1016,6 +1016,18 @@ ck("hotkeys BindShortcuts 嵌套容器用 @ 前缀收已构建 GVariant",
    hk.includes('g_variant_builder_add(&params, "@a{sv}", op)') &&
    !hk.includes('g_variant_builder_add(&shortcuts, "(sa{sv})", id, &one)'),
    "裸数组格式 (sa{sv})/a(sa{sv})/a{sv} 收 builder 或已构建值会错乱判外层 builder invalid → builder_end 返 NULL → g_variant_new 拿 null 数组 abort，真机启动即崩");
+ck("hotkey_bind 已是真实现（T495）",
+   gen.includes("hotkeys_gtk.inc") &&
+   !gen.includes('ABSENT.set("moonui_native_hotkey_bind"') &&
+   hk.includes("int moonui_native_hotkey_bind(") &&
+   hk.includes("moonui_hotkey_parse_chord") &&
+   hk.includes("moonui_hotkey_trigger_format"),
+   "T486 的 Linux 半又退回缺席表了");
+ck("hotkey_bind 自定义键用独立 portal 会话",
+   hk.includes("moonui_hotkey_custom") &&
+   hk.includes("moonui_hotkey_slot_ensure") &&
+   hk.includes("slot->trigger"),
+   "portal 一个会话只能 BindShortcuts 一次，自定义键不能和固定三键挤在一起");
 
 /* ③c T334 / T335：Linux 真机「启动崩两笔 + 鼠标整体偏下」的静态判据（生成器与生成物
  * 都要守住，防止下一次手改生成物后漂移——T300 的旧账）。 */
@@ -1065,9 +1077,10 @@ ck("canvas 自检有 T306 两组且被调用",
    cself.includes("static void t_mpris_local(void)") && cself.includes("t_mpris_local();") &&
    cself.includes("static void t_mpris_dbus(void)") && cself.includes("t_mpris_dbus();"),
    "T306 真 GDBus 判据没接上");
-ck("canvas 自检有 T308 组且被调用",
-   cself.includes("static void t_hotkeys(void)") && cself.includes("t_hotkeys();"),
-   "T308 全局热键判据没接上");
+ck("canvas 自检有 T308/T495 热键组且被调用",
+   cself.includes("static void t_hotkeys(void)") && cself.includes("t_hotkeys();") &&
+   cself.includes("hotkey_bind 空串撤键"),
+   "T308/T495 全局热键判据没接上");
 ck("canvas T308 组先探 portal 在场则 SKIP（不弹授权对话框）",
    cself.includes("NameHasOwner") && cself.includes("避免弹授权对话框"),
    "自动化判据不能在用户桌面上弹 portal 授权对话框");

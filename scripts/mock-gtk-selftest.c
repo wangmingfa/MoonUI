@@ -2518,6 +2518,91 @@ int main(void) {
     expect_str("desc 2", moonui_hotkey_desc(2), "Next track");
     expect_str("desc 表外空串", moonui_hotkey_desc(3), "");
     expect_str("desc 负数空串", moonui_hotkey_desc(-1), "");
+
+    /* ---- T495：自定义 chord → preferred-trigger 解析 ----
+     * fmt 0 = XDG shortcuts spec（KDE），fmt 1 = GTK accelerator（GNOME）。 */
+    {
+      char trig[160];
+      char small[4];
+      /* 空串：成功且输出为空（调用方当撤键）。 */
+      expect_int("chord 空串", moonui_hotkey_parse_chord("", 0, 0, trig,
+                                                         (int)sizeof(trig)), 0);
+      expect_str("chord 空串输出", trig, "");
+      expect_int("chord NULL len0", moonui_hotkey_parse_chord(NULL, 0, 0, trig,
+                                                             (int)sizeof(trig)), 0);
+      expect_int("chord NULL len1", moonui_hotkey_parse_chord(NULL, 1, 0, trig,
+                                                             (int)sizeof(trig)), -1);
+      /* spec 格式：修饰键 + xkb keysym。 */
+      expect_int("chord spec ctrl+alt+a",
+                 moonui_hotkey_parse_chord("ctrl+alt+a", 10, 0, trig,
+                                           (int)sizeof(trig)), 0);
+      expect_str("chord spec ctrl+alt+a 输出", trig, "CTRL+ALT+a");
+      expect_int("chord spec cmd+shift+4",
+                 moonui_hotkey_parse_chord("cmd+shift+4", 11, 0, trig,
+                                           (int)sizeof(trig)), 0);
+      expect_str("chord spec cmd→LOGO", trig, "LOGO+SHIFT+4");
+      expect_int("chord spec 全修饰键",
+                 moonui_hotkey_parse_chord("cmd+ctrl+alt+shift+x", 20, 0, trig,
+                                           (int)sizeof(trig)), 0);
+      expect_str("chord spec 全修饰键输出", trig, "LOGO+CTRL+ALT+SHIFT+x");
+      expect_int("chord spec enter",
+                 moonui_hotkey_parse_chord("ctrl+alt+enter", 14, 0, trig,
+                                           (int)sizeof(trig)), 0);
+      expect_str("chord spec enter→Return", trig, "CTRL+ALT+Return");
+      expect_int("chord spec f12",
+                 moonui_hotkey_parse_chord("ctrl+alt+f12", 12, 0, trig,
+                                           (int)sizeof(trig)), 0);
+      expect_str("chord spec f12", trig, "CTRL+ALT+F12");
+      expect_int("chord spec left",
+                 moonui_hotkey_parse_chord("ctrl+alt+left", 13, 0, trig,
+                                           (int)sizeof(trig)), 0);
+      expect_str("chord spec left", trig, "CTRL+ALT+Left");
+      expect_int("chord spec 逗号",
+                 moonui_hotkey_parse_chord("ctrl+alt+,", 10, 0, trig,
+                                           (int)sizeof(trig)), 0);
+      expect_str("chord spec 逗号→comma", trig, "CTRL+ALT+comma");
+      expect_int("chord 大写输入",
+                 moonui_hotkey_parse_chord("CTRL+ALT+A", 10, 0, trig,
+                                           (int)sizeof(trig)), 0);
+      expect_str("chord 大写输入归一", trig, "CTRL+ALT+a");
+      /* GTK 格式：修饰键写成 <Ctrl>/<Super>。 */
+      expect_int("chord gtk ctrl+shift+a",
+                 moonui_hotkey_parse_chord("ctrl+shift+a", 12, 1, trig,
+                                           (int)sizeof(trig)), 0);
+      expect_str("chord gtk 输出", trig, "<Ctrl><Shift>a");
+      expect_int("chord gtk cmd+alt+space",
+                 moonui_hotkey_parse_chord("cmd+alt+space", 13, 1, trig,
+                                           (int)sizeof(trig)), 0);
+      expect_str("chord gtk Super", trig, "<Super><Alt>space");
+      /* 负向：没有非 shift 修饰键 / 缺键 / 多键 / 空 token / 表外键 / 缓冲太小。 */
+      expect_int("chord 只 shift 拒收",
+                 moonui_hotkey_parse_chord("shift+a", 7, 0, trig,
+                                           (int)sizeof(trig)), -1);
+      expect_int("chord 无修饰键拒收",
+                 moonui_hotkey_parse_chord("a", 1, 0, trig,
+                                           (int)sizeof(trig)), -1);
+      expect_int("chord 缺键拒收",
+                 moonui_hotkey_parse_chord("ctrl", 4, 0, trig,
+                                           (int)sizeof(trig)), -1);
+      expect_int("chord 尾加号拒收",
+                 moonui_hotkey_parse_chord("ctrl+", 5, 0, trig,
+                                           (int)sizeof(trig)), -1);
+      expect_int("chord 空 token 拒收",
+                 moonui_hotkey_parse_chord("ctrl++a", 7, 0, trig,
+                                           (int)sizeof(trig)), -1);
+      expect_int("chord 两枚键拒收",
+                 moonui_hotkey_parse_chord("ctrl+a+b", 8, 0, trig,
+                                           (int)sizeof(trig)), -1);
+      expect_int("chord 表外键拒收",
+                 moonui_hotkey_parse_chord("ctrl+alt+unknown", 16, 0, trig,
+                                           (int)sizeof(trig)), -1);
+      expect_int("chord f13 拒收",
+                 moonui_hotkey_parse_chord("ctrl+alt+f13", 12, 0, trig,
+                                           (int)sizeof(trig)), -1);
+      expect_int("chord 缓冲太小拒收",
+                 moonui_hotkey_parse_chord("ctrl+alt+a", 10, 0, small,
+                                           (int)sizeof(small)), -1);
+    }
   }
   if (g_fails == 0) {
     printf("[selftest] OK：%d 项纯逻辑判据全绿\n", g_checks);

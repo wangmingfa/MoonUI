@@ -1879,10 +1879,10 @@ X11 明确不做，诚实缺席）。
   221/221；`abi-symbols` 300 个声明三端全有定义；`abi-coverage` 基线
   mac real +1 / windows absent +1 / linux absent +1；`mock-gtk` 688 项；
   `gtk4-sysroot` 两套最低口径。
-- **边界**：Windows/Linux 没有自定义全局热键（设置页如实报「本平台暂不支持」，
-  不假装成功）；Carbon 热键不需要辅助功能授权，但组合被占会回 -3 并在状态行
-  提示；探针 `MOON_SHOT_HOTKEY_PROBE` 在没配热键时临时借 ⌘⌥Space 装一枚，只在
-  探针进程里生效。
+- **边界**：Windows 没有自定义全局热键（设置页如实报「本平台暂不支持」，不假装
+  成功）；Linux 由 `T495` 接上 GlobalShortcuts portal（异步授权，portal 不在回
+  -3）；Carbon 热键不需要辅助功能授权，但组合被占会回 -3 并在状态行提示；探针
+  `MOON_SHOT_HOTKEY_PROBE` 在没配热键时临时借 ⌘⌥Space 装一枚，只在探针进程里生效。
 
 ---
 
@@ -2044,6 +2044,38 @@ X11 明确不做，诚实缺席）。
   `Event(2, "clicked", ...)` → `TRAY_ACTION action=settings`。
 - **边界**：非 KDE/没有 StatusNotifierWatcher 的桌面仍返回 -1；图标按
   32×32 单尺寸交给宿主缩放。
+
+---
+
+## T495 Linux 自定义全局热键：独立 GlobalShortcuts portal 会话（2026-12-05）
+
+- **背景**：`T486` 只在 mac 落地；Linux `hotkey_bind` 一直按缺席表回 -4，设置页
+  只能报「本平台暂不支持」。Linux 固定三键（`T308`）已走 portal，缺的是自定义
+  一枚的会话与 chord 映射。
+- **实现**（`backends/native-linux/hotkeys_gtk.inc`，走既有 ABI，零新符号）：
+  - portal 一个会话只能 `BindShortcuts` 一次，所以自定义键另开独立会话，不与
+    固定三键挤；
+  - chord 按桌面转 `preferred-trigger`：KDE 用 XDG shortcuts spec（`LOGO`/
+    `CTRL`/`ALT`/`SHIFT` + xkb keysym，`cmd`→LOGO/Super），GNOME 等用 GTK
+    accelerator；
+  - 空串关会话撤键；换键先关旧会话再开新会话（可能重新弹授权框）；
+  - 解析器在生成器的 prelude 里（纯逻辑，假头构建也真跑），生成器把
+    `hotkey_bind` 从 `ABSENT` 表移除，`adapter.h` / `ffi.mbt` 段注同步。
+- **启动**：`scripts/run-moon-shot-linux.sh` 临时装 `moonshot.desktop` 并用
+  `systemd-run --user --scope --unit=app-moonshot-<rand>` 启动，退出还原；
+  `--dry-run` 只验命令与清理。从 Trae 终端直跑仍是 -3（portal 的 host app id
+  规则，预期），不要用它判断实现是否装好。
+- **判据**：mock 第 26 组 33 项 chord 解析；canvas 自检 `t_hotkeys` 新增自定义键
+  边界（-1 / 0 / portal 缺席 -3 + 闭包配平 / probe 仍 -1）；静态闸新增 2 条；
+  `moon check --deny-warn`、`moon test examples/moon-shot-native` 224/224、
+  `mock-gtk` / `abi-symbols` / `gc-sections` 过。真机 KDE 在 Trae 终端（Chromium
+  app scope、无 `moonshot.desktop`）跑 `MOON_SHOT_HOTKEY_PROBE=1`，portal 明确回
+  `NotAllowed: An app id is required`，`hotkey_bind` 回 -3 并在 stderr 打出原因；
+  真授权/真按键要从桌面菜单（app scope + `.desktop`）启动后人工点同意并按键复验。
+- **边界**：portal 不在（xvfb / 无 GlobalShortcuts 桌面）→ -3；KDE 终端直跑缺
+  host app id 也回 -3（先落 `.desktop` 或从菜单启动）；授权对话框的「组合被占」
+  异步裁决，`hotkey_bind` 同步只回 0（已请求）；用户可在系统对话框里改键，应用侧
+  仍显示原 chord；Windows 仍 -4。
 
 ---
 

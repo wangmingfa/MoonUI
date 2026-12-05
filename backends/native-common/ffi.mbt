@@ -4081,7 +4081,8 @@ extern "c" fn c_hotkey_bind(
 ///|
 /// 自定义全局热键（`T486`）：只装 `chord` 这一枚（空串 = 撤掉），按下时把
 /// `code` 投给 `cb`。返回 0 收下 / -1 chord 解析不出 / -2 未初始化 /
-/// -3 系统拒绝（占用）/ -4 本平台缺席（Windows、Linux）。见 adapter.h 段注。
+/// -3 系统拒绝或 portal 不可用 / -4 本平台缺席（仅 Windows；Linux 走
+/// GlobalShortcuts portal，`T495`）。见 adapter.h 段注。
 pub fn native_hotkey_bind(
   chord : String,
   code : Int32,

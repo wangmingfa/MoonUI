@@ -92,4 +92,8 @@ echo "    按键盘 Play/Pause·Next·Prev 真暂停/切歌？__；顶栏点暂�
 echo "  E 全局热键（T308，另跑 examples/lunamusic-canvas-native；需 GNOME 48+ 的 GlobalShortcuts portal）："
 echo "    装热键后 portal 弹授权对话框、列出 Play/Pause·Previous·Next 三条？__；同意（或改键）后按 Ctrl+Alt+Space/←/→ 真暂停/切歌？__；"
 echo "    取消授权则快捷键不生效（probe 仍可回流）？__；退出后会话关闭、快捷键释放？__（CI 无 portal，这段只能真机验）"
+echo "  E2 自定义全局热键（T495，moon-shot）：跑 scripts/run-moon-shot-linux.sh"
+echo "     （临时装 moonshot.desktop + app scope；终端直跑会回 NotAllowed: An app id is required，属预期 -3）？__；"
+echo "     portal 弹授权对话框、列出 Screenshot？__；同意后按设置里的键真唤起截屏？__；"
+echo "     换键先关旧会话再弹一次授权、旧键失效？__；空串撤键后按键不再触发？__"
 exit "$rc"

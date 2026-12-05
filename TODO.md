@@ -14,7 +14,8 @@
   **永不复用、永不重排**。这文件是会进出的——做完一个月就删（上面第三条），一重排，README、提交信息、
   代码注释里所有"第几号"就集体指错。这坑刚撞过：2026-10-09 之前有条目按**行号**引用（"上面第 30 条"），
   两轮同步之后条目错位两行，那号谁也对不上，所以行号不算锚点，引用一律写永久号。
-  计数器：下一条新条目用 `T485`（2026-12-04 补记：`T478` moon-shot 水印旋转——
+  计数器：下一条新条目用 `T496`（2026-12-05 补记：`T495` Linux 自定义全局热键已落地；
+  2026-12-04 补记：`T478` moon-shot 水印旋转——
   三端补 `canvas_rotate` 原语（顺时针为正、受 save/restore 管，1 条新 ABI），
   设置页第 7 行进入水印页，预览与烧入共用同一份平铺布局；`T479` 水印颜色——
   9 档色板 + 色块回显 + `watermark_color` 写盘，零新 ABI；`T480` 水印透明度——
@@ -2302,6 +2303,35 @@
   托盘函数不再恒 -1；非 KDE/没有 watcher 的桌面仍是 -1）；②真点托盘图标本机
   验不了（辅助功能授权），探针从菜单项回调之后灌；③托盘菜单无勾选态（`set_tray_menu`
   整树重设的既有限制）；④`MOON_SHOT_TRAY` 只在启动时读一次。
+- [x] `T495` **Linux 自定义全局热键：`hotkey_bind` 走独立 GlobalShortcuts portal 会话（2026-12-05 记 / 当日完成，`T486` 的 Linux 半）。**
+  **现状**：`T486` 在 mac 用 Carbon 注册了自定义一枚，Windows 半是空桩（-4）；Linux 的
+  `hotkey_bind` 之前也按缺席表回 -4，设置页只能显示"本平台暂不支持"。但 Linux 固定三键
+  （`T308`）已经走 `xdg-desktop-portal` 的 GlobalShortcuts，缺的只是自定义一枚的会话与
+  chord 映射。
+  **实现**：`backends/native-linux/hotkeys_gtk.inc` 拆成两个独立槽（固定三键 / 自定义
+  一枚）——portal 协议规定一个会话只能 `BindShortcuts` 一次，所以不能挤在一起。自定义槽
+  按桌面把 chord 转 `preferred-trigger`：KDE 用 XDG shortcuts spec（`LOGO`/`CTRL`/`ALT`/
+  `SHIFT` + xkb keysym，`cmd`→LOGO/Super），GNOME 等用 GTK accelerator；空串关会话撤键，
+  换键先关旧会话再开新会话（可能重新弹授权框）。生成器把 `hotkey_bind` 从 `ABSENT` 表
+  移除；`adapter.h` 与 `ffi.mbt` 段注同步。
+  **判据**：mock 第 26 组新增 chord 解析 33 项（spec/GTK 两套格式、`cmd`→LOGO、标点/F
+  键/方向键、只 shift/缺键/多键/空 token/表外键/缓冲太小负例）；canvas 自检 `t_hotkeys`
+  新增自定义键边界（解析失败 -1、空串 0、portal 缺席 -3 且闭包装退配平、失败后 probe 仍
+  -1）；`scripts/canvas-pixel-check.sh` 新增静态断言（不再缺席、独立会话、parser/format
+  帮手在实现里）。`moon check --deny-warn`、`moon test examples/moon-shot-native`
+  224/224、`mock-gtk` / `abi-symbols` / `gc-sections` 过。真机 KDE 在 Trae 终端
+  （Chromium app scope、无 `moonshot.desktop`）跑 `MOON_SHOT_HOTKEY_PROBE=1`，
+  portal 明确回 `NotAllowed: An app id is required`，`hotkey_bind` 回 -3 并在
+  stderr 打出原因——这不是解析/绑定 bug：xdg-desktop-portal 1.22 的 host app id
+  由 systemd app scope + 对应 `.desktop` 决定，终端直跑没有 app id。
+  `scripts/run-moon-shot-linux.sh` 负责临时装 `moonshot.desktop` 并用
+  `systemd-run --user --scope --unit=app-moonshot-<rand>` 启动（退出还原，
+  `--dry-run` 只验命令与清理），用它启动后再人工点授权并按键复验。
+  **边界**：①portal 不在（xvfb / 无 GlobalShortcuts 的桌面）→ -3；KDE 终端直跑
+  缺 host app id 也回 -3（先落 `.desktop` 或从菜单启动）；②授权对话框的"组合被占"
+  是异步裁决，`hotkey_bind` 同步只回 0（已请求），不能当已生效；③用户可在系统对话框
+  里改键，应用侧仍显示原 chord；④Windows 仍 -4。
+
 - [x] `T444` **moon-shot 滚动长截图：匹配与拼接链（2026-12-01 记，`T443` 续；当日完成）**。
   `examples/moon-shot-native/scroll.mbt` 新增一条纯算法 + canvas 渲染的链：逐行
   签名（32 列灰度，`sig_build`）→ 相邻帧重叠检测（`find_overlap`，从最大重叠

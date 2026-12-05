@@ -5757,6 +5757,21 @@ static void t_hotkeys(void) {
   } else if (err != NULL) {
     g_error_free(err);
   }
+  /* T495：自定义一枚的同步边界。解析失败 / 空串撤键都不碰 portal，先钉住；
+   * 有效 chord 在 portal 缺席时诚实返 -3，闭包装了又退（引用配平）。 */
+  expect_rc(name, "hotkey_bind 无修饰键拒收",
+            moonui_native_hotkey_bind(on_hotkey, &cl1, "shift+a", 7, 7), -1);
+  expect_rc(name, "hotkey_bind 空串撤键",
+            moonui_native_hotkey_bind(on_hotkey, &cl1, "", 0, 7), 0);
+  if (!portal) {
+    long inc_b = g_worker_incref;
+    long dec_b = g_worker_decref;
+    expect_rc(name, "portal 缺席 hotkey_bind 自定义",
+              moonui_native_hotkey_bind(on_hotkey, &cl1, "ctrl+alt+a", 10, 7), -3);
+    expect_ll(name, "bind 失败装闭包一次", g_worker_incref - inc_b, 1);
+    expect_ll(name, "bind 失败退闭包配平", g_worker_decref - dec_b, 1);
+    expect_rc(name, "bind 失败后 probe 仍 -1", moonui_native_hotkey_probe(0), -1);
+  }
   if (portal) {
     /* portal 在场：武装会异步弹授权对话框，自动化判据不碰它（真机人工复验）。 */
     moonui_native_terminate();

@@ -2985,12 +2985,21 @@ int moonui_native_hotkey_probe_id(int id);
  * 清回调。同一时刻只记一枚：再调先撤上一枚。
  *
  * mac：Carbon RegisterEventHotKey（注册号 200，与固定三键共用一个事件 handler，
- * 键名表按 HIToolbox 物理键码）。Windows/Linux：**缺席**（Windows 热键段整体
- * 是空桩；Linux 全局热键走 portal，目前只装固定三键），返回 -4，调用方按
- * "本平台没有全局热键"处理，不假装成功。
+ * 键名表按 HIToolbox 物理键码）。
+ * Linux（`T495`）：GlobalShortcuts portal，**独立会话**——portal 协议规定一个
+ * 会话只能 BindShortcuts 一次，所以这枚不能和固定三键挤在一起。chord 按桌面转
+ * preferred-trigger：KDE 走 XDG shortcuts spec（LOGO/CTRL/ALT/SHIFT + xkb
+ * keysym，`cmd` 映射到 LOGO/Super），GNOME 等走 GTK accelerator（`<Super>`/
+ * `<Ctrl>`/...）。异步武装：0 = 已请求，用户授权对话框同意后才 firing；换键/
+ * 撤键会关旧会话再开新会话，可能重新弹一次授权框。
+ * 注意 KDE 的 portal 要求 host app id（systemd app scope + 对应 `.desktop`）：
+ * 从终端直跑没有 app id，CreateSession 回 NotAllowed，本函数按 -3 返回并往
+ * stderr 打 portal 原因；从桌面菜单/`.desktop` 启动才有宿主身份。
+ * Windows：**缺席**（热键段整体是空桩），返回 -4。
  *
  * 返回：0 = 收下；-1 = chord 解析不出 / 没有有效修饰键；-2 = 未初始化或装不上
- * 事件 handler；-3 = 系统拒绝（组合被别的应用占用）；-4 = 本平台缺席。 */
+ * 事件 handler；-3 = 系统拒绝 / portal 或会话不可用（Linux 的"组合被占"由系统
+ * 授权对话框异步裁决，这里同步拿不到）；-4 = 本平台缺席（仅 Windows）。 */
 int moonui_native_hotkey_bind(moonui_closure_id_fn fn, void *closure,
                               const char *chord, int len, int code);
 
