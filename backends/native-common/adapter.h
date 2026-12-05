@@ -376,8 +376,10 @@ moonui_native_screen_capture_display_excluding_window(int index, int x, int y,
  * 1 = 带。只影响之后拍到的帧，不改已拍到的。
  *
  * 与 `..._display_scaled`（录屏抓帧）是同一颗开关：录屏起录时按设置设 1/0，
- * 截图与保存前按截图设置设。mac 实装（SCK 配置的 `showsCursor`）；Windows /
- * Linux 的抓屏本就不合成指针，本条缺席返回 -2——调用方忽略即可，别当失败。
+ * 截图与保存前按截图设置设。mac 实装（SCK 配置的 `showsCursor`）；Linux 在
+ * KDE 上接 KWin CaptureScreen 的 `include-cursor`（`T499`），portal 回落路径
+ * 不合成指针；Windows 的抓屏本就不合成指针。Windows 返回 -2（缺席），
+ * 调用方忽略即可；Linux 返回 0（已收下开关，能否带指针取决于走哪条抓图路径）。
  * 返回 0 = 已设置；-2 = 本平台缺席。 */
 int moonui_native_screen_capture_cursor(int on);
 
@@ -389,11 +391,14 @@ int moonui_native_screen_capture_cursor(int on);
  * （Retina 的一半）抓帧就是靠它——每帧 PNG 小 4 倍，解码/编码一起降。
  *
  * `exclude_window`：0 = 按老口径排除本进程全部窗；非 0 = 只排除这一只窗
- * （与 `..._excluding_window` 同一条语义）。Windows / Linux 的抓屏没有排除
- * 档，忽略该参数。
+ * （与 `..._excluding_window` 同一条语义）。Windows 的抓屏没有排除档，忽略该
+ * 参数；Linux 在 KDE 上走 KWin CaptureScreen + 本地裁剪（`T499`），
+ * `exclude_window` 是屏保级本进程窗（已写 `excludeFromCapture`）时视为已排除，
+ * 其余非 0 值回空包让调用方走"藏覆盖窗"老路；非 KDE 仍忽略该参数、走 portal。
  *
  * 画面是否带鼠标指针由 `moonui_native_screen_capture_cursor` 决定（`T489`
- * 起录屏默认带、`T491` 起可配）。mac 目前实装；Windows / Linux 缺席。
+ * 起录屏默认带、`T491` 起可配）。mac / KDE 实装；Windows 与 portal 回落路径
+ * 不合成指针。
  *
  * 空 bytes = index 越界 / 尺寸非法 / 平台缺席 / 抓取失败。 */
 moonbit_bytes_t moonui_native_screen_capture_display_scaled(

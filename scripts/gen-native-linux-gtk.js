@@ -3667,17 +3667,16 @@ ABSENT.set("moonui_native_webview_load", `  return -2;`);
  * 死路——KDE 的 KWin 在合成器进程里给了官方旁路（脚本 API + D-Bus 回传，
  * Spectacle 的"光标下窗口"同一路数）。真实实现见 windows_gtk.inc 的
  * 「KWin 窗口枚举」段：非 KDE 桌面上 loadScript 失败，行为退回空包缺席。 */
-/* 按点抓窗口内容（`T438`）：与上一条同一条裁决——Wayland 既不暴露窗口坐标、
- * 也不允许客户端读别的应用的内容（安全模型如此，不是没实现）。空包是诚实缺席，
- * 调用方回落到"屏幕抓屏的那块"。 */
-/* `T498`：按点抓外部窗口内容改走 KWin ScreenShot2 CaptureWindow
- * （windows_gtk.inc + screen_gtk.inc），不再是空桩。 */
+/* 按点抓窗口内容（`T438`）：`T498` 起不再缺席。KDE / KWin 6 的
+ * `org.kde.KWin.ScreenShot2.CaptureWindow` 接受 `internalId`，能只拍一只窗、
+ * 不吃遮挡；实现见 screen_gtk.inc 的「KWin ScreenShot2 抓图」段。非 KDE 桌面
+ * 直接回空包，调用方回落到"屏幕抓屏的那块"（与旧口径一致）。 */
 /* PNG 直解矩形（`T464` 录屏提速）：只有 macOS 实装（ImageIO 直解）；Linux 与
  * Windows 同缺席，调用方回落画布解码路径，结果一致只是慢一些。 */
 ABSENT.set("moonui_native_png_rgba_crop", `  return moonbit_make_bytes(0, 0);`);
-/* 抓屏是否带鼠标指针（`T491`）：GDK4 的抓屏（`gdk_pixbuf_get_from_window`）本就不
- * 合成指针，两档无差；缺席返回 -2，调用方忽略。 */
-ABSENT.set("moonui_native_screen_capture_cursor", `  return -2;`);
+/* 抓屏是否带鼠标指针（`T491`）：`T499` 起由 KWin 的 CaptureArea
+ * `include-cursor` 选项真实现（见 screen_gtk.inc）；portal 回落路径仍不合成
+ * 指针，非 KDE 桌面上两档无差。 */
 /* 全局光标位置（`T440`）：GDK4 没有"无 surface 读全局指针"的口子，Wayland
  * 的安全模型本来也不让客户端问（X11 有 XQueryPointer，但已裁决只做 Wayland）。
  * 返回 INT32_MIN 哨兵（两半都是 0x80000000）——调用方按"不知道"退回主屏。
@@ -3727,7 +3726,9 @@ ABSENT.set("moonui_native_immersive_probe", `  return (int64_t)1 << 4;`);
 ABSENT.set("moonui_native_slider_knob_probe", `  return -2147483647 - 1;`);
 ABSENT.set("moonui_native_slider_click_probe", `  return -2147483647 - 1;`);
 ABSENT.set("moonui_native_snapshot_all", `  return -3;`);
-/* `T497`：窗口层级改由 KWin 脚本写 `keepAbove`（windows_gtk.inc），不再是空桩。 */
+/* 窗口层级（`T439` 旧口径是空操作，`T497` 起真实现）：KDE 上用 KWin 脚本写
+ * `keepAbove`，屏保级（level >= 2）再写 `excludeFromCapture`；实现见
+ * windows_gtk.inc 的「KWin 窗口控制」段。非 KDE 桌面仍是空操作。 */
 /* Dock / 任务栏图标（`T466`）：-3 = 本平台形态下不可用。X11 的
  * _NET_WM_STATE_SKIP_TASKBAR 要引 gdkx.h 并做 X11/Wayland 分叉（Wayland
  * 协议不提供该提示），这一轮不做；报 -3 而不是收下什么也不发生。 */

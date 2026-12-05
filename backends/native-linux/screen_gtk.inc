@@ -334,6 +334,15 @@ moonbit_bytes_t moonui_native_window_capture_at(int x, int y) {
   return ok ? out : moonbit_make_bytes(0, 0);
 }
 
+/* 抓屏是否带鼠标指针（`T491`）。KWin 路径读这个进程级开关（`include-cursor`），
+ * portal 回落路径本来就不合成指针。0 = 成功收下。 */
+static int moonui_screen_cursor_on = 0;
+
+int moonui_native_screen_capture_cursor(int on) {
+  moonui_screen_cursor_on = on != 0;
+  return 0;
+}
+
 moonbit_bytes_t moonui_native_screen_capture(int x, int y, int w, int h) {
   GDBusConnection *conn;
   GError *err = 0;
@@ -593,10 +602,76 @@ moonbit_bytes_t moonui_native_screen_capture_display(int index, int x, int y,
   return out;
 }
 
-/* 按显示器抓屏并缩放输出（`T464` 录屏提速）：与上一条同一份 portal 源，
- * 区别是目标 surface 直接建成 `out_w × out_h`，用 `cairo_scale` 在采样阶段
- * 缩好。portal 没有排除档，`which != 0` 时与 `..._excluding_window` 同口径
- * 诚实返回空包。 */
+/* `T499` 录屏的 KWin 路径：按显示器抓一块物理矩形，先求它的全局逻辑矩形
+ * （monitor 逻辑原点 + 块内逻辑偏移），用 CaptureArea + native-resolution 拿
+ * 物理像素，再缩到 out_w×out_h。成功时 *ok=1。 */
+static moonbit_bytes_t moonui_screen_capture_display_scaled_kwin(
+    int index, int x, int y, int w, int h, int out_w, int out_h, int *ok) {
+  GdkDisplay *d;
+  GListModel *mons;
+  GdkMonitor *m;
+  GdkRectangle geo;
+  char screen[128];
+  int sw;
+  int sh;
+  cairo_surface_t *src;
+  cairo_surface_t *dst;
+  cairo_t *cr;
+  moonbit_bytes_t out;
+
+  *ok = 0;
+  if (w <= 0 || h <= 0 || out_w <= 0 || out_h <= 0) {
+    return moonbit_make_bytes(0, 0);
+  }
+  d = gdk_display_get_default();
+  if (d == NULL) return moonbit_make_bytes(0, 0);
+  mons = gdk_display_get_monitors(d);
+  if (mons == NULL || (guint)index >= g_list_model_get_n_items(mons)) {
+    return moonbit_make_bytes(0, 0);
+  }
+  m = (GdkMonitor *)g_list_model_get_item(mons, (guint)index);
+  if (m == NULL) return moonbit_make_bytes(0, 0);
+  gdk_monitor_get_geometry(m, &geo);
+  g_object_unref(m);
+  /* CaptureArea 对非交互调用方回黑帧（真机取证见 moonui_kwin_shoot 段注），
+   * 改用 CaptureScreen 抓整块屏再本地裁 (x,y,w,h)。 */
+  if (!moonui_kwin_ctl_find_screen(geo.x, geo.y, geo.width, geo.height, screen,
+                                   (int)sizeof(screen))) {
+    return moonbit_make_bytes(0, 0);
+  }
+  src = moonui_kwin_shoot(screen, 0, 0, 0, 0, moonui_screen_cursor_on, 2);
+  if (src == NULL) return moonbit_make_bytes(0, 0);
+  sw = cairo_image_surface_get_width(src);
+  sh = cairo_image_surface_get_height(src);
+  if (sw <= 0 || sh <= 0) {
+    cairo_surface_destroy(src);
+    return moonbit_make_bytes(0, 0);
+  }
+  dst = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, out_w, out_h);
+  if (cairo_surface_status(dst) != CAIRO_STATUS_SUCCESS) {
+    cairo_surface_destroy(dst);
+    cairo_surface_destroy(src);
+    return moonbit_make_bytes(0, 0);
+  }
+  cr = cairo_create(dst);
+  /* 请求矩形是块内物理偏移；整屏物理帧里裁出它，再缩到 out 尺寸。 */
+  cairo_scale(cr, (double)out_w / (double)w, (double)out_h / (double)h);
+  cairo_set_source_surface(cr, src, (double)-x, (double)-y);
+  cairo_paint(cr);
+  cairo_destroy(cr);
+  cairo_surface_destroy(src);
+  out = moonui_screen_surface_png_ok(dst, ok);
+  cairo_surface_destroy(dst);
+  return out;
+}
+
+/* 按显示器抓屏并缩放输出（`T464` 录屏提速）：`T499` 起 KDE 上先走 KWin 的
+ * CaptureScreen（物理分辨率，可带/不带指针；覆盖窗与录屏 HUD 因
+ * `excludeFromCapture` 天然不进帧），本地裁出请求矩形再缩放；失败再回落 portal
+ * 整屏截图。CaptureArea 不用——它对非交互调用方回黑帧（见
+ * `moonui_kwin_shoot` 段注）。portal 没有排除档，`which != 0` 时与
+ * `..._excluding_window` 同口径诚实返回空包——除非那只窗是已标屏保级
+ * （level >= 2）的本进程窗，KWin 的排除已经生效。 */
 moonbit_bytes_t moonui_native_screen_capture_display_scaled(
     int index, int x, int y, int w, int h, int out_w, int out_h,
     moonui_ptr which) {
@@ -610,10 +685,16 @@ moonbit_bytes_t moonui_native_screen_capture_display_scaled(
   cairo_t *cr;
   GByteArray *bytes;
   moonbit_bytes_t out;
-  if (which != 0) {
+  if (index < 0 || w <= 0 || h <= 0 || out_w <= 0 || out_h <= 0) {
     return moonbit_make_bytes(0, 0);
   }
-  if (index < 0 || w <= 0 || h <= 0 || out_w <= 0 || out_h <= 0) {
+  if (which == 0 || moonui_kwin_ctl_is_excluded_window(which)) {
+    int ok = 0;
+    moonbit_bytes_t kb = moonui_screen_capture_display_scaled_kwin(
+        index, x, y, w, h, out_w, out_h, &ok);
+    if (ok) return kb;
+  }
+  if (which != 0) {
     return moonbit_make_bytes(0, 0);
   }
   d = gdk_display_get_default();

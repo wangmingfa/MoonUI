@@ -2872,6 +2872,32 @@ fn main raise {
     }
     return
   }
+  // 取证开关（`T499`）：`MOON_SHOT_DEMO_SCALED=<png 路径>` 走一次录屏用的
+  // `display_scaled` 抓屏（半尺寸、`which=0`），落盘再退出。KWin 上这条链走
+  // CaptureScreen + 本地裁剪，不用开窗 / 进录屏就能核对尺寸与内容。
+  if @env.get_env_var("MOON_SHOT_DEMO_SCALED") is Some(path) {
+    let sw = if pw > 1 { pw / 2 } else { pw }
+    let sh = if ph > 1 { ph / 2 } else { ph }
+    let idx = if display_index >= 0 { display_index } else { 0 }
+    let png2 = @native-common.native_screen_capture_display_scaled(
+      idx,
+      0,
+      0,
+      pw,
+      ph,
+      sw,
+      sh,
+      exclude=None,
+    )
+    println("SCALED bytes=\{png2.length()} out=\{sw}x\{sh}")
+    if png2.length() > 0 {
+      @moonui.Fs::write_bytes_atomic(path, png2) catch {
+        _ => println("SCALED 写盘失败：\{path}")
+      }
+      println("SCALED 落盘：\{path}")
+    }
+    return
+  }
   // 取证开关：`MOON_SHOT_FORCE_NO_CAPTURE=1` 把抓到的图丢掉，走"没有底图"那条
   // 分支。本机有屏幕录制授权，真跑不出失败态；不做成可复现的，改完这段提示就
   // 只能靠别人在别的机器上截一张图来验。

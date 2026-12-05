@@ -1453,6 +1453,17 @@ static int moonui_kwin_ctl_get_position(GtkWidget *win, int *px, int *py) {
   return 0;
 }
 
+/* 显示器逻辑矩形 → KWin 输出名的最近一次解析结果（按帧复用的缓存）。 */
+typedef struct {
+  int gx;
+  int gy;
+  int gw;
+  int gh;
+  int valid;
+  char name[128];
+} MoonuiKWinScreenName;
+static MoonuiKWinScreenName moonui_kwin_screen_name;
+
 /* `T499`：把 GDK 的显示器逻辑矩形翻译成 KWin 输出名（CaptureScreen 按名字
  * 抓屏）。按几何匹配而不是索引顺序——GDK 的 monitor 顺序与 KWin 的
  * `workspace.screens` 不保证一致。拿不到名字回 0，调用方回落 portal。 */
@@ -1461,6 +1472,14 @@ static int moonui_kwin_ctl_find_screen(int gx, int gy, int gw, int gh,
   GString *js;
 
   if (!moonui_kwin_enabled()) return 0;
+  /* 录屏每帧都要这块屏的输出名。KWin 脚本一次往返虽快，按帧 load/unload
+   * 脚本不值得——按 GDK 逻辑矩形缓存最近一次结果，几何变了才重问。 */
+  if (moonui_kwin_screen_name.valid && moonui_kwin_screen_name.gx == gx &&
+      moonui_kwin_screen_name.gy == gy && moonui_kwin_screen_name.gw == gw &&
+      moonui_kwin_screen_name.gh == gh) {
+    snprintf(out, (size_t)cap, "%s", moonui_kwin_screen_name.name);
+    return 1;
+  }
   moonui_kctrl.done = 0;
   moonui_kctrl.found = 0;
   moonui_kctrl.id[0] = '\0';
@@ -1489,6 +1508,13 @@ static int moonui_kwin_ctl_find_screen(int gx, int gy, int gw, int gh,
   g_string_free(js, TRUE);
   moonui_kwin_ctl_wait(400);
   if (!moonui_kctrl.found || moonui_kctrl.id[0] == '\0') return 0;
+  snprintf(moonui_kwin_screen_name.name, sizeof(moonui_kwin_screen_name.name),
+           "%s", moonui_kctrl.id);
+  moonui_kwin_screen_name.gx = gx;
+  moonui_kwin_screen_name.gy = gy;
+  moonui_kwin_screen_name.gw = gw;
+  moonui_kwin_screen_name.gh = gh;
+  moonui_kwin_screen_name.valid = 1;
   snprintf(out, (size_t)cap, "%s", moonui_kctrl.id);
   return 1;
 }

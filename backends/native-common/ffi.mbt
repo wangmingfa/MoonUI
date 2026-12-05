@@ -1224,8 +1224,10 @@ pub fn native_screen_capture_display_scaled(
 
 ///|
 /// 抓屏是否带鼠标指针（`T491`）：全局开关，0 = 不带、1 = 带。只影响之后拍到的
-/// 帧，不改已经拍到的。返回 0 = 已设置；-2 = 本平台缺席（Windows / Linux 的
-/// 抓屏本就不合成指针），调用方忽略即可，别当失败。
+/// 帧，不改已经拍到的。返回 0 = 已设置；-2 = 本平台缺席。mac 走 SCK 的
+/// `showsCursor`；Linux 在 KDE 上走 KWin CaptureScreen 的 `include-cursor`
+/// （`T499`，portal 回落路径不带指针）、返回 0；Windows 返回 -2，调用方忽略
+/// 即可，别当失败。
 ///
 /// 与录屏抓帧是同一颗开关：截屏按「截图包含鼠标」设，起录按「录屏包含鼠标」设。
 extern "c" fn c_screen_capture_cursor(on : Int32) -> Int32 = "moonui_native_screen_capture_cursor"

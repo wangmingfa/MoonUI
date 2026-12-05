@@ -14,7 +14,7 @@
   **永不复用、永不重排**。这文件是会进出的——做完一个月就删（上面第三条），一重排，README、提交信息、
   代码注释里所有"第几号"就集体指错。这坑刚撞过：2026-10-09 之前有条目按**行号**引用（"上面第 30 条"），
   两轮同步之后条目错位两行，那号谁也对不上，所以行号不算锚点，引用一律写永久号。
-  计数器：下一条新条目用 `T496`（2026-12-05 补记：`T495` Linux 自定义全局热键已落地；
+  计数器：下一条新条目用 `T500`（2026-12-05 补记：`T495` Linux 自定义全局热键已落地；
   2026-12-04 补记：`T478` moon-shot 水印旋转——
   三端补 `canvas_rotate` 原语（顺时针为正、受 save/restore 管，1 条新 ABI），
   设置页第 7 行进入水印页，预览与烧入共用同一份平铺布局；`T479` 水印颜色——
@@ -2331,6 +2331,37 @@
   缺 host app id 也回 -3（先落 `.desktop` 或从菜单启动）；②授权对话框的"组合被占"
   是异步裁决，`hotkey_bind` 同步只回 0（已请求），不能当已生效；③用户可在系统对话框
   里改键，应用侧仍显示原 chord；④Windows 仍 -4。
+- [ ] `T496` **非 KDE Wayland 的窗口枚举空等 500ms（2026-12-05 记）**。
+  `moonui_native_window_list*` 只走 KWin 脚本（`windows_gtk.inc` 的
+  `moonui_kwin_enumerate`）。非 KDE 桌面 `loadScript` 失败后 `done` 仍为 0，
+  两条入口都在当前线程泵 main context 空等满 500ms 才返回空包；moon-shot 的
+  `refresh_windows` 在悬停期间按 250ms 慢节流调用它，GNOME 等桌面会每次卡住
+  应用逻辑半秒，再退回手动框选。
+  **修法**：入口先按 `XDG_CURRENT_DESKTOP` 或 `org.kde.KWin` 的存在性做一次
+  探测，非 KDE 立即返回空包（`done=1` 或直接返回），只在 KDE 走脚本 + 500ms
+  等待；判据可做纯逻辑/静态断言，真机在 GNOME 上量一次 `window_list` 耗时
+  <10ms。
+  **边界**：非 KDE 仍没有窗口枚举（Wayland 协议不提供），本条只消掉空等；
+  悬停自动框选仍只在 KDE 可用。
+- [x] `T497` **Linux 窗口层级 / 摆位 / 读位（2026-12-05 记，当日完成）**。
+  `windows_gtk.inc` 新增 KWin 控制脚本：`window_set_level` 写 `keepAbove`
+  （2 级另写 `excludeFromCapture`，覆盖窗与录屏 HUD 不进抓图）；
+  `window_set_position` 写 `frameGeometry`（物理 → 逻辑按主屏分数缩放），
+  `window_position` 用同一坐标回读；贴图窗标题加序号，保证按 pid + 标题定位
+  唯一。**非 KDE 仍是空操作**。真机判据：region demo 覆盖窗 `above=true
+  excl=true layer=5`；pin demo 位置 round-trip `(48,48)` / `(96,96)`。
+- [x] `T498` **Linux 按点窗口抓图（2026-12-05 记，当日完成）**。
+  `window_capture_at` 先用 KWin 脚本按点命中 `internalId`（排本应用 app-id、
+  `excludeFromCapture`、已退出客户端的僵尸窗），再走 ScreenShot2
+  `CaptureWindow`，不吃遮挡。真机判据：`MOON_SHOT_DEMO_WINDOWS=1` 出图
+  1431×818 / 159KB（此前恒 0 字节）；非 KDE 回空包。
+- [x] `T499` **Linux 录屏抓帧走 KWin（2026-12-05 记，当日完成）**。
+  `screen_capture_display_scaled` 在 KDE 上改走 ScreenShot2 `CaptureScreen`
+  （真机取证：`CaptureArea` 对非交互调用方回黑帧，同参数 `CaptureScreen` 就是
+  真实桌面）+ 本地裁剪/缩放；`include-cursor` 接 `screen_capture_cursor`；
+  覆盖窗/HUD 靠 `excludeFromCapture` 不进帧。真机判据：`MOON_SHOT_DEMO_SCALED`
+  960×540 内容与 portal 帧一致，带偏移选区与整屏中心裁剪逐像素一致（均值差
+  0.01）。
 
 - [x] `T444` **moon-shot 滚动长截图：匹配与拼接链（2026-12-01 记，`T443` 续；当日完成）**。
   `examples/moon-shot-native/scroll.mbt` 新增一条纯算法 + canvas 渲染的链：逐行
