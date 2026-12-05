@@ -810,8 +810,12 @@ static double moonui_kwin_scale(void) {
 
 static void moonui_kwin_ensure(void) {
   GError *err = NULL;
+  /* 只写公开的三个函数指针；尾部 padding 是私有数组，零初始化即可。
+   * 用指定初始化器，避免 -Wmissing-braces / -Wmissing-field-initializers。 */
   static const GDBusInterfaceVTable vtable = {
-      moonui_kwin_method_call, NULL, NULL, NULL, NULL};
+      .method_call = moonui_kwin_method_call,
+      .get_property = NULL,
+      .set_property = NULL};
   GDBusNodeInfo *node;
   if (moonui_kwin_conn != NULL) return;
   moonui_kwin_conn = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, &err);
