@@ -14,7 +14,7 @@
   **永不复用、永不重排**。这文件是会进出的——做完一个月就删（上面第三条），一重排，README、提交信息、
   代码注释里所有"第几号"就集体指错。这坑刚撞过：2026-10-09 之前有条目按**行号**引用（"上面第 30 条"），
   两轮同步之后条目错位两行，那号谁也对不上，所以行号不算锚点，引用一律写永久号。
-  计数器：下一条新条目用 `T500`（2026-12-05 补记：`T495` Linux 自定义全局热键已落地；
+  计数器：下一条新条目用 `T501`（2026-12-05 补记：`T495` Linux 自定义全局热键已落地；
   2026-12-04 补记：`T478` moon-shot 水印旋转——
   三端补 `canvas_rotate` 原语（顺时针为正、受 save/restore 管，1 条新 ABI），
   设置页第 7 行进入水印页，预览与烧入共用同一份平铺布局；`T479` 水印颜色——
@@ -2343,6 +2343,19 @@
   <10ms。
   **边界**：非 KDE 仍没有窗口枚举（Wayland 协议不提供），本条只消掉空等；
   悬停自动框选仍只在 KDE 可用。
+- [x] `T500` **Linux 桌面通知接 org.freedesktop.Notifications（2026-12-05 记 / 2026-12-05 完成）**。
+  `moonui_native_notify` 原先在 ABSENT 表里恒回 -3，`@platform-services.notify`
+  在 Linux 上只能抛 `OperationFailed`（`ffi.mbt` 把 -3 翻成异常）。
+  **实现**：新增 `backends/native-linux/notify_gtk.inc`，走 session bus 上的标准
+  `org.freedesktop.Notifications.Notify`（dunst / Plasma / GNOME 同一接口，服务由
+  D-Bus 按需拉起），不引入 GtkApplication/新运行时依赖；连接失败或服务不在回 -3，
+  未 init 回 -2，文案拷贝失败回 -1，成功交出去回 0。生成器把 notify 从 ABSENT
+  表移到手写实现，`IMPL_FILES` 加一片。
+  **判据**：mock 中性 impl 桩改断言 0；`canvas-pixel-check.sh` 的 P6-8 静态断言
+  改为「notify 不在 ABSENT、实现里出现 org.freedesktop.Notifications」；真头
+  类型闸（gtk4-sysroot-check）过、`abi-coverage` linux impl +1 / absent -1。
+  **边界**：通知服务不存在（无桌面、无守护进程）仍如实回 -3；通知点击动作与
+  图标第一版不做。
 - [x] `T497` **Linux 窗口层级 / 摆位 / 读位（2026-12-05 记，当日完成）**。
   `windows_gtk.inc` 新增 KWin 控制脚本：`window_set_level` 写 `keepAbove`
   （2 级另写 `excludeFromCapture`，覆盖窗与录屏 HUD 不进抓图）；

@@ -3592,6 +3592,7 @@ const IMPL_FILES = [
   "backends/native-linux/widgets2_gtk.inc",
   "backends/native-linux/windows_gtk.inc",
   "backends/native-linux/tray_gtk.inc",
+  "backends/native-linux/notify_gtk.inc",
   "backends/native-linux/mpris_gtk.inc",
   "backends/native-linux/hotkeys_gtk.inc",
   "backends/native-linux/probes_gtk.inc",
@@ -3645,13 +3646,13 @@ ABSENT.set("moonui_native_sfx_play", `  return -3;`);
  * T486 的自定义全局热键 hotkey_bind 在 T495 也由 hotkeys_gtk.inc 接上：portal
  * 协议规定「一个会话只能 BindShortcuts 一次」，所以它另开一条独立会话，不与
  * 固定三键挤在一起；chord 按桌面转 preferred-trigger，异步授权后生效。 */
-/* 应用身份与桌面集成（T235 P6-8）：通知在 Linux 上不是"还没写"，是"没有
- * 可挂的东西"——本后端不建 GtkApplication（GNotification 无处挂）。托盘已由
- * tray_gtk.inc 用 StatusNotifierItem + dbusmenu 接上（T494），不再走缺席表。
+/* 应用身份与桌面集成（T235 P6-8）：托盘已由 tray_gtk.inc 用
+ * StatusNotifierItem + dbusmenu 接上（T494）；通知自 `T500` 起由
+ * notify_gtk.inc 走 session bus 的 org.freedesktop.Notifications（不依赖
+ * GtkApplication），都不再走缺席表。
  * -1 / -3 的口径与 Windows 半逐条对齐：-3 = 这个进程形态下不可用；-1 =
  * 契约里本就含"没装过/没托盘"。 */
 ABSENT.set("moonui_native_app_icon_content_permille", `  return -1;`);
-ABSENT.set("moonui_native_notify", `  return -3;`);
 /* WebView 5 条（T235 P6-11）：GTK4 本体没有网页视图，接入 WebKitGTK 是新的
  * 运行时依赖决策，本片不做。形状照 adapter.h 1115-1119 的 Windows 半逐条
  * 对齐——控件那一步已经建不出来（kind 19 的 leaf 是 NONE，widget_new 回 0，

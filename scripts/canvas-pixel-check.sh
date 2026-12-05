@@ -398,7 +398,6 @@ ck("host_platform 回 0（= 共享层 Unknown）",
 
 const ABSENT_CODES = {
   moonui_native_app_icon_content_permille: "-1",
-  moonui_native_notify: "-3",
 };
 for (const n of Object.keys(ABSENT_CODES)) {
   const code = ABSENT_CODES[n];
@@ -415,6 +414,13 @@ for (const n of Object.keys(ABSENT_CODES)) {
          trayInc.includes("org.kde.StatusNotifierWatcher") &&
          trayInc.includes("com.canonical.dbusmenu"),
      "托盘仍在 ABSENT/中性桩，或 tray_gtk.inc 没注册 SNI/dbusmenu");
+  const notifyInc = fs.readFileSync(
+      path.join(ROOT, "backends/native-linux/notify_gtk.inc"), "utf8");
+  ck("通知已迁到 notify_gtk.inc（org.freedesktop.Notifications）",
+     gen.includes('"backends/native-linux/notify_gtk.inc"') &&
+         !/ABSENT\.set\("moonui_native_notify"/.test(gen) &&
+         notifyInc.includes("org.freedesktop.Notifications"),
+     "通知仍在 ABSENT/中性桩，或 notify_gtk.inc 没走标准 D-Bus 通知服务");
 }
 console.log("[p68-static] " + (fail === 0 ? "OK：静态断言全绿" : "FAIL " + fail + " 条"));
 process.exit(fail === 0 ? 0 : 1);

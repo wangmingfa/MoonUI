@@ -2835,6 +2835,7 @@ static int moonui_hotkey_parse_chord(const char *chord, int len, int fmt,
 #include "widgets2_gtk.inc"
 #include "windows_gtk.inc"
 #include "tray_gtk.inc"
+#include "notify_gtk.inc"
 #include "mpris_gtk.inc"
 #include "hotkeys_gtk.inc"
 #include "probes_gtk.inc"
@@ -3788,11 +3789,6 @@ int moonui_native_image_set_fit(moonui_ptr c, int fit) {
   return -1;
 }
 
-int moonui_native_notify(const char *title, int title_len, const char *body,
-                 int body_len) {
-  return -3;
-}
-
 int moonui_native_audio_load(const char *path, int len) {
   return -3;
 }
@@ -4262,6 +4258,8 @@ int moonui_native_window_state(moonui_ptr w) { return 0; }
 int moonui_native_tray_set_icon(const char *name, int name_len) { return 0; }
 int moonui_native_tray_set_menu(const char *tree, int tree_len,
                         moonui_closure_id_fn fn, void *closure) { return 0; }
+int moonui_native_notify(const char *title, int title_len, const char *body,
+                 int body_len) { return 0; }
 int moonui_native_media_keys_set(moonui_closure_id_fn fn, void *closure) { return 0; }
 int moonui_native_hotkeys_set(moonui_closure_id_fn fn, void *closure) { return 0; }
 int moonui_native_now_playing_set(const char *title, int title_len,

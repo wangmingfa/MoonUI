@@ -1773,7 +1773,10 @@ int main(void) {
     expect_str("带目录与扩展名的 stem 也剥成 moonui", g_last_prgname, "moonui");
     expect_int("app_icon_content_permille 缺席 → -1",
                moonui_native_app_icon_content_permille(), -1);
-    expect_int("notify 缺席 → -3", moonui_native_notify("t", 1, "b", 1), -3);
+    /* T500 起通知是手写实现，假头构建里走生成器的中性 impl 桩（return 0）；
+     * 真 D-Bus 行为由 gtk4-sysroot / 真机判据覆盖。 */
+    expect_int("notify 假头构建走中性桩 → 0",
+               moonui_native_notify("t", 1, "b", 1), 0);
     /* T494 起托盘是手写实现，假头构建里走生成器的中性 impl 桩（return 0），
      * 不再是 ABSENT 的 -1；真 SNI 行为由 gtk4-sysroot / 真机判据覆盖。 */
     expect_int("tray_set_icon 假头构建走中性桩 → 0",
