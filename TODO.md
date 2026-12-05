@@ -14,7 +14,7 @@
   **永不复用、永不重排**。这文件是会进出的——做完一个月就删（上面第三条），一重排，README、提交信息、
   代码注释里所有"第几号"就集体指错。这坑刚撞过：2026-10-09 之前有条目按**行号**引用（"上面第 30 条"），
   两轮同步之后条目错位两行，那号谁也对不上，所以行号不算锚点，引用一律写永久号。
-  计数器：下一条新条目用 `T507`（2026-12-05 补记：`T495` Linux 自定义全局热键已落地；
+  计数器：下一条新条目用 `T508`（2026-12-05 补记：`T495` Linux 自定义全局热键已落地；
   2026-12-04 补记：`T478` moon-shot 水印旋转——
   三端补 `canvas_rotate` 原语（顺时针为正、受 save/restore 管，1 条新 ABI），
   设置页第 7 行进入水印页，预览与烧入共用同一份平铺布局；`T479` 水印颜色——
@@ -2422,6 +2422,20 @@
   一直没在真桌面暴露。待办：确认这是 XWayland 的分配时序差异（补 wait/重试，
   或按 xvfb 口径限定），还是真实回归；定下来后把 Linux 分支也接进
   `test-local.sh`。
+- [ ] `T507` **moon 的 `Legacy stdin JSON` 弃用警告没有仓内 opt-out（2026-12-05 记）**。
+  `moon 0.1.20261126` 只要模块清单里出现 `--moonbit-unstable-prebuild`，每次构建
+  都会打一条“Legacy stdin JSON … is deprecated … read MOON_* env vars instead”。
+  **已核实是工具链无条件警告**：上游 `crates/moonutil/src/manifest.rs` 的
+  `warn_module_manifest` 里对 `__moonbit_unstable_prebuild` 直接 `user_log.warn`，
+  注释写明“Warn about the protocol, without guessing whether a script reads
+  stdin”；同版本仍会给脚本喂 stdin JSON（`TODO(1.0)` 才移除），没有任何配置能
+  表示“本脚本已迁移到环境变量”。
+  **现状**：`prebuild-link.js` 早已按新契约读 `MOON_MOD`/`MOON_BUILD_DIR` 等
+  环境变量，但这条警告仍会打——仓位对称，不是脚本没迁。
+  **可选出路**（都不值得只为消警告做）：等 moon 提供新机制；或彻底弃用
+  prebuild 钩子，把平台链接参数抄回每个执行壳的 `moon.pkg`（`T67` 之前的老形状，
+  会丢掉“挂 native-common 一份就顺 import 传播”的收益）。重估时机：moon 升级
+  声明移除 stdin JSON 时。
 - [x] `T497` **Linux 窗口层级 / 摆位 / 读位（2026-12-05 记，当日完成）**。
   `windows_gtk.inc` 新增 KWin 控制脚本：`window_set_level` 写 `keepAbove`
   （2 级另写 `excludeFromCapture`，覆盖窗与录屏 HUD 不进抓图）；

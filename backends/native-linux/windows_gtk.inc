@@ -1507,14 +1507,17 @@ static int moonui_kwin_ctl_get_position(GtkWidget *win, int *px, int *py) {
   return 0;
 }
 
-/* 显示器逻辑矩形 → KWin 输出名的最近一次解析结果（按帧复用的缓存）。 */
+/* 显示器逻辑矩形 → KWin 输出名的最近一次解析结果（按帧复用的缓存）。
+ * name 与 MoonuiKWinCtrlReply.id 同宽：KWin 的 internalId 原样拷进来，不截断
+ * ——截断会拿到半个无法用于 CaptureWindow 的 handle（glibc 的
+ * -Wformat-truncation 也会报 128 vs 160）。 */
 typedef struct {
   int gx;
   int gy;
   int gw;
   int gh;
   int valid;
-  char name[128];
+  char name[160];
 } MoonuiKWinScreenName;
 static MoonuiKWinScreenName moonui_kwin_screen_name;
 
