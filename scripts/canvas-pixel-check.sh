@@ -421,6 +421,14 @@ for (const n of Object.keys(ABSENT_CODES)) {
          !/ABSENT\.set\("moonui_native_notify"/.test(gen) &&
          notifyInc.includes("org.freedesktop.Notifications"),
      "通知仍在 ABSENT/中性桩，或 notify_gtk.inc 没走标准 D-Bus 通知服务");
+  const scrollInc = fs.readFileSync(
+      path.join(ROOT, "backends/native-linux/scroll_gtk.inc"), "utf8");
+  ck("常驻滚动条轨道真实现（policy + overlay + size request）",
+     /moonui_native_scroll_set_gutter/.test(scrollInc) &&
+         scrollInc.includes("set_overlay_scrolling") &&
+         scrollInc.includes("get_vscrollbar") &&
+         scrollInc.includes("get_hscrollbar"),
+     "gutter 仍是空函数，或没走 overlay/size request 这条路");
 }
 console.log("[p68-static] " + (fail === 0 ? "OK：静态断言全绿" : "FAIL " + fail + " 条"));
 process.exit(fail === 0 ? 0 : 1);

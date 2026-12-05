@@ -14,7 +14,7 @@
   **永不复用、永不重排**。这文件是会进出的——做完一个月就删（上面第三条），一重排，README、提交信息、
   代码注释里所有"第几号"就集体指错。这坑刚撞过：2026-10-09 之前有条目按**行号**引用（"上面第 30 条"），
   两轮同步之后条目错位两行，那号谁也对不上，所以行号不算锚点，引用一律写永久号。
-  计数器：下一条新条目用 `T502`（2026-12-05 补记：`T495` Linux 自定义全局热键已落地；
+  计数器：下一条新条目用 `T503`（2026-12-05 补记：`T495` Linux 自定义全局热键已落地；
   2026-12-04 补记：`T478` moon-shot 水印旋转——
   三端补 `canvas_rotate` 原语（顺时针为正、受 save/restore 管，1 条新 ABI），
   设置页第 7 行进入水印页，预览与烧入共用同一份平铺布局；`T479` 水印颜色——
@@ -2369,6 +2369,18 @@
   `moonui_gtk_style_state` + `moonui_gtk_style_load`，引用账只留一份。
   **判据**：mock 第 12 组新增一条 CSS 文本断言（占位规则逐字）与成功码。
   **边界**：多行 GtkTextView 没有占位属性，kind 10 静默忽略。
+- [x] `T502` **Linux 常驻滚动条轨道接真实现（2026-12-05 记 / 2026-12-05 完成）**。
+  `moonui_native_scroll_set_gutter` 在 Linux 是空函数（Windows 半同样只认账），
+  `Scroll` 的“常驻轨道 + 文档区收窄”只有 mac 生效，网页版复刻在 Linux 上
+  做不到。**实现**（`scroll_gtk.inc`）：按轴记账（物理像素，0 = 不预留）；
+  `width > 0` 把该轴 policy 设成 ALWAYS、给滚动条自身下 size request
+  （逻辑点 = 物理 / scale），并关掉 `overlay_scrolling` 让轨道真正占位、
+  文档区跟着收窄；两轴都回 0 才恢复 overlay。GTK 不会把滚动条缩到比主题
+  natural size 更小，请求更小时以 natural 为准——这是 GTK 的边界，如实留着。
+  **判据**：`canvas-pixel-check.sh` 的 P6-8 静态断言新增一条（不再是空函数、
+  走 overlay + size request 两件 API）；真头类型闸过。
+  **边界**：overlay 开关是整只视口的，单轴设轨道时另一轴也退出 overlay；
+  精确轨道宽受主题 natural size 下限约束。
 - [x] `T497` **Linux 窗口层级 / 摆位 / 读位（2026-12-05 记，当日完成）**。
   `windows_gtk.inc` 新增 KWin 控制脚本：`window_set_level` 写 `keepAbove`
   （2 级另写 `excludeFromCapture`，覆盖窗与录屏 HUD 不进抓图）；

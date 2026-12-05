@@ -3234,7 +3234,6 @@ int moonui_native_widget_set_icon(moonui_ptr c, const char *name, int name_len) 
   return 0;
 }
 
-void moonui_native_scroll_set_gutter(moonui_ptr scroll, int axis, int width) { }
 /* T298：Linux 的应用图标由三件拼成，缺一颗 dock 上就不出（2026-11-16 真机
  * 逐条量定）：
  *
@@ -4230,6 +4229,7 @@ void moonui_native_container_attach(moonui_ptr container, moonui_ptr child) { }
 void moonui_native_scroll_set_content(moonui_ptr scroll, int axis, int width,
                                int height) { }
 int32_t moonui_native_scroll_has_vertical_scroller(moonui_ptr scroll) { return 0; }
+void moonui_native_scroll_set_gutter(moonui_ptr scroll, int axis, int width) { }
 void moonui_native_control_set_bounds(moonui_ptr child, int x, int y, int width,
                                int height) { }
 void moonui_native_control_detach(moonui_ptr child) { }

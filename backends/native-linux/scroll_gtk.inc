@@ -69,3 +69,65 @@ int32_t moonui_native_scroll_has_vertical_scroller(moonui_ptr scroll) {
   gtk_scrolled_window_get_policy(GTK_SCROLLED_WINDOW(sw), &hp, &vp);
   return (vp != GTK_POLICY_NEVER) ? 1 : 0;
 }
+
+/* `T502`：常驻滚动条轨道（物理像素，0 = 不预留 / overlay）。
+ *
+ * GTK4 的 overlay 开关是**整只视口**的（`gtk_scrolled_window_set_overlay_scrolling`），
+ * 没有按轴的入口；所以这里按两条轴各自记账：任一轴 width > 0 就关 overlay
+ * （滚动条占位、文档区跟着收窄，正是网页版那条始终在的轨道），两轴都回 0
+ * 才恢复 overlay。轨道宽用滚动条自身的 size request 表达（逻辑点 =
+ * 物理像素 / scale）——GTK 不会把滚动条缩到比主题 natural size 更小，请求
+ * 小于 natural 时以 natural 为准，这是 GTK 的边界，如实留着。 */
+typedef struct MoonuiGtkScrollGutter {
+  int v; /* 物理像素；0 = 不预留 */
+  int h;
+} MoonuiGtkScrollGutter;
+
+static MoonuiGtkScrollGutter *moonui_gtk_scroll_gutter_of(GtkWidget *sw) {
+  MoonuiGtkScrollGutter *g =
+      (MoonuiGtkScrollGutter *)g_object_get_data(G_OBJECT(sw),
+                                                 "moonui-gtk-gutter");
+  if (g == NULL) {
+    g = (MoonuiGtkScrollGutter *)calloc(1, sizeof(*g));
+    if (g != NULL) {
+      g_object_set_data_full(G_OBJECT(sw), "moonui-gtk-gutter", g, free);
+    }
+  }
+  return g;
+}
+
+void moonui_native_scroll_set_gutter(moonui_ptr scroll, int axis, int width) {
+  GtkWidget *sw = (GtkWidget *)(uintptr_t)scroll;
+  MoonuiWidgetSlot *s = moonui_wslot_of(sw);
+  MoonuiGtkScrollGutter *g;
+  GtkWidget *bar;
+  GtkPolicyType hp, vp;
+  int scale, pt;
+
+  if (s == NULL || s->kind1 - 1 != 15) return; /* 只认 kind 15 视口 */
+  g = moonui_gtk_scroll_gutter_of(sw);
+  if (g == NULL) return;
+  if (width < 0) width = 0;
+  if (axis == 1) g->h = width;
+  else g->v = width;
+
+  scale = moonui_scale_of(sw);
+  pt = width > 0 ? (int)llround((double)width / scale) : -1;
+  gtk_scrolled_window_get_policy(GTK_SCROLLED_WINDOW(sw), &hp, &vp);
+  if (axis == 1) {
+    bar = gtk_scrolled_window_get_hscrollbar(GTK_SCROLLED_WINDOW(sw));
+    if (bar != NULL) gtk_widget_set_size_request(bar, -1, pt);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw),
+                                   width > 0 ? GTK_POLICY_ALWAYS
+                                             : GTK_POLICY_AUTOMATIC,
+                                   vp);
+  } else {
+    bar = gtk_scrolled_window_get_vscrollbar(GTK_SCROLLED_WINDOW(sw));
+    if (bar != NULL) gtk_widget_set_size_request(bar, pt, -1);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), hp,
+                                   width > 0 ? GTK_POLICY_ALWAYS
+                                             : GTK_POLICY_AUTOMATIC);
+  }
+  gtk_scrolled_window_set_overlay_scrolling(GTK_SCROLLED_WINDOW(sw),
+                                            (g->v > 0 || g->h > 0) ? FALSE : TRUE);
+}
