@@ -14,7 +14,7 @@
   **永不复用、永不重排**。这文件是会进出的——做完一个月就删（上面第三条），一重排，README、提交信息、
   代码注释里所有"第几号"就集体指错。这坑刚撞过：2026-10-09 之前有条目按**行号**引用（"上面第 30 条"），
   两轮同步之后条目错位两行，那号谁也对不上，所以行号不算锚点，引用一律写永久号。
-  计数器：下一条新条目用 `T508`（2026-12-05 补记：`T495` Linux 自定义全局热键已落地；
+  计数器：下一条新条目用 `T511`（2026-12-05 补记：`T495` Linux 自定义全局热键已落地；
   2026-12-04 补记：`T478` moon-shot 水印旋转——
   三端补 `canvas_rotate` 原语（顺时针为正、受 save/restore 管，1 条新 ABI），
   设置页第 7 行进入水印页，预览与烧入共用同一份平铺布局；`T479` 水印颜色——
@@ -2436,6 +2436,41 @@
   prebuild 钩子，把平台链接参数抄回每个执行壳的 `moon.pkg`（`T67` 之前的老形状，
   会丢掉“挂 native-common 一份就顺 import 传播”的收益）。重估时机：moon 升级
   声明移除 stdin JSON 时。
+- [ ] `T508` **Linux 画布没接 `T473` 的直角填充快路径，选区过渡每帧整屏重画（2026-12-05 记）**。
+  现象：moon-shot 悬停自动框选后的 100ms 过渡（`T472`）肉眼掉帧。`T473` 的整型
+  source-over 快路径（256 项混合表、`memset_pattern4`、行脏段、同尺寸复用位图）
+  **全在** `backends/native-macos/adapter_native.m`；Linux 的
+  `backends/native-linux/canvas_gtk.inc` 仍是每帧新建 1920×1080 的 ARGB32 表面、
+  四条 alpha=150 整屏 `cairo_fill`、再整面 `cairo_paint`，`fill_rect` 走通用
+  cairo path，没有任何直角快路径。
+  **量**（`/tmp` cairo 微基准，1080p，200 帧；清屏 + 四块暗化 + 贴回）：
+  每帧新建表面 3.83ms，复用表面 3.67ms，只新建/释放不碰像素 0.28ms/帧——**分配
+  不是主因**（`cairo_image_surface_create` 惰性、缺页在首触），整屏混合本身才是。
+  对照 mac 5K：快路径 1.35ms vs CG 15.3ms。
+  **叠加项**：过渡期间悬停路径仍每 30ms 整屏重画一次（`T509`），和动画帧抢同一块
+  8.3MB 表面；100ms 一共只有约 7 帧，掉 1 帧就很显眼。
+  **修法**：把 `T473` 的快路径搬到 `canvas_gtk.inc`（`radius<=0` 且帧首连续直角
+  填充走整型直写，非快路径绘制让开），`begin_frame` 同尺寸复用 surface/context；
+  先落快路径再真机量帧时间。
+- [ ] `T509` **悬停自动框选每次命中都整屏重画，哪怕候选窗没变（2026-12-05 记）**。
+  `examples/moon-shot-native/main.mbt` 7490 行无条件 `face.repaint()`，而上一行的
+  `rects_close(cur, next, 0.5)` 只决定要不要启动过渡；7511~7513 的注释写的是
+  "根面只在自动框选真的改了选区时才重画"，代码没做到。悬停同一只窗时每 30ms
+  重画一次全屏（四条暗化 + 框 + 8 手柄 + 尺寸文字 + Pango 量文字），过渡的
+  100ms 里叠 3 次，和 7 个动画帧争主线程。
+  **修法**：把 `face.repaint()` 挪进 `!rects_close(...)` 分支；`shot.status` 文案
+  只在 title 变化时更新+重画。
+- [ ] `T510` **第二个 moon-shot 实例的 KWin 枚举每次固定等满 500ms（2026-12-05 记）**。
+  `windows_gtk.inc` 的 `moonui_kwin_ensure` 用固定名 `org.moonshot.KWinBridge` +
+  `ALLOW_REPLACEMENT`（没带 `REPLACE_EXISTING`）：先启动的实例占住名字后，后启动
+  实例的 KWin 脚本 `callDBus` 打回的是**第一个实例**，自己永远等不到回调，
+  `moonui_kwin_wait` 睡满 500ms 上限后才返回空列表。
+  **实测**：本机已有一个 moon-shot 实例占着桥名时，在 `moon test backends/native-linux`
+  里连打 8 次 `@native-common.native_window_list()`，全部 `500~504ms`、`bytes=0`。
+  单实例下 KWin 脚本本身很便宜：`/tmp` GDBus 探针 loadScript+run+unload
+  1.4~3.1ms（重复 6 次）。
+  **修法**：桥名带 pid（脚本里的 `callDBus` 同步拼上）；或 `g_bus_own_name` 的
+  异步回调没成功时直接判定"枚举缺席"，不进 500ms 等待。
 - [x] `T497` **Linux 窗口层级 / 摆位 / 读位（2026-12-05 记，当日完成）**。
   `windows_gtk.inc` 新增 KWin 控制脚本：`window_set_level` 写 `keepAbove`
   （2 级另写 `excludeFromCapture`，覆盖窗与录屏 HUD 不进抓图）；
