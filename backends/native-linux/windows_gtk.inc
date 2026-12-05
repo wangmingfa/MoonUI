@@ -362,12 +362,32 @@ int moonui_native_window_in_live_resize(moonui_ptr w) {
   return 0;
 }
 
-/* 窗口外层左上角摆位。GTK4 4.6 已没有 gtk_window_move（4.0 起移除），
- * Wayland 也不允许程序化摆位；空操作，位置由合成器/用户决定。 */
+/* KWin 窗口控制（`T497`）：定义在本文件末尾「KWin 窗口控制」段。先用后定义，
+ * 这里只声明。 */
+static void moonui_kwin_ctl_set_position(GtkWidget *win, int px, int py);
+static void moonui_kwin_ctl_set_level(GtkWidget *win, int level);
+static int moonui_kwin_ctl_get_position(GtkWidget *win, int *px, int *py);
+static int moonui_kwin_ctl_window_at(int px, int py, char *out, int cap);
+static int moonui_kwin_ctl_is_excluded_window(moonui_ptr w);
+
+/* 窗口外层左上角摆位（物理像素，adapter.h 口径）。
+ * GTK4 4.6 已没有 gtk_window_move（4.0 起移除），Wayland 也不给客户端摆位入口；
+ * 但在 KDE 上合成器有官方旁路——KWin 脚本能写 `frameGeometry`（2026-12-05 实测
+ * 会真搬窗）。这里把目标记进本窗待办，等窗口真上屏（map）后由一次性脚本落实；
+ * 非 KDE 桌面脚本不可用，退回原来的空操作，不谎报成功。 */
 void moonui_native_window_set_position(moonui_ptr w, int x, int y) {
-  (void)w;
-  (void)x;
-  (void)y;
+  GtkWidget *win = moonui_p66_win(w);
+  if (win == NULL) return;
+  moonui_kwin_ctl_set_position(win, x, y);
+}
+
+/* 窗口层级：0 普通 / 1 浮动 / 2 屏保级（与 mac/Win32 同码）。
+ * KDE 上 0/1 写 KWin 的 `keepAbove`；2 再加 `excludeFromCapture`——覆盖窗与
+ * 录屏 HUD 不该被 KWin 的 ScreenShot2 抓进去（`T499`）。非 KDE 仍是空操作。 */
+void moonui_native_window_set_level(moonui_ptr w, int level) {
+  GtkWidget *win = moonui_p66_win(w);
+  if (win == NULL) return;
+  moonui_kwin_ctl_set_level(win, level);
 }
 
 /* 交互式搬窗（T462 修复）。GTK4 没有 gtk_window_move、Wayland 也没有客户端
@@ -394,11 +414,16 @@ int moonui_native_window_begin_move(moonui_ptr w) {
   return 1;
 }
 
-/* 读窗口位置。GTK4 没有任何窗口位置读口（gtk_window_get_position 也已移除），
- * 与空操作的 set_position 保持一致回打包的 (0,0)。Linux 上 `Moved` 不会由
- * 后端产生，消费点（Core 的 push_move）在本平台不会拿到这条读数。 */
+/* 读窗口位置（物理像素）。KDE 上从 KWin 的 `frameGeometry` 真读（逻辑坐标 ×
+ * 主屏分数缩放）；读不到（非 KDE / 窗口未上屏 / 脚本没回）时退回本窗最近一次
+ * `set_position` 的目标值，再没有就 (0,0)——与旧口径的兜底一致。 */
 int64_t moonui_native_window_position(moonui_ptr w) {
-  (void)w;
+  GtkWidget *win = moonui_p66_win(w);
+  int x = 0;
+  int y = 0;
+  if (win != NULL && moonui_kwin_ctl_get_position(win, &x, &y)) {
+    return moonui_pack2(x, y);
+  }
   return moonui_pack2(0, 0);
 }
 
@@ -741,6 +766,17 @@ static MoonuiKWinRect moonui_kwin_cache[MOONUI_KWIN_MAX];
 static int moonui_kwin_n = 0;
 static int moonui_kwin_done = 1;
 
+/* `T497` 控制脚本的同步回传（读位置 / 按点找窗）。与枚举的 Report 分开：
+ * 枚举是"上一轮缓存、这一轮刷新"的异步流，控制是"发一轮、等这一轮"的同步
+ * 往返，两者共用一只对象但不能共用 done 标志。 */
+typedef struct MoonuiKWinCtrlReply {
+  int done;
+  int found;
+  int x, y, w, h;
+  char id[160];
+} MoonuiKWinCtrlReply;
+static MoonuiKWinCtrlReply moonui_kctrl;
+
 static const gchar moonui_kwin_introspection_xml[] =
     "<node>"
     "<interface name='org.moonshot.Bridge'>"
@@ -753,6 +789,15 @@ static const gchar moonui_kwin_introspection_xml[] =
     "<arg type='i' direction='in'/>"
     "</method>"
     "<method name='Done'/>"
+    "<method name='CtrlReport'>"
+    "<arg type='b' direction='in'/>"
+    "<arg type='i' direction='in'/>"
+    "<arg type='i' direction='in'/>"
+    "<arg type='i' direction='in'/>"
+    "<arg type='i' direction='in'/>"
+    "<arg type='s' direction='in'/>"
+    "</method>"
+    "<method name='CtrlDone'/>"
     "</interface>"
     "</node>";
 
@@ -788,6 +833,20 @@ static void moonui_kwin_method_call(GDBusConnection *conn, const gchar *sender,
     snprintf(r->title, sizeof(r->title), "%s", title);
   } else if (g_strcmp0(method_name, "Done") == 0) {
     moonui_kwin_done = 1;
+  } else if (g_strcmp0(method_name, "CtrlReport") == 0) {
+    gboolean found = FALSE;
+    gint32 x = 0, y = 0, w = 0, h = 0;
+    const gchar *id = "";
+    if (!g_variant_is_of_type(parameters, G_VARIANT_TYPE("(biiiis)"))) return;
+    g_variant_get(parameters, "(biiiis)", &found, &x, &y, &w, &h, &id);
+    moonui_kctrl.found = found ? 1 : 0;
+    moonui_kctrl.x = x;
+    moonui_kctrl.y = y;
+    moonui_kctrl.w = w;
+    moonui_kctrl.h = h;
+    snprintf(moonui_kctrl.id, sizeof(moonui_kctrl.id), "%s", id);
+  } else if (g_strcmp0(method_name, "CtrlDone") == 0) {
+    moonui_kctrl.done = 1;
   }
 }
 
@@ -868,6 +927,16 @@ static void moonui_kwin_enumerate(void) {
           "  wins = workspace.windowList();\n"
           "} else {\n"
           "  wins = workspace.windows || [];\n"
+          "}\n"
+          /* KWin 6 的 stackingOrder 会短暂留着已退出客户端的窗（deleted /
+           * unmanaged，pid 已死），windowList() 只给活着的窗。按 internalId
+           * 取交集，既丢掉僵尸又保住 z 序——真机上这曾是"枚举到已死的
+           * Moon Shot 覆盖窗、按它的中心抓图拿到 0 字节"的直接原因。 */
+          "if (workspace.windowList && workspace.stackingOrder !== undefined) {\n"
+          "  const live = {};\n"
+          "  for (const w of workspace.windowList())"
+          " live[String(w.internalId)] = true;\n"
+          "  wins = wins.filter(w => live[String(w.internalId)]);\n"
           "}\n"
           "wins = wins.slice().reverse();\n" /* 底→顶反转成最上优先 */
           "for (const w of wins) {\n"
@@ -1030,4 +1099,475 @@ moonbit_bytes_t moonui_native_window_list_excluding_window(moonui_ptr which) {
     }
   }
   return moonui_kwin_pack(exclude_own, title);
+}
+
+/* =========================================================================
+ * `T497` KWin 窗口控制脚本（置顶 / 摆位 / 读位 / 按点找窗）
+ *
+ * 与上面的枚举共用一只 D-Bus 桥（org.moonshot.KWinBridge），区别是这里要让
+ * KWin **改状态**、并且有时要同步拿回读值（位置 / internalId）：
+ *   - 桥上新挂 `CtrlReport(found,x,y,w,h,id)` / `CtrlDone`；
+ *   - 一次性脚本按「本进程 pid + 标题」找窗（贴图窗标题带序号，保证唯一）；
+ *   - 写状态（keepAbove / excludeFromCapture / frameGeometry）的脚本不等回传；
+ *   - 读状态（位置 / 按点命中的 internalId）的脚本在当前线程泵 main context
+ *     等 CtrlDone，上限 400ms。
+ *
+ * 证据（2026-12-05，Plasma 6.8.4 / KWin 6.8.4 / 125%）：
+ *   - `w.keepAbove = true` 读回 true；
+ *   - `w.excludeFromCapture = true` 读回 true（KWin 6.8 有此可写属性）；
+ *   - `w.frameGeometry = {x,y,width,height}` 真把窗搬到目标点（宽高保留旧值）；
+ *   - `w.internalId` 是带花括号的 QUuid，可直接喂 ScreenShot2 的 CaptureWindow；
+ *   - `w.pid` / `w.caption` 可定位本进程窗。
+ *
+ * 非 KDE 桌面：`moonui_kwin_enabled` 直接失败，上面三条窗口 ABI 退回旧口径
+ * （set 空操作、position 回最近目标或 0,0），不谎报成功。
+ * ========================================================================= */
+
+typedef struct MoonuiKWinCtl {
+  int has_level;
+  int level;
+  int has_pos;
+  int px, py; /* 物理像素，最近一次目标（读不到真值时兜底） */
+  int apply_scheduled;
+  int map_hooked;
+  char caption[256];
+} MoonuiKWinCtl;
+
+static int moonui_kwin_ctl_script_id = -1;
+
+/* 桌面探测只做一次：KDE/Plasma 环境变量是快路径；否则问 session bus 上
+ * `org.kde.KWin` 有没有名字属主（嵌套/自启场景环境变量可能缺）。 */
+static int moonui_kwin_enabled(void) {
+  static int cached = -1;
+  if (cached >= 0) return cached;
+  cached = 0;
+  {
+    const char *d = g_getenv("XDG_CURRENT_DESKTOP");
+    if (d != NULL && (strstr(d, "KDE") != NULL || strstr(d, "Plasma") != NULL)) {
+      cached = 1;
+      return cached;
+    }
+  }
+  moonui_kwin_ensure();
+  if (moonui_kwin_conn != NULL) {
+    GVariant *r = g_dbus_connection_call_sync(
+        moonui_kwin_conn, "org.freedesktop.DBus", "/org/freedesktop/DBus",
+        "org.freedesktop.DBus", "NameHasOwner",
+        g_variant_new("(s)", "org.kde.KWin"), G_VARIANT_TYPE("(b)"),
+        G_DBUS_CALL_FLAGS_NONE, 1000, NULL, NULL);
+    if (r != NULL) {
+      gboolean has = FALSE;
+      g_variant_get(r, "(b)", &has);
+      cached = has ? 1 : 0;
+      g_variant_unref(r);
+    }
+  }
+  return cached;
+}
+
+static void moonui_kwin_js_preamble(GString *js) {
+  g_string_append(js,
+                  "let moonuiWins = [];\n"
+                  "if (workspace.stackingOrder !== undefined) {\n"
+                  "  moonuiWins = workspace.stackingOrder;\n"
+                  "} else if (workspace.windowList) {\n"
+                  "  moonuiWins = workspace.windowList();\n"
+                  "} else {\n"
+                  "  moonuiWins = workspace.windows || [];\n"
+                  "}\n"
+                  /* 同 moonui_kwin_enumerate 的僵尸过滤：按 internalId 与
+                   * windowList() 取交集，留住 z 序、丢掉已退出的客户端。 */
+                  "if (workspace.windowList && workspace.stackingOrder"
+                  " !== undefined) {\n"
+                  "  const moonuiLive = {};\n"
+                  "  for (const w of workspace.windowList())"
+                  " moonuiLive[String(w.internalId)] = true;\n"
+                  "  moonuiWins = moonuiWins.filter(w =>"
+                  " moonuiLive[String(w.internalId)]);\n"
+                  "}\n");
+}
+
+/* 标题按 JSON/JS 双引号字符串转义；UTF-8 字节原样写（KWin 按 UTF-8 读脚本）。 */
+static void moonui_kwin_js_quote(GString *js, const char *s) {
+  const unsigned char *p = (const unsigned char *)s;
+  g_string_append_c(js, '"');
+  for (; *p != '\0'; p++) {
+    switch (*p) {
+      case '\\': g_string_append(js, "\\\\"); break;
+      case '"': g_string_append(js, "\\\""); break;
+      case '\n': g_string_append(js, "\\n"); break;
+      case '\r': g_string_append(js, "\\r"); break;
+      case '\t': g_string_append(js, "\\t"); break;
+      default: g_string_append_c(js, (char)*p); break;
+    }
+  }
+  g_string_append_c(js, '"');
+}
+
+static void moonui_kwin_js_find_by_caption(GString *js, const char *caption) {
+  g_string_append(js, "let moonuiW = null;\nfor (const w of moonuiWins) {\n");
+  g_string_append_printf(js, "  if (w.pid === %d && (w.caption || '') === ",
+                         moonui_kwin_pid);
+  moonui_kwin_js_quote(js, caption);
+  g_string_append(js, ") { moonuiW = w; break; }\n}\n");
+}
+
+static void moonui_kwin_js_ctrl_done(GString *js) {
+  g_string_append(js,
+                  "callDBus('org.moonshot.KWinBridge', '/org/moonshot/bridge',"
+                  " 'org.moonshot.Bridge', 'CtrlDone');\n");
+}
+
+static void moonui_kwin_js_report(GString *js, const char *found_expr) {
+  g_string_append(js,
+                  "callDBus('org.moonshot.KWinBridge', '/org/moonshot/bridge',"
+                  " 'org.moonshot.Bridge', 'CtrlReport', ");
+  g_string_append(js, found_expr);
+  g_string_append(js, ");\n");
+}
+
+/* 把一段一次性控制脚本交给 KWin，跑完不等待（写状态脚本都不需要回传）。
+ * 上一只控制脚本先卸掉；枚举脚本有自己的 id，两边互不干扰。 */
+static void moonui_kwin_ctl_run(const char *js) {
+  char path[256];
+  char obj[128];
+  FILE *f;
+  GVariant *idv;
+  GVariant *rv;
+  GError *err = NULL;
+  int id = -1;
+
+  if (!moonui_kwin_enabled()) return;
+  moonui_kwin_ensure();
+  if (moonui_kwin_conn == NULL) return;
+  if (moonui_kwin_ctl_script_id >= 0) {
+    rv = g_dbus_connection_call_sync(
+        moonui_kwin_conn, "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting",
+        "unloadScript", g_variant_new("(i)", moonui_kwin_ctl_script_id),
+        G_VARIANT_TYPE("(i)"), G_DBUS_CALL_FLAGS_NONE, 1000, NULL, NULL);
+    if (rv != NULL) g_variant_unref(rv);
+    moonui_kwin_ctl_script_id = -1;
+  }
+  snprintf(path, sizeof(path), "/tmp/moonshot-kwin-ctl-%d.js", moonui_kwin_pid);
+  f = fopen(path, "w");
+  if (f == NULL) return;
+  fputs(js, f);
+  fclose(f);
+  idv = g_dbus_connection_call_sync(
+      moonui_kwin_conn, "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting",
+      "loadScript", g_variant_new("(s)", path), G_VARIANT_TYPE("(i)"),
+      G_DBUS_CALL_FLAGS_NONE, 1000, NULL, &err);
+  if (idv == NULL) {
+    if (err != NULL) g_error_free(err);
+    return;
+  }
+  g_variant_get(idv, "(i)", &id);
+  g_variant_unref(idv);
+  if (id < 0) return;
+  moonui_kwin_ctl_script_id = id;
+  snprintf(obj, sizeof(obj), "/Scripting/Script%d", id);
+  rv = g_dbus_connection_call_sync(
+      moonui_kwin_conn, "org.kde.KWin", obj, "org.kde.kwin.Script", "run",
+      NULL, NULL, G_DBUS_CALL_FLAGS_NONE, 1000, NULL, NULL);
+  if (rv != NULL) g_variant_unref(rv);
+}
+
+static int moonui_kwin_ctl_wait(int ms) {
+  gint64 deadline = g_get_monotonic_time() + (gint64)ms * 1000;
+  while (!moonui_kctrl.done && g_get_monotonic_time() < deadline) {
+    g_main_context_iteration(NULL, FALSE);
+    g_usleep(1000);
+  }
+  return moonui_kctrl.done;
+}
+
+static void moonui_kwin_ctl_free(gpointer p) { free(p); }
+
+static MoonuiKWinCtl *moonui_kwin_ctl_state(GtkWidget *win) {
+  MoonuiKWinCtl *c = g_object_get_data(G_OBJECT(win), "moonui-kwin-ctl");
+  if (c == NULL) {
+    c = calloc(1, sizeof(*c));
+    if (c != NULL) {
+      g_object_set_data_full(G_OBJECT(win), "moonui-kwin-ctl", c,
+                             moonui_kwin_ctl_free);
+    }
+  }
+  return c;
+}
+
+static void moonui_kwin_ctl_caption(GtkWidget *win, MoonuiKWinCtl *c) {
+  const char *t;
+  if (c->caption[0] != '\0') return;
+  t = gtk_window_get_title(GTK_WINDOW(win));
+  if (t != NULL) snprintf(c->caption, sizeof(c->caption), "%s", t);
+}
+
+/* 把本窗的待办落到 KWin：先 keepAbove，再（屏保级）excludeFromCapture，
+ * 最后搬 frameGeometry（保留现有宽高）。 */
+static void moonui_kwin_ctl_apply(GtkWidget *win, MoonuiKWinCtl *c) {
+  GString *js;
+  double scale;
+  int lx;
+  int ly;
+
+  if (c == NULL || (!c->has_level && !c->has_pos)) return;
+  if (!moonui_kwin_enabled() || !gtk_widget_get_mapped(win)) return;
+  moonui_kwin_ctl_caption(win, c);
+  if (c->caption[0] == '\0') return;
+  js = g_string_new(NULL);
+  moonui_kwin_js_preamble(js);
+  moonui_kwin_js_find_by_caption(js, c->caption);
+  g_string_append(js, "if (moonuiW) {\n");
+  if (c->has_level) {
+    g_string_append_printf(js, "  moonuiW.keepAbove = %s;\n",
+                           c->level >= 1 ? "true" : "false");
+    g_string_append_printf(js,
+                           "  try { if (moonuiW.excludeFromCapture !== undefined)"
+                           " moonuiW.excludeFromCapture = %s; } catch (e) {}\n",
+                           c->level >= 2 ? "true" : "false");
+  }
+  if (c->has_pos) {
+    scale = moonui_kwin_scale();
+    lx = (int)llround((double)c->px / scale);
+    ly = (int)llround((double)c->py / scale);
+    g_string_append_printf(
+        js,
+        "  const moonuiG = moonuiW.frameGeometry;\n"
+        "  moonuiW.frameGeometry = { x: %d, y: %d, width: moonuiG.width,"
+        " height: moonuiG.height };\n",
+        lx, ly);
+  }
+  g_string_append(js, "}\n");
+  moonui_kwin_ctl_run(js->str);
+  g_string_free(js, TRUE);
+}
+
+static gboolean moonui_kwin_ctl_flush(gpointer data) {
+  GtkWidget *win = GTK_WIDGET(data);
+  MoonuiKWinCtl *c = g_object_get_data(G_OBJECT(win), "moonui-kwin-ctl");
+  if (c != NULL) {
+    c->apply_scheduled = 0;
+    moonui_kwin_ctl_apply(win, c);
+  }
+  g_object_unref(win);
+  return G_SOURCE_REMOVE;
+}
+
+/* map 之后补两拍：30ms 通常够合成器把新窗记进 stackingOrder；350ms 那一拍
+ * 挡住 Wayland 提交与脚本执行之间的偶发延迟。 */
+static gboolean moonui_kwin_ctl_apply_later(gpointer data) {
+  GtkWidget *win = GTK_WIDGET(data);
+  MoonuiKWinCtl *c = g_object_get_data(G_OBJECT(win), "moonui-kwin-ctl");
+  if (c != NULL) moonui_kwin_ctl_apply(win, c);
+  g_object_unref(win);
+  return G_SOURCE_REMOVE;
+}
+
+static void moonui_kwin_ctl_on_map(GtkWidget *win, gpointer data) {
+  (void)data;
+  g_object_ref(win);
+  g_timeout_add(30, moonui_kwin_ctl_apply_later, win);
+  g_object_ref(win);
+  g_timeout_add(350, moonui_kwin_ctl_apply_later, win);
+}
+
+static void moonui_kwin_ctl_schedule(GtkWidget *win) {
+  MoonuiKWinCtl *c = moonui_kwin_ctl_state(win);
+  if (c == NULL) return;
+  if (!c->map_hooked) {
+    c->map_hooked = 1;
+    g_signal_connect(win, "map", G_CALLBACK(moonui_kwin_ctl_on_map), NULL);
+  }
+  if (c->apply_scheduled) return;
+  c->apply_scheduled = 1;
+  g_object_ref(win);
+  g_timeout_add(30, moonui_kwin_ctl_flush, win);
+}
+
+static void moonui_kwin_ctl_set_position(GtkWidget *win, int px, int py) {
+  MoonuiKWinCtl *c = moonui_kwin_ctl_state(win);
+  if (c == NULL) return;
+  c->has_pos = 1;
+  c->px = px;
+  c->py = py;
+  moonui_kwin_ctl_schedule(win);
+}
+
+static void moonui_kwin_ctl_set_level(GtkWidget *win, int level) {
+  MoonuiKWinCtl *c = moonui_kwin_ctl_state(win);
+  if (c == NULL) return;
+  c->has_level = 1;
+  c->level = level;
+  moonui_kwin_ctl_schedule(win);
+}
+
+/* 读窗位（物理像素）。窗口没上屏 / 非 KDE / 脚本没回 → 退回最近目标。
+ * 真读成功时把读值写回缓存，用户用合成器原生拖动搬过窗之后也能拿到新值。 */
+static int moonui_kwin_ctl_get_position(GtkWidget *win, int *px, int *py) {
+  MoonuiKWinCtl *c = moonui_kwin_ctl_state(win);
+  GString *js;
+  double scale;
+
+  if (c == NULL) return 0;
+  moonui_kwin_ctl_caption(win, c);
+  if (!moonui_kwin_enabled() || !gtk_widget_get_mapped(win) ||
+      c->caption[0] == '\0') {
+    if (c->has_pos) {
+      *px = c->px;
+      *py = c->py;
+      return 1;
+    }
+    return 0;
+  }
+  moonui_kctrl.done = 0;
+  moonui_kctrl.found = 0;
+  moonui_kctrl.id[0] = '\0';
+  js = g_string_new(NULL);
+  moonui_kwin_js_preamble(js);
+  moonui_kwin_js_find_by_caption(js, c->caption);
+  moonui_kwin_js_report(
+      js,
+      "!!moonuiW, moonuiW ? Math.round(moonuiW.frameGeometry.x) : 0,"
+      " moonuiW ? Math.round(moonuiW.frameGeometry.y) : 0,"
+      " moonuiW ? Math.round(moonuiW.frameGeometry.width) : 0,"
+      " moonuiW ? Math.round(moonuiW.frameGeometry.height) : 0,"
+      " moonuiW ? String(moonuiW.internalId || moonuiW.windowId || '') : ''");
+  moonui_kwin_js_ctrl_done(js);
+  moonui_kwin_ctl_run(js->str);
+  g_string_free(js, TRUE);
+  moonui_kwin_ctl_wait(400);
+  if (moonui_kctrl.found) {
+    scale = moonui_kwin_scale();
+    *px = (int)llround((double)moonui_kctrl.x * scale);
+    *py = (int)llround((double)moonui_kctrl.y * scale);
+    c->has_pos = 1;
+    c->px = *px;
+    c->py = *py;
+    return 1;
+  }
+  if (c->has_pos) {
+    *px = c->px;
+    *py = c->py;
+    return 1;
+  }
+  return 0;
+}
+
+/* `T499`：把 GDK 的显示器逻辑矩形翻译成 KWin 输出名（CaptureScreen 按名字
+ * 抓屏）。按几何匹配而不是索引顺序——GDK 的 monitor 顺序与 KWin 的
+ * `workspace.screens` 不保证一致。拿不到名字回 0，调用方回落 portal。 */
+static int moonui_kwin_ctl_find_screen(int gx, int gy, int gw, int gh,
+                                       char *out, int cap) {
+  GString *js;
+
+  if (!moonui_kwin_enabled()) return 0;
+  moonui_kctrl.done = 0;
+  moonui_kctrl.found = 0;
+  moonui_kctrl.id[0] = '\0';
+  js = g_string_new(NULL);
+  g_string_append_printf(js,
+                         "const moonuiX = %d, moonuiY = %d,"
+                         " moonuiW = %d, moonuiH = %d;\n"
+                         "let moonuiS = null;\n"
+                         "const moonuiScreens = workspace.screens || [];\n"
+                         "for (const s of moonuiScreens) {\n"
+                         "  try {\n"
+                         "    const g = s.geometry;\n"
+                         "    if (Math.round(g.x) === moonuiX &&"
+                         " Math.round(g.y) === moonuiY &&"
+                         " Math.round(g.width) === moonuiW &&"
+                         " Math.round(g.height) === moonuiH) {"
+                         " moonuiS = s; break; }\n"
+                         "  } catch (e) {}\n"
+                         "}\n",
+                         gx, gy, gw, gh);
+  moonui_kwin_js_report(js,
+                        "!!moonuiS, 0, 0, 0, 0,"
+                        " moonuiS ? String(moonuiS.name || '') : ''");
+  moonui_kwin_js_ctrl_done(js);
+  moonui_kwin_ctl_run(js->str);
+  g_string_free(js, TRUE);
+  moonui_kwin_ctl_wait(400);
+  if (!moonui_kctrl.found || moonui_kctrl.id[0] == '\0') return 0;
+  snprintf(out, (size_t)cap, "%s", moonui_kctrl.id);
+  return 1;
+}
+
+/* 按点找最上层外部窗，回它的 KWin internalId（ScreenShot2 CaptureWindow 的
+ * handle）。过滤条件与 window_list 一致（normalWindow/dialog、layer 2/3/5、
+ * 非 skipTaskbar/dock/桌面/最小化/隐藏），并**排除本应用**——与 mac 的
+ * window_capture_at 同一条「外部窗」口径。这里按 app-id（KWin 的
+ * `resourceClass`，本进程由 `g_set_prgname` 定成图标 stem）而不是只看 pid：
+ * 被 kill 掉的旧实例在合成器里可能还留一段时间的窗口，pid 已死、app-id 不会变，
+ * 只看 pid 会把它们当成"外部窗"去拍，结果拿到空图。stackingOrder 是底→顶，
+ * 反向遍历取最上层。 */
+static int moonui_kwin_ctl_window_at(int px, int py, char *out, int cap) {
+  GString *js;
+  double scale;
+  int lx;
+  int ly;
+  const char *prg = g_get_prgname();
+
+  if (!moonui_kwin_enabled()) return 0;
+  scale = moonui_kwin_scale();
+  lx = (int)llround((double)px / scale);
+  ly = (int)llround((double)py / scale);
+  moonui_kctrl.done = 0;
+  moonui_kctrl.found = 0;
+  moonui_kctrl.id[0] = '\0';
+  js = g_string_new(NULL);
+  moonui_kwin_js_preamble(js);
+  g_string_append(js, "const moonuiApp = ");
+  moonui_kwin_js_quote(js, prg != NULL && prg[0] != '\0' ? prg
+                                                       : "__moonui_no_prg__");
+  g_string_append_printf(js,
+                         ";\nconst moonuiX = %d, moonuiY = %d;\n"
+                         "let moonuiW = null;\n"
+                         "for (let i = moonuiWins.length - 1; i >= 0; i--) {\n"
+                         "  const w = moonuiWins[i];\n"
+                         "  try {\n",
+                         lx, ly);
+  g_string_append_printf(js, "    if (w.pid === %d) continue;\n", moonui_kwin_pid);
+  g_string_append(js,
+                  "    if ((w.resourceClass || '') === moonuiApp) continue;\n"
+                  "    if (w.excludeFromCapture) continue;\n"
+                  "    if (w.minimized || w.hidden || w.desktopWindow || w.dock)"
+                  " continue;\n"
+                  "    if (!w.normalWindow && !w.dialog) continue;\n"
+                  "    if (w.skipTaskbar) continue;\n"
+                  "    if (w.layer !== 2 && w.layer !== 3 && w.layer !== 5)"
+                  " continue;\n"
+                  "    const g = w.frameGeometry;\n"
+                  "    if (moonuiX >= g.x && moonuiX < g.x + g.width &&"
+                  " moonuiY >= g.y && moonuiY < g.y + g.height) {"
+                  " moonuiW = w; break; }\n"
+                  "  } catch (e) {}\n"
+                  "}\n");
+  moonui_kwin_js_report(
+      js,
+      "!!moonuiW, moonuiW ? Math.round(moonuiW.frameGeometry.x) : 0,"
+      " moonuiW ? Math.round(moonuiW.frameGeometry.y) : 0,"
+      " moonuiW ? Math.round(moonuiW.frameGeometry.width) : 0,"
+      " moonuiW ? Math.round(moonuiW.frameGeometry.height) : 0,"
+      " moonuiW ? String(moonuiW.internalId || moonuiW.windowId || '') : ''");
+  moonui_kwin_js_ctrl_done(js);
+  moonui_kwin_ctl_run(js->str);
+  g_string_free(js, TRUE);
+  moonui_kwin_ctl_wait(400);
+  if (moonui_kctrl.found && moonui_kctrl.id[0] != '\0') {
+    snprintf(out, cap, "%s", moonui_kctrl.id);
+    return 1;
+  }
+  return 0;
+}
+
+/* 交给 ScreenShot2 的 `exclude_window` 判断：只有本进程里真被标成屏保级
+ * （level >= 2，即已设 excludeFromCapture）的窗，才允许"排除它再抓"这条
+ * 路径；别的窗 KWin 没有按只排除一只的口子。 */
+static int moonui_kwin_ctl_is_excluded_window(moonui_ptr w) {
+  GtkWidget *win = (GtkWidget *)(uintptr_t)w;
+  MoonuiKWinCtl *c;
+  if (win == NULL) return 0;
+  c = g_object_get_data(G_OBJECT(win), "moonui-kwin-ctl");
+  return c != NULL && c->has_level && c->level >= 2;
 }

@@ -3726,7 +3726,7 @@ ABSENT.set("moonui_native_immersive_probe", `  return (int64_t)1 << 4;`);
 ABSENT.set("moonui_native_slider_knob_probe", `  return -2147483647 - 1;`);
 ABSENT.set("moonui_native_slider_click_probe", `  return -2147483647 - 1;`);
 ABSENT.set("moonui_native_snapshot_all", `  return -3;`);
-ABSENT.set("moonui_native_window_set_level", ``);
+/* `T497`：窗口层级改由 KWin 脚本写 `keepAbove`（windows_gtk.inc），不再是空桩。 */
 /* Dock / 任务栏图标（`T466`）：-3 = 本平台形态下不可用。X11 的
  * _NET_WM_STATE_SKIP_TASKBAR 要引 gdkx.h 并做 X11/Wayland 分叉（Wayland
  * 协议不提供该提示），这一轮不做；报 -3 而不是收下什么也不发生。 */

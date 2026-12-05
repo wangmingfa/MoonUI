@@ -138,7 +138,13 @@ int64_t moonui_native_window_min_size(moonui_ptr w);
  * 程序化改尺寸不算——Core 的 set_size 自己当场重排，mac 那侧还另有
  * suppress_resize 挡回声。返回 1/0。 */
 int moonui_native_window_in_live_resize(moonui_ptr w);
-/* 窗口外层左上角，屏幕物理像素坐标（Win32 的语义，不是客户区）。 */
+/* 窗口外层左上角，屏幕物理像素坐标（Win32 的语义，不是客户区）。
+ *
+ * Linux：GTK4 没有 `gtk_window_move`、Wayland 协议也不给客户端摆位入口，但
+ * KDE 的 KWin 脚本 API 能在合成器进程里写 `frameGeometry`（`T497` 实测会真搬
+ * 窗）。实现把目标记进本窗待办，等窗口上屏（map）后由一次性 KWin 脚本落实；
+ * **非 KDE 桌面仍是空操作**（脚本 API 不可用），不谎报成功。物理→逻辑的换算
+ * 用主屏分数缩放，混合 DPI 多屏下是近似。 */
 void moonui_native_window_set_position(moonui_ptr w, int x, int y);
 /* 交互式搬窗（`T462` 修复）：把"按下的这一击"交给平台的窗口管理器 / 合成器，
  * 由它接管到松手为止的拖动。返回 1 = 平台已接管（调用方不要再自己算位移）；
@@ -156,7 +162,11 @@ void moonui_native_window_set_position(moonui_ptr w, int x, int y);
 int moonui_native_window_begin_move(moonui_ptr w);
 /* 打包 (x, y)。mac 半要拿"当下真在哪"：拖标题栏时 NSWindow.frame 是旧值（窗由
  * WindowServer 移动、AppKit 缓存不同步），那边的实现会问 WindowServer（见
- * adapter_native.m 的 moonui_native_server_frame 段注）。 */
+ * adapter_native.m 的 moonui_native_server_frame 段注）。
+ *
+ * Linux：GTK4 没有位置读口，KDE 上改读 KWin 的 `frameGeometry`（逻辑坐标 ×
+ * 主屏分数缩放，`T497`）；读不到（非 KDE / 未上屏 / 脚本没回）时退回本窗最近
+ * 一次 `set_position` 的目标值，再没有就 (0,0)——旧口径的兜底不变。 */
 int64_t moonui_native_window_position(moonui_ptr w);
 /* 测试缝（只给真窗口测试用）：模拟"WindowServer 把窗挪走了、AppKit 没有通知"
  * 的外部移动——也就是用户拖动的中途态。绕过回声抑制、不登记位置，后续由
@@ -404,10 +414,10 @@ moonbit_bytes_t moonui_native_png_rgba_crop(const char *bytes, int len, int x,
 /* 窗口层级：0 = 普通，1 = 浮动（压在其他普通窗之上），2 = 屏保级（全屏截图
  * 覆盖窗用，高于浮动）。找不到窗口是空操作。
  *
- * Linux Wayland 客户端**不能**自己把自己置顶（协议不提供，GTK4 也没有公开
- * API），所以 Linux 半是诚实缺席：层级维持 compositor 给的默认值。新窗通常
- * 已在栈顶，覆盖窗在"刚唤起、用户还没点别处"这个前提下仍可用；真要跨桌面
- * 稳定置顶得另立 layer-surface 窗口，不在本条假装做到。 */
+ * Linux：GTK4 / Wayland 没有客户端置顶 API，但 KDE 的 KWin 脚本 API 能写
+ * `keepAbove`（`T497` 实测读回 true）。实现把层级记进本窗待办，上屏后落实；
+ * 2 级额外写 `excludeFromCapture`（`T499`），让覆盖窗与录屏 HUD 不进 KWin 的
+ * ScreenShot2 抓图。**非 KDE 桌面仍是空操作**，层级维持 compositor 的默认值。 */
 void moonui_native_window_set_level(moonui_ptr w, int level);
 
 /* 窗口当下的 DPI（96 = 100%）。取不到（系统太老）时返回 96，不返回 0：

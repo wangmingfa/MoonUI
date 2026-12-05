@@ -9,6 +9,6 @@ windows	impl	0
 windows	absent	7
 windows	stub	3
 linux	real	57
-linux	impl	191
+linux	impl	192
 linux	absent	32
-linux	stub	21
+linux	stub	20

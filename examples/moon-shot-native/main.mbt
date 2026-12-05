@@ -4785,6 +4785,10 @@ fn main raise {
   // 贴图账：按序号存会话（窗口 + 图像 + 标注 + 工具状态），顺序即级联次序。
   // `Array::remove` 就地摘，ID 与窗口句柄一一对应。
   let pins : Array[PinSession] = []
+  // 贴图窗标题序号（`T497`）：Linux 的 KWin 控制脚本按「pid + 标题」定位窗口，
+  // 同标题的多张贴图窗会撞车。序号只增不减，保证同一进程内标题唯一；关掉前面
+  // 的贴图也不会让后来者复用旧标题。
+  let mut pin_seq = 0
   // 贴图窗的独立节拍（与主 ticker 分开：`post_animation` 在同一只 ticker 上
   // 只认一条链，共用会把自动保存那条挤掉）。
   let pin_ticker = @moonui.Ticker()
@@ -4933,7 +4937,11 @@ fn main raise {
     pw : Double,
     ph : Double,
   ) -> Unit raise @moonui.UiError {
-    let pin = app.create_window("Moon Shot 贴图", @moonui.LogicalSize(pw, ph))
+    pin_seq = pin_seq + 1
+    let pin = app.create_window(
+      "Moon Shot 贴图 #\{pin_seq}",
+      @moonui.LogicalSize(pw, ph),
+    )
     // 无边框 + 无阴影（`T435` 的窗口形态）：贴图窗只要内容本身。
     @native-common.native_window_set_frameless(pin.handle(), true) catch {
       _ => ()
