@@ -526,7 +526,7 @@ static const char *css_of(int kind, int64_t bg, int64_t fg, int radius_pm,
                           int *rc) {
   MoonuiMenuText t = {0};
   int r = moonui_gtk_style_css(&t, "moonui-w-test", kind, bg, fg,
-                               radius_pm, font_pm, weight, family);
+                               radius_pm, font_pm, weight, family, -1, -1);
   if (rc != NULL) *rc = r;
   return text_take(&t);
 }
@@ -1079,10 +1079,25 @@ int main(void) {
     {
       MoonuiMenuText t0 = {0};
       expect_int("style_css(text=NULL) 报 -1",
-                 moonui_gtk_style_css(NULL, "x", 1, 0, 0, 0, 0, 0, NULL), -1);
+                 moonui_gtk_style_css(NULL, "x", 1, 0, 0, 0, 0, 0, NULL, -1, -1),
+                 -1);
       expect_int("style_css(cls=NULL) 报 -1",
-                 moonui_gtk_style_css(&t0, NULL, 1, 0, 0, 0, 0, 0, NULL), -1);
+                 moonui_gtk_style_css(&t0, NULL, 1, 0, 0, 0, 0, 0, NULL, -1, -1),
+                 -1);
       expect_str("style_css(cls=NULL) 不写 CSS", text_take(&t0), "");
+    }
+    {
+      /* T501：占位颜色只多一条 `placeholder` 规则，主规则照旧按 -1 哨兵留空。 */
+      MoonuiMenuText tp = {0};
+      int rp = moonui_gtk_style_css(&tp, "moonui-w-test", 2, -1, -1, -1, -1,
+                                    -1, NULL, 0x112233, 450);
+      expect_str("style_css 占位颜色写进 placeholder 规则", text_take(&tp),
+                 ".moonui-w-test {\n"
+                 "}\n"
+                 ".moonui-w-test placeholder {\n"
+                 "  color: rgba(17,34,51,0.450);\n"
+                 "}\n");
+      expect_int("style_css 占位颜色成功", rp > 0, 1);
     }
 
     /* T300：font-family 通道（§32，30c5faf 统一字体族时加）。

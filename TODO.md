@@ -14,7 +14,7 @@
   **永不复用、永不重排**。这文件是会进出的——做完一个月就删（上面第三条），一重排，README、提交信息、
   代码注释里所有"第几号"就集体指错。这坑刚撞过：2026-10-09 之前有条目按**行号**引用（"上面第 30 条"），
   两轮同步之后条目错位两行，那号谁也对不上，所以行号不算锚点，引用一律写永久号。
-  计数器：下一条新条目用 `T501`（2026-12-05 补记：`T495` Linux 自定义全局热键已落地；
+  计数器：下一条新条目用 `T502`（2026-12-05 补记：`T495` Linux 自定义全局热键已落地；
   2026-12-04 补记：`T478` moon-shot 水印旋转——
   三端补 `canvas_rotate` 原语（顺时针为正、受 save/restore 管，1 条新 ABI），
   设置页第 7 行进入水印页，预览与烧入共用同一份平铺布局；`T479` 水印颜色——
@@ -2356,6 +2356,19 @@
   类型闸（gtk4-sysroot-check）过、`abi-coverage` linux impl +1 / absent -1。
   **边界**：通知服务不存在（无桌面、无守护进程）仍如实回 -3；通知点击动作与
   图标第一版不做。
+- [x] `T501` **Linux 占位文案颜色接真实现（2026-12-05 记 / 2026-12-05 完成）**。
+  `moonui_native_widget_set_placeholder_color` 原先是生成器落下的 `return 0;`
+  中性桩：`Widget::set_placeholder_color` 在 Linux 上收下却什么都不发生，深色
+  皮肤/网页复刻的占位灰只能停在 `set_style` 的 45% 前景。
+  **实现**：`theme_gtk.inc` 的每控件样式 state 增加 `ph_rgb/ph_alpha` 两格
+  （-1 哨兵 = 沿用默认），prelude 的 `moonui_gtk_style_css` 在多输出一条
+  `.cls placeholder { color: rgba(...) }`——GtkText 的 CSS 节点树是
+  `text > placeholder`（GTK 4.24 文档核实），后代替选择器避开中间节点名。
+  只对 kind 2 TextInput / 4 Password 生效；alpha=-1 撤销覆写。三处写口
+  （set_style / set_font_family / placeholder_color）抽出共用的
+  `moonui_gtk_style_state` + `moonui_gtk_style_load`，引用账只留一份。
+  **判据**：mock 第 12 组新增一条 CSS 文本断言（占位规则逐字）与成功码。
+  **边界**：多行 GtkTextView 没有占位属性，kind 10 静默忽略。
 - [x] `T497` **Linux 窗口层级 / 摆位 / 读位（2026-12-05 记，当日完成）**。
   `windows_gtk.inc` 新增 KWin 控制脚本：`window_set_level` 写 `keepAbove`
   （2 级另写 `excludeFromCapture`，覆盖窗与录屏 HUD 不进抓图）；

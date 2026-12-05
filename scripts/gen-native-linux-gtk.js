@@ -2023,7 +2023,8 @@ static int moonui_gtk_style_weight_css(int weight) {
  * -1 是"未设置"哨兵：那一项不写进 CSS；state 里保留上次的值，由调用方累积。 */
 static int moonui_gtk_style_css(MoonuiMenuText *t, const char *cls, int kind,
                                 int64_t bg, int64_t fg, int radius_pm,
-                                int font_pm, int weight, const char *family) {
+                                int font_pm, int weight, const char *family,
+                                int64_t ph_rgb, int ph_alpha) {
   int use_bg = (kind == 17 || kind == 1 || kind == 14 || kind == 2 ||
                 kind == 4 || kind == 10);
   int use_fg = (kind == 0 || kind == 1 || kind == 14 || kind == 2 ||
@@ -2077,6 +2078,22 @@ static int moonui_gtk_style_css(MoonuiMenuText *t, const char *cls, int kind,
     moonui_menu_text_put(t, "\\";\\n");
   }
   moonui_menu_text_put(t, "}\\n");
+  /* \`T501\` 占位文案颜色：GtkText 的 CSS 节点树是 text > placeholder
+   * （docs.gtk.org/gtk4/class.Text.html），用后代替选择器避开中间节点名。
+   * 只对单行输入（2）/密码框（4）生效——多行 GtkTextView 没有占位属性。 */
+  if ((kind == 2 || kind == 4) && ph_rgb >= 0 && ph_alpha >= 0) {
+    moonui_menu_text_put(t, ".");
+    moonui_menu_text_put(t, cls);
+    moonui_menu_text_put(t, " placeholder {\\n  color: rgba(");
+    moonui_menu_text_put_int(t, (int)((ph_rgb >> 16) & 0xFF));
+    moonui_menu_text_put(t, ",");
+    moonui_menu_text_put_int(t, (int)((ph_rgb >> 8) & 0xFF));
+    moonui_menu_text_put(t, ",");
+    moonui_menu_text_put_int(t, (int)(ph_rgb & 0xFF));
+    moonui_menu_text_put(t, ",");
+    moonui_menu_text_put_permille(t, ph_alpha);
+    moonui_menu_text_put(t, ");\\n}\\n");
+  }
   return (int)t->len;
 }
 

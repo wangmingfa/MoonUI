@@ -41,6 +41,10 @@ typedef struct {
   int radius_pm;
   int font_pm;
   int weight;
+  /* `T501` 占位文案颜色（只对单行输入/密码框）：rgb 是 0xRRGGBB，alpha 是
+   * 千分比 0..1000；-1/-1 = 没覆写，沿用 set_style 的 45% 前景默认。 */
+  int64_t ph_rgb;
+  int ph_alpha;
   char cls[48];              /* moonui-w-<十六进制地址> */
   char family[128];          /* UTF-8 字体族名；空串 = 系统默认（§32） */
   GtkCssProvider *provider;
@@ -101,6 +105,58 @@ static void moonui_gtk_style_class(char *out, int cap, GtkWidget *w) {
   out[j < cap ? j : cap - 1] = '\0';
 }
 
+/* 每控件样式状态的取/建（三处写口共用）。 */
+static MoonuiGtkStyleState *moonui_gtk_style_state(GtkWidget *w) {
+  MoonuiGtkStyleState *st =
+      (MoonuiGtkStyleState *)g_object_get_data(G_OBJECT(w), "moonui-gtk-style");
+  if (st != NULL) return st;
+  st = (MoonuiGtkStyleState *)calloc(1, sizeof(*st));
+  if (st == NULL) return NULL;
+  st->bg_rgb = -1;
+  st->fg_rgb = -1;
+  st->radius_pm = -1;
+  st->font_pm = -1;
+  st->weight = -1;
+  st->ph_rgb = -1;
+  st->ph_alpha = -1;
+  moonui_gtk_style_class(st->cls, (int)sizeof(st->cls), w);
+  return st;
+}
+
+/* 把当前 state 拼成 CSS 并灌进 per-widget provider（没有就建、挂到 display、
+ * 加唯一 class）。三处写口共用，引用账只在这一处。 */
+static int moonui_gtk_style_load(GtkWidget *w, MoonuiGtkStyleState *st,
+                                 int kind) {
+  MoonuiMenuText text = {0};
+  GdkDisplay *d = gdk_display_get_default();
+  if (d == NULL) return 0;
+  if (moonui_gtk_style_css(&text, st->cls, kind, st->bg_rgb, st->fg_rgb,
+                           st->radius_pm, st->font_pm, st->weight, st->family,
+                           st->ph_rgb, st->ph_alpha) < 0) {
+    free(text.p);
+    return 0;
+  }
+  if (st->provider == NULL) {
+    st->provider = gtk_css_provider_new();
+    if (st->provider == NULL) {
+      free(text.p);
+      return -1;
+    }
+    st->display = d;
+    gtk_style_context_add_provider_for_display(
+        d, GTK_STYLE_PROVIDER(st->provider),
+        GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    st->attached = 1;
+    gtk_widget_add_css_class(w, st->cls);
+    g_object_set_data_full(G_OBJECT(w), "moonui-gtk-style", st,
+                           moonui_gtk_style_state_free);
+    g_object_set_data(G_OBJECT(w), "moonui-gtk-css-provider", st->provider);
+  }
+  gtk_css_provider_load_from_data(st->provider, text.p, (gssize)text.len);
+  free(text.p);
+  return 0;
+}
+
 int moonui_native_system_theme(void) {
   GtkSettings *settings;
   GObjectClass *klass;
@@ -143,8 +199,6 @@ int moonui_native_widget_set_style(moonui_ptr c,
                                    int weight) {
   GtkWidget *w = (GtkWidget *)(uintptr_t)c;
   MoonuiGtkStyleState *st;
-  MoonuiMenuText text = {0};
-  GdkDisplay *d;
   int kind;
 
   if (w == NULL) return -1;
@@ -158,20 +212,10 @@ int moonui_native_widget_set_style(moonui_ptr c,
   if (kind != 0 && kind != 1 && kind != 17 && kind != 14 && kind != 2 &&
       kind != 4 && kind != 10)
     return 0;
-  d = gdk_display_get_default();
-  if (d == NULL) return 0; /* 还没 init：读不到，不是失败 */
+  if (gdk_display_get_default() == NULL) return 0; /* 还没 init：读不到，不是失败 */
 
-  st = (MoonuiGtkStyleState *)g_object_get_data(G_OBJECT(w), "moonui-gtk-style");
-  if (st == NULL) {
-    st = (MoonuiGtkStyleState *)calloc(1, sizeof(*st));
-    if (st == NULL) return -1;
-    st->bg_rgb = -1;
-    st->fg_rgb = -1;
-    st->radius_pm = -1;
-    st->font_pm = -1;
-    st->weight = -1;
-    moonui_gtk_style_class(st->cls, (int)sizeof(st->cls), w);
-  }
+  st = moonui_gtk_style_state(w);
+  if (st == NULL) return -1;
 
   /* 各字段是独立通道：-1 表示这一项不动、保持上次的值（adapter.h 段注）。
    * 注意 mac 半只在 font_permille >= 0 时才顺带消费 weight；这里按契约把
@@ -182,36 +226,7 @@ int moonui_native_widget_set_style(moonui_ptr c,
   if (font_permille >= 0) st->font_pm = font_permille;
   if (weight >= 0) st->weight = weight;
 
-  if (moonui_gtk_style_css(&text, st->cls, kind, st->bg_rgb, st->fg_rgb,
-                           st->radius_pm, st->font_pm, st->weight,
-                           st->family) < 0) {
-    free(text.p);
-    return 0;
-  }
-
-  if (st->provider == NULL) {
-    st->provider = gtk_css_provider_new();
-    if (st->provider == NULL) {
-      free(text.p);
-      return -1;
-    }
-    st->display = d;
-    gtk_style_context_add_provider_for_display(
-        d, GTK_STYLE_PROVIDER(st->provider),
-        GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
-    st->attached = 1;
-    gtk_widget_add_css_class(w, st->cls);
-    /* 控件 finalize 时自动摘 provider：widget_destroy 放掉自持那份引用之后
-     * 会走到这里，不需要改 widgets_gtk.inc 的销毁链。 */
-    g_object_set_data_full(G_OBJECT(w), "moonui-gtk-style", st,
-                           moonui_gtk_style_state_free);
-    /* 判据要能拿到 GTK 解析后的 CSS 文本（背景/圆角那一层），这里把 provider
-     * 单独暴露成一个只读的借用指针；不增引用，生命周期跟着上面的 state。 */
-    g_object_set_data(G_OBJECT(w), "moonui-gtk-css-provider", st->provider);
-  }
-  gtk_css_provider_load_from_data(st->provider, text.p, (gssize)text.len);
-  free(text.p);
-  return 0;
+  return moonui_gtk_style_load(w, st, kind);
 }
 
 /* 字体族（跨平台统一外观）：只更新 state 里的 family 并重灌 CSS，其余字段
@@ -223,8 +238,6 @@ int moonui_native_widget_set_font_family(moonui_ptr c,
                                          int name_len) {
   GtkWidget *w = (GtkWidget *)(uintptr_t)c;
   MoonuiGtkStyleState *st;
-  MoonuiMenuText text = {0};
-  GdkDisplay *d;
   int kind;
 
   if (w == NULL) return -1;
@@ -232,20 +245,10 @@ int moonui_native_widget_set_font_family(moonui_ptr c,
   /* 只有有文字的 kind 消费字族：Label/Button/MenuRow/TextInput（`T341`
    * 统一字体口径）。其余静默忽略。 */
   if (kind != 0 && kind != 1 && kind != 14 && kind != 2) return 0;
-  d = gdk_display_get_default();
-  if (d == NULL) return 0;
+  if (gdk_display_get_default() == NULL) return 0;
 
-  st = (MoonuiGtkStyleState *)g_object_get_data(G_OBJECT(w), "moonui-gtk-style");
-  if (st == NULL) {
-    st = (MoonuiGtkStyleState *)calloc(1, sizeof(*st));
-    if (st == NULL) return -1;
-    st->bg_rgb = -1;
-    st->fg_rgb = -1;
-    st->radius_pm = -1;
-    st->font_pm = -1;
-    st->weight = -1;
-    moonui_gtk_style_class(st->cls, (int)sizeof(st->cls), w);
-  }
+  st = moonui_gtk_style_state(w);
+  if (st == NULL) return -1;
   st->family[0] = '\0';
   if (name != NULL && name_len > 0) {
     int n = name_len;
@@ -254,29 +257,36 @@ int moonui_native_widget_set_font_family(moonui_ptr c,
     st->family[n] = '\0';
   }
 
-  if (moonui_gtk_style_css(&text, st->cls, kind, st->bg_rgb, st->fg_rgb,
-                           st->radius_pm, st->font_pm, st->weight,
-                           st->family) < 0) {
-    free(text.p);
-    return 0;
+  return moonui_gtk_style_load(w, st, kind);
+}
+
+/* `T501` 占位文案颜色：只对单行输入（2）/密码框（4）生效——多行 GtkTextView
+ * 没有占位属性，其它 kind 静默忽略（与 mock/Windows 半的种类守卫一致）。
+ * alpha=-1 = 撤销覆写，回到 set_style 那套「前景色淡到 45%」的默认。 */
+int moonui_native_widget_set_placeholder_color(moonui_ptr c, int64_t rgb,
+                                               int alpha_permille) {
+  GtkWidget *w = (GtkWidget *)(uintptr_t)c;
+  MoonuiGtkStyleState *st;
+  int kind;
+
+  if (w == NULL) return -1;
+  kind = moonui_widget_kind_of(w);
+  if (kind != 2 && kind != 4) return 0;
+  if (gdk_display_get_default() == NULL) return 0;
+
+  if (alpha_permille < 0) {
+    /* 撤销：没建过 state 就什么都不用做；建过则清掉这两格再重灌。 */
+    st = (MoonuiGtkStyleState *)g_object_get_data(G_OBJECT(w),
+                                                  "moonui-gtk-style");
+    if (st == NULL) return 0;
+    st->ph_rgb = -1;
+    st->ph_alpha = -1;
+  } else {
+    st = moonui_gtk_style_state(w);
+    if (st == NULL) return -1;
+    st->ph_rgb = rgb >= 0 ? rgb : 0;
+    st->ph_alpha = alpha_permille > 1000 ? 1000 : alpha_permille;
   }
-  if (st->provider == NULL) {
-    st->provider = gtk_css_provider_new();
-    if (st->provider == NULL) {
-      free(text.p);
-      return -1;
-    }
-    st->display = d;
-    gtk_style_context_add_provider_for_display(
-        d, GTK_STYLE_PROVIDER(st->provider),
-        GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
-    st->attached = 1;
-    gtk_widget_add_css_class(w, st->cls);
-    g_object_set_data_full(G_OBJECT(w), "moonui-gtk-style", st,
-                           moonui_gtk_style_state_free);
-    g_object_set_data(G_OBJECT(w), "moonui-gtk-css-provider", st->provider);
-  }
-  gtk_css_provider_load_from_data(st->provider, text.p, (gssize)text.len);
-  free(text.p);
-  return 0;
+
+  return moonui_gtk_style_load(w, st, kind);
 }
