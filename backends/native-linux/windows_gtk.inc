@@ -237,6 +237,52 @@ static void moonui_p67_monitor_geometry(GtkWidget *win, GdkRectangle *geo,
   }
 }
 
+/* 当前窗口所在屏（没有窗口就用 monitor 列表首项），transfer-full。
+ * GDK4 没有 primary monitor 概念，与 moonui_p67_monitor_geometry 同一条
+ * 口径：先按窗口实际所在屏取，取不到再退列表首项。 */
+static GdkMonitor *moonui_p67_current_monitor(void) {
+  GdkDisplay *d = NULL;
+  GdkMonitor *m = NULL;
+  GList *wins, *l;
+
+  wins = gtk_window_list_toplevels();
+  for (l = wins; l != NULL; l = l->next) {
+    GtkWidget *w = GTK_WIDGET(l->data);
+    GdkSurface *s = gtk_native_get_surface(GTK_NATIVE(w));
+    if (s != NULL) {
+      d = gdk_surface_get_display(s);
+      if (d != NULL) m = gdk_display_get_monitor_at_surface(d, s);
+      if (m != NULL) break;
+    }
+  }
+  g_list_free(wins);
+  if (m == NULL) {
+    if (d == NULL) d = gdk_display_get_default();
+    if (d != NULL) {
+      GListModel *mons = gdk_display_get_monitors(d);
+      if (mons != NULL && g_list_model_get_n_items(mons) > 0) {
+        m = (GdkMonitor *)g_list_model_get_item(mons, 0);
+      }
+    }
+  }
+  return m;
+}
+
+/* `T504`：当前窗口所在屏的刷新率（Hz）。GDK 的读数单位是**毫赫兹**
+ * （`gdk_monitor_get_refresh_rate` 文档口径），除以 1000 四舍五入；取不到
+ * 或虚拟显示器给出 1 mHz 这类无效值时返回 0（"不知道"），由调用方退回
+ * 只按 max_fps 排帧——不猜 60。 */
+int moonui_native_display_refresh_hz(void) {
+  GdkMonitor *m = moonui_p67_current_monitor();
+  int mhz, hz;
+  if (m == NULL) return 0;
+  mhz = gdk_monitor_get_refresh_rate(m);
+  g_object_unref(m);
+  if (mhz <= 1) return 0;
+  hz = (mhz + 500) / 1000;
+  return hz > 1 ? hz : 0;
+}
+
 /* 主屏整屏尺寸，打包 (width, height)，物理像素。
  * 主屏 = monitor 列表首项（GDK4 没有 primary monitor 的概念，与
  * moonui_display_scale 同一条理由）。**不减任务栏**：GDK4 没有 workarea

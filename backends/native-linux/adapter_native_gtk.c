@@ -3190,7 +3190,6 @@ int moonui_native_system_dpi(void) {
   return 96 * moonui_scale_of(NULL);
 }
 
-int moonui_native_display_refresh_hz(void) { return 0; }
 int moonui_native_host_platform(void) {
   /* 0 = 共享层降级 Unknown。Linux 既不是 mac 的红绿灯也不是 Windows 的
    * 自绘钮，本平台**没有**第三个宿主码可回（adapter.h 只定义 1=macOS、
@@ -4070,6 +4069,7 @@ int moonui_native_screen_capture_cursor(int on) { return 0; }
 moonbit_bytes_t moonui_native_screen_capture_display_scaled(int index, int x, int y, int w, int h, int out_w, int out_h,
     moonui_ptr exclude_window) { return 0; }
 void moonui_native_window_set_level(moonui_ptr w, int level) { }
+int moonui_native_display_refresh_hz(void) { return 0; }
 int64_t moonui_native_screen_work_area(void) { return 0; }
 int64_t moonui_native_screen_bounds(void) { return 0; }
 int64_t moonui_native_screen_work_area_origin(void) { return 0; }

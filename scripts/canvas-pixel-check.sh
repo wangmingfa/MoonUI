@@ -436,6 +436,13 @@ for (const n of Object.keys(ABSENT_CODES)) {
          canvasInc.includes("gtk_widget_set_cursor_from_name") &&
          canvasInc.includes("\"pointer\""),
      "set_cursor 仍是空函数，或没走 GTK 的逐控件 cursor 通道");
+  const winInc = fs.readFileSync(
+      path.join(ROOT, "backends/native-linux/windows_gtk.inc"), "utf8");
+  ck("刷新率真实现（GDK monitor refresh rate，mHz → Hz）",
+     /moonui_native_display_refresh_hz\b/.test(winInc) &&
+         winInc.includes("gdk_monitor_get_refresh_rate") &&
+         winInc.includes("return hz > 1 ? hz : 0"),
+     "display_refresh_hz 仍是空桩，或没走 GDK 的 monitor 读数");
 }
 console.log("[p68-static] " + (fail === 0 ? "OK：静态断言全绿" : "FAIL " + fail + " 条"));
 process.exit(fail === 0 ? 0 : 1);

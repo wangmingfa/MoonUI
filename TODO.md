@@ -14,7 +14,7 @@
   **永不复用、永不重排**。这文件是会进出的——做完一个月就删（上面第三条），一重排，README、提交信息、
   代码注释里所有"第几号"就集体指错。这坑刚撞过：2026-10-09 之前有条目按**行号**引用（"上面第 30 条"），
   两轮同步之后条目错位两行，那号谁也对不上，所以行号不算锚点，引用一律写永久号。
-  计数器：下一条新条目用 `T504`（2026-12-05 补记：`T495` Linux 自定义全局热键已落地；
+  计数器：下一条新条目用 `T505`（2026-12-05 补记：`T495` Linux 自定义全局热键已落地；
   2026-12-04 补记：`T478` moon-shot 水印旋转——
   三端补 `canvas_rotate` 原语（顺时针为正、受 save/restore 管，1 条新 ABI），
   设置页第 7 行进入水印页，预览与烧入共用同一份平铺布局；`T479` 水印颜色——
@@ -2391,6 +2391,18 @@
   原生控件各自管指针，不动。**判据**：`canvas-pixel-check.sh` 新增静态断言
   （不再空函数、走 set_cursor_from_name 且含 pointer 名）；真头类型闸过。
   **边界**：只覆盖自绘面；原生控件沿用 GTK 自己的指针。
+- [x] `T504` **Linux 显示器刷新率接真实现（2026-12-05 记 / 2026-12-05 完成）**。
+  `moonui_native_display_refresh_hz` 是 `return 0;` 空桩：自绘后端的帧节拍
+  永远走"只按 max_fps 排"，120Hz 屏上对不齐刷新网格。
+  **实现**（`windows_gtk.inc`）：先按第一张顶层窗实际所在屏取 monitor，没有
+  窗口才退 monitor 列表首项（GDK4 无 primary 概念，与 `screen_work_area` /
+  `display_list` 同口径）；读 `gdk_monitor_get_refresh_rate` 的**毫赫兹**
+  值，四舍五入成 Hz；`<= 1 mHz` 等无效读数回 0（"不知道"，不猜 60），
+  调用方原样退回 max_fps 排帧。
+  **判据**：真机 /tmp 探针（GTK 4.24.2 / Wayland）读回 74973 mHz → 75Hz，
+  单位与换算逐字对上；`canvas-pixel-check.sh` 新增静态断言；真头类型闸过；
+  `moon clean && moon test backends/native-linux` 1/1 通过。
+  **边界**：多屏刷新率不同时按窗口所在屏；该屏读数无效才回 0。
 - [x] `T497` **Linux 窗口层级 / 摆位 / 读位（2026-12-05 记，当日完成）**。
   `windows_gtk.inc` 新增 KWin 控制脚本：`window_set_level` 写 `keepAbove`
   （2 级另写 `excludeFromCapture`，覆盖窗与录屏 HUD 不进抓图）；
