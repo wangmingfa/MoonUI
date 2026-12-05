@@ -2789,7 +2789,28 @@ fn main raise {
   // 用主屏 frame 顶边换算），与 `display_list` 同源。
   let (off_x, off_y) = @native-common.native_screen_work_area_origin()
   let dpi = @native-common.native_system_dpi().to_double()
-  let sys_scale = if dpi < 96.0 { 1.0 } else { dpi / 96.0 }
+  // 窗口列表的缩放口径（`T492`）：`native_window_list` 报的是物理像素，打包
+  // 用的是**主屏的分数缩放**（Linux KWin 侧 1.25）。`native_system_dpi` 在
+  // Wayland 分数缩放下走整数 API（1.25 取整成 2），拿它当 `sys_scale` 会让
+  // `relocate_window_list` 把每个候选窗按 1.25/2 缩成 62.5%，命中测试也只在
+  // 窗口左上 62.5% 生效。这里优先取 `display_list` 里主屏的 `scale_pm`
+  // （与窗口列表打包、抓屏同一口径），枚举缺席时才退回 DPI。
+  let mut main_scale = 0.0
+  for d in displays {
+    if d.is_main != 0 && d.scale_pm > 0 {
+      main_scale = d.scale_pm.to_double() / 1000.0
+    }
+  }
+  if main_scale <= 0.0 && displays.length() > 0 && displays[0].scale_pm > 0 {
+    main_scale = displays[0].scale_pm.to_double() / 1000.0
+  }
+  let sys_scale = if main_scale > 0.0 {
+    main_scale
+  } else if dpi < 96.0 {
+    1.0
+  } else {
+    dpi / 96.0
+  }
   let mut scale = sys_scale
   let mut pw = 0
   let mut ph = 0

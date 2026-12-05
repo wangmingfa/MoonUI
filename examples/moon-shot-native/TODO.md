@@ -332,8 +332,9 @@ X11 明确不做，诚实缺席）。
   覆盖窗（层级 2）下面——切屏不挪、不显隐遮罩，覆盖窗落到哪块，哪块就被
   不透明底图盖住。`snapshot_all` 抓屏前先藏遮罩、抓完恢复，避免把自家遮罩
   拍进缓存图（否则切过去是"暗上加暗"）；录制时整组藏起来（否则录进画面是
-  暗的）；保存回落重抓前也藏。遮罩只在 mac 铺：Windows / Linux 的窗口枚举
-  没有按层级过滤，铺满整屏的遮罩会被悬停框选误当成目标窗。
+  暗的）；保存回落重抓前也藏。遮罩只在 mac 铺：Windows 的窗口枚举没有按层级
+  过滤，铺满整屏的遮罩会被悬停框选误当成目标窗；Linux 的 KWin 枚举已在
+  `T492` 补上层级过滤，但遮罩本身仍未在 Linux 铺。
   **证据**：`MOON_SHOT_START=main` + 注入点「开始截图」→ `MODE capture`、
   `SNAPSHOT_ALL n=2 active=0`、`MASKS on=true n=2`，随后
   `DISPLAY_SWITCH idx=1 ... cap_ms=0 total_ms=8`。
@@ -1972,6 +1973,53 @@ X11 明确不做，诚实缺席）。
   时忽略 scroll、恢复居中，右边缘也不再拦点击。
 - **判据**：`moon test` 221/221（设置往返含两字段、主页面 8 行与 Row(6)/Row(7)
   命中）；真机截一张应看不到指针、录一段应看得到，改开关后互换。
+
+---
+
+## T492 KWin 窗口枚举：缩放口径与层级过滤（2026-12-05）
+
+- **现象**（真机，Plasma 6 / 125%）：悬停自动框选在空地画出一个 960×540 的框，
+  贴在屏幕左上角，不对应任何可见应用窗。
+- **根因①（缩放口径不同源）**：KWin 的 `frameGeometry` 是**逻辑坐标**（整屏窗
+  报 1536×864），C 侧按主屏分数缩放 1.25 打包成物理像素（`moonui_kwin_pack`）。
+  example 的 `sys_scale` 却取 `native_system_dpi()`，Linux 走整数
+  `gdk_monitor_get_scale_factor`，125% 报 2；`relocate_window_list` 因此把每个
+  候选窗按 `1.25/2` 缩成 62.5%，命中测试也只在窗口左上 62.5% 生效。
+  `1536×864 × 0.625 = 960×540`，与真机截图一致。
+- **根因②（层级）**：KWin 脚本只过滤 `minimized` / `desktopWindow`。Quickshell
+  （`qs`）的全屏覆盖层是 `normalWindow=1`、`layer=9`、`skipTaskbar=1`、
+  `onAllDesktops=1`，被当成普通窗且 z 序最上，悬停时先命中它——所以框出来的是
+  壳层，不是用户看得见的应用窗。
+- **修法**：① `sys_scale` 改为优先取 `display_list` 里 `is_main` 的
+  `scale_pm/1000`（与窗口列表打包、抓屏同一口径），枚举缺席才退回 DPI；②
+  KWin 脚本增加 `hidden` / `dock` / `normalWindow||dialog` / `skipTaskbar` /
+  `layer ∈ {2,3,5}` 过滤（5 = 活动全屏窗，也是可选的应用窗）。顺带把文件头
+  “frameGeometry 是物理像素”的旧实测结论改成逻辑坐标。
+- **判据**：`moon check --deny-warn` 通过；`moon test examples/moon-shot-native`
+  224/224；真机 `GDK_BACKEND=wayland MOON_SHOT_DEMO_WINDOWS=1` 剩 3 条真应用窗
+  （Quickshell 覆盖层 / 面板 / Xwayland 桥全部消失），坐标已是物理像素
+  （Konsole 226,93 → 283,116，Trae 48,35 → 60,44）。悬停应命中可见应用窗，
+  选区与窗框对齐。
+
+---
+
+## T493 主设置窗能被悬停框选（Linux/KWin 只排除覆盖窗）（2026-12-05）
+
+- **现象**（真机，`T492` 修完后）：其他应用的窗口悬停能框上，Moon Shot 自己的
+  主设置窗框不上。
+- **根因**：Linux 的 `moonui_native_window_list_excluding_window` 把 `which`
+  直接 `(void)` 掉，按 `pid == 本进程` 排除**全部**自建窗；而 mac/Windows 只按
+  传进来的窗口身份排除覆盖窗。主设置窗因此永远进不了候选列表。
+- **修法**：C 侧从 `which`（GtkWindow）读标题，打包时只排除「同 pid 且标题等于
+  覆盖窗标题」的那一只；拿不到标题才退回“本进程全排除”。覆盖窗标题
+  `Moon Shot Capture`、主设置窗 `Moon Shot` 不同，所以主设置窗与贴图窗照常参与
+  悬停（与 mac 的 NSWindow 身份排除对齐，`T471`）。
+- **层级**：覆盖窗实测是 `layer=5`（活动全屏），KWin 脚本的层级过滤补上 5，
+  否则其他应用的活动全屏窗也会被漏掉；覆盖窗本身由 pid + 标题排除。
+- **判据**：`moon check --deny-warn` + `moon test examples/moon-shot-native`
+  224/224；`MOON_SHOT_START=capture MOON_SHOT_DEMO_HOVER=1450,800` 应
+  `HOVER miss`（覆盖窗没漏进来），`=768,412` 应命中背后真实应用窗；真机从主
+  页面点「开始截图」后，悬停主设置窗所在区域应框到 `Moon Shot`。
 
 ---
 

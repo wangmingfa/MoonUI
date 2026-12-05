@@ -3034,14 +3034,6 @@ int moonui_native_system_dpi(void) {
 }
 
 int moonui_native_display_refresh_hz(void) { return 0; }
-moonbit_bytes_t moonui_native_window_list(void) {
-  return moonbit_make_bytes(0, 0);
-}
-
-moonbit_bytes_t moonui_native_window_list_excluding_window(moonui_ptr which) {
-  return moonbit_make_bytes(0, 0);
-}
-
 moonbit_bytes_t moonui_native_window_capture_at(int x, int y) {
   return moonbit_make_bytes(0, 0);
 }
@@ -3955,6 +3947,8 @@ int64_t moonui_native_screen_work_area(void) { return 0; }
 int64_t moonui_native_screen_bounds(void) { return 0; }
 int64_t moonui_native_screen_work_area_origin(void) { return 0; }
 moonbit_bytes_t moonui_native_display_list(void) { return 0; }
+moonbit_bytes_t moonui_native_window_list(void) { return 0; }
+moonbit_bytes_t moonui_native_window_list_excluding_window(moonui_ptr which) { return 0; }
 int64_t moonui_native_window_screen_origin(moonui_ptr w) { return 0; }
 int64_t moonui_native_window_screen_size(moonui_ptr w) { return 0; }
 int moonui_native_system_theme(void) { return 0; }

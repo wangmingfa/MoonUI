@@ -703,3 +703,327 @@ int moonui_native_window_corner_radius(moonui_ptr w) {
   c = (MoonuiWinCorners *)g_object_get_data(G_OBJECT(win), "moonui-win-corners");
   return c == NULL ? -1 : c->radius_pm;
 }
+
+/* ---- KWin 窗口枚举（`T436` 悬停框选的 Linux/Wayland 半）----
+ *
+ * Wayland 协议不允许普通客户端枚举其他窗口的几何（安全模型），这条路在
+ * mac（CGWindowList）/ Windows（EnumWindows）上现成、在 Wayland 上不存在。
+ * KDE 的合成器给了一条官方旁路：KWin 脚本 API 在合成器进程里能拿到全部
+ * 窗口的几何，经 D-Bus 回传给本进程。零新依赖（GDBus 已随 GTK 链入）。
+ *
+ * 结构：
+ *   1. 本进程在 session bus 上认领名字 org.moonshot.KWinBridge，挂一个
+ *      org.moonshot.Bridge 对象收 KWin 脚本的 Report 回传；
+ *   2. 每次枚举：把一段一次性 KWin 脚本写到 /tmp，loadScript + start；
+ *      脚本遍历 workspace 的窗，逐窗 callDBus 回传（x,y,w,h,标题,pid），
+ *      全部回传后发 Done；
+ *   3. 回传结果落进缓存，下一次枚举调用时把**上一轮**缓存打包返回——
+ *      调用方按 250ms 节流轮询，一轮延迟无感。
+ *
+ * 非 KDE / KWin 不在：loadScript 报错即返回空包，与缺席语义一致。
+ * 坐标口径按实测（2026-12-05，Plasma 6 / 125% 分数缩放）：KWin 脚本的
+ * frameGeometry 是**逻辑坐标**、全局原点（整屏窗报 1536×864），打包时按
+ * 主屏分数缩放换成物理像素，与 adapter.h 的窗口列表契约一致。 */
+#include <unistd.h>
+#include <stdio.h>
+
+static GDBusConnection *moonui_kwin_conn = NULL;
+static guint moonui_kwin_own_id = 0;
+static int moonui_kwin_script_id = -1;
+static int moonui_kwin_pid = 0;
+
+#define MOONUI_KWIN_MAX 256
+typedef struct MoonuiKWinRect {
+  int x, y, w, h, pid;
+  char title[256];
+} MoonuiKWinRect;
+static MoonuiKWinRect moonui_kwin_cache[MOONUI_KWIN_MAX];
+static int moonui_kwin_n = 0;
+static int moonui_kwin_done = 1;
+
+static const gchar moonui_kwin_introspection_xml[] =
+    "<node>"
+    "<interface name='org.moonshot.Bridge'>"
+    "<method name='Report'>"
+    "<arg type='i' direction='in'/>"
+    "<arg type='i' direction='in'/>"
+    "<arg type='i' direction='in'/>"
+    "<arg type='i' direction='in'/>"
+    "<arg type='s' direction='in'/>"
+    "<arg type='i' direction='in'/>"
+    "</method>"
+    "<method name='Done'/>"
+    "</interface>"
+    "</node>";
+
+static void moonui_kwin_method_call(GDBusConnection *conn, const gchar *sender,
+                                    const gchar *object_path,
+                                    const gchar *interface_name,
+                                    const gchar *method_name,
+                                    GVariant *parameters,
+                                    GDBusMethodInvocation *invocation,
+                                    gpointer user_data) {
+  (void)conn;
+  (void)sender;
+  (void)object_path;
+  (void)interface_name;
+  (void)invocation;
+  (void)user_data;
+  if (g_strcmp0(method_name, "Report") == 0 && !moonui_kwin_done) {
+    MoonuiKWinRect *r;
+    const gchar *title = "";
+    gint32 x = 0, y = 0, w = 0, h = 0, pid = 0;
+    if (moonui_kwin_n >= MOONUI_KWIN_MAX) return;
+    if (!g_variant_is_of_type(parameters,
+                              G_VARIANT_TYPE("(iiiisi)"))) {
+      return;
+    }
+    g_variant_get(parameters, "(iiiisi)", &x, &y, &w, &h, &title, &pid);
+    r = &moonui_kwin_cache[moonui_kwin_n++];
+    r->x = x;
+    r->y = y;
+    r->w = w;
+    r->h = h;
+    r->pid = pid;
+    snprintf(r->title, sizeof(r->title), "%s", title);
+  } else if (g_strcmp0(method_name, "Done") == 0) {
+    moonui_kwin_done = 1;
+  }
+}
+
+/* KWin 脚本给的是合成器**逻辑坐标**（实测 125% 下整屏窗报 1536×864），
+ * 窗口列表契约是物理像素——按主屏分数缩放置换。 */
+static double moonui_kwin_scale(void) {
+  GdkDisplay *d = gdk_display_get_default();
+  GListModel *mons;
+  GdkMonitor *m;
+  double s;
+  if (d == NULL) return 1.0;
+  mons = gdk_display_get_monitors(d);
+  if (mons == NULL || g_list_model_get_n_items(mons) == 0) return 1.0;
+  m = (GdkMonitor *)g_list_model_get_item(mons, 0);
+  if (m == NULL) return 1.0;
+  s = moonui_monitor_scale_frac(m);
+  g_object_unref(m);
+  return s > 0 ? s : 1.0;
+}
+
+static void moonui_kwin_ensure(void) {
+  GError *err = NULL;
+  static const GDBusInterfaceVTable vtable = {
+      moonui_kwin_method_call, NULL, NULL, NULL, NULL};
+  GDBusNodeInfo *node;
+  if (moonui_kwin_conn != NULL) return;
+  moonui_kwin_conn = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, &err);
+  if (moonui_kwin_conn == NULL) {
+    if (err != NULL) g_error_free(err);
+    return;
+  }
+  node = g_dbus_node_info_new_for_xml(moonui_kwin_introspection_xml, NULL);
+  g_dbus_connection_register_object(
+      moonui_kwin_conn, "/org/moonshot/bridge", node->interfaces[0], &vtable,
+      NULL, NULL, NULL);
+  moonui_kwin_pid = (int)getpid();
+  moonui_kwin_own_id = g_bus_own_name_on_connection(
+      moonui_kwin_conn, "org.moonshot.KWinBridge",
+      G_BUS_NAME_OWNER_FLAGS_ALLOW_REPLACEMENT, NULL, NULL, NULL, NULL);
+  (void)moonui_kwin_own_id;
+}
+
+/* 跑一轮 KWin 脚本枚举。失败的步骤都静默放过：非 KDE / 接口变了，行为
+ * 退回"空列表缺席"，调用方照契约处理。 */
+static void moonui_kwin_enumerate(void) {
+  char path[256];
+  FILE *f;
+  GVariant *idv;
+  GError *err = NULL;
+  int id = -1;
+  char obj[128];
+  GVariant *rv;
+
+  if (moonui_kwin_conn == NULL) return;
+  /* 上一轮脚本没卸干净就再叠一只：卸了再装。 */
+  if (moonui_kwin_script_id >= 0) {
+    snprintf(obj, sizeof(obj), "/Scripting/Script%d", moonui_kwin_script_id);
+    rv = g_dbus_connection_call_sync(
+        moonui_kwin_conn, "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting",
+        "unloadScript", g_variant_new("(i)", moonui_kwin_script_id),
+        G_VARIANT_TYPE("(i)"), G_DBUS_CALL_FLAGS_NONE, 1000, NULL, NULL);
+    if (rv != NULL) g_variant_unref(rv);
+    moonui_kwin_script_id = -1;
+    (void)obj;
+  }
+  snprintf(path, sizeof(path), "/tmp/moonshot-kwin-%d.js", moonui_kwin_pid);
+  f = fopen(path, "w");
+  if (f == NULL) return;
+  fprintf(f,
+          "let wins = [];\n"
+          "if (workspace.stackingOrder !== undefined) {\n"
+          "  wins = workspace.stackingOrder;\n"
+          "} else if (workspace.windowList) {\n"
+          "  wins = workspace.windowList();\n"
+          "} else {\n"
+          "  wins = workspace.windows || [];\n"
+          "}\n"
+          "wins = wins.slice().reverse();\n" /* 底→顶反转成最上优先 */
+          "for (const w of wins) {\n"
+          "  if (w.minimized) continue;\n"
+          "  if (w.hidden) continue;\n"
+          "  if (w.desktopWindow) continue;\n" /* 桌面壳盖满全屏，悬停空地不该命中它 */
+          /* 只留用户能看到的普通应用窗（`T492`）：面板 / 通知 / 桌面 / 壳层
+           * 覆盖窗都不是框选目标。Quickshell（`qs`）的全屏覆盖层是
+           * normalWindow=1 但 layer=9、skipTaskbar=1、onAllDesktops=1，
+           * 只按 desktopWindow/minimized 过滤会把它当普通窗先命中。 */
+          "  if (w.dock) continue;\n"
+          "  if (!w.normalWindow && !w.dialog) continue;\n"
+          "  if (w.skipTaskbar) continue;\n"
+          /* layer 2 普通 / 3 置顶 / 5 活动全屏；后两类也是用户能看到的
+           * 应用窗。本工具自己的覆盖窗是 layer=5，靠 pid + 标题排除。 */
+          "  if (w.layer !== 2 && w.layer !== 3 && w.layer !== 5) continue;\n"
+          "  const g = w.frameGeometry;\n" /* KWin 6：属性，不是方法 */
+          "  callDBus('org.moonshot.KWinBridge', '/org/moonshot/bridge',"
+          " 'org.moonshot.Bridge', 'Report',\n"
+          "    Math.round(g.x), Math.round(g.y), Math.round(g.width),"
+          " Math.round(g.height), w.caption || '', w.pid || 0);\n"
+          "}\n"
+          "callDBus('org.moonshot.KWinBridge', '/org/moonshot/bridge',"
+          " 'org.moonshot.Bridge', 'Done');\n");
+  fclose(f);
+
+  idv = g_dbus_connection_call_sync(
+      moonui_kwin_conn, "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting",
+      "loadScript", g_variant_new("(s)", path), G_VARIANT_TYPE("(i)"),
+      G_DBUS_CALL_FLAGS_NONE, 1000, NULL, &err);
+  if (idv == NULL) {
+    if (err != NULL) g_error_free(err);
+    return;
+  }
+  g_variant_get(idv, "(i)", &id);
+  g_variant_unref(idv);
+  if (id < 0) return;
+  moonui_kwin_script_id = id;
+
+  snprintf(obj, sizeof(obj), "/Scripting/Script%d", id);
+  rv = g_dbus_connection_call_sync(
+      moonui_kwin_conn, "org.kde.KWin", obj, "org.kde.kwin.Script", "run",
+      NULL, NULL, G_DBUS_CALL_FLAGS_NONE, 1000, NULL, NULL);
+  if (rv != NULL) g_variant_unref(rv);
+}
+
+/* 打包缓存为 adapter.h 的窗口列表字节包：count + n×(x,y,w,h,pid,标题长,
+ * utf8 标题）。标题长为字节长；空列表只回 count=0。
+ *
+ * `exclude_own`：本进程窗全部排除（句柄无效时的兜底口径）。
+ * `exclude_title`：只排除本进程里标题相同的**那一只**窗——覆盖窗的标题
+ * （"Moon Shot Capture"）与主设置窗/贴图窗不同，这样主设置窗仍能作为普通
+ * 窗参与悬停框选（与 mac 按 NSWindow 身份排除对齐，`T471`）。 */
+static int moonui_kwin_is_excluded(const MoonuiKWinRect *r, int exclude_own,
+                                   const char *exclude_title) {
+  if (r->pid != moonui_kwin_pid) return 0;
+  if (exclude_title != NULL && exclude_title[0] != '\0' &&
+      strcmp(r->title, exclude_title) == 0)
+    return 1;
+  return exclude_own;
+}
+
+static moonbit_bytes_t moonui_kwin_pack(int exclude_own,
+                                        const char *exclude_title) {
+  int n = 0;
+  int i;
+  int total = 4;
+  moonbit_bytes_t out;
+  int at;
+  double scale = moonui_kwin_scale();
+  for (i = 0; i < moonui_kwin_n; i++) {
+    MoonuiKWinRect *r = &moonui_kwin_cache[i];
+    if (moonui_kwin_is_excluded(r, exclude_own, exclude_title)) continue;
+    /* 24 + tl：x/y/w/h(16) + pid(4) + 标题长字段(4) + utf8 标题，与下面
+     * 第二轮的逐字段写入严格对称——少算标题长字段会每窗越界写 4 字节。 */
+    n++;
+    total += 24 + (int)strlen(r->title);
+  }
+  out = moonbit_make_bytes(total, 0);
+  at = 0;
+  out[at + 0] = (uint8_t)(n & 0xFF);
+  out[at + 1] = (uint8_t)((n >> 8) & 0xFF);
+  out[at + 2] = (uint8_t)((n >> 16) & 0xFF);
+  out[at + 3] = (uint8_t)((n >> 24) & 0xFF);
+  at += 4;
+  for (i = 0; i < moonui_kwin_n; i++) {
+    MoonuiKWinRect *r = &moonui_kwin_cache[i];
+    int tl = (int)strlen(r->title);
+    int j;
+    int vs[4];
+    if (moonui_kwin_is_excluded(r, exclude_own, exclude_title)) continue;
+    /* 逻辑 → 物理（×分数缩放，四舍五入），契约见 adapter.h。 */
+    vs[0] = (int)(r->x * scale + 0.5);
+    vs[1] = (int)(r->y * scale + 0.5);
+    vs[2] = (int)(r->w * scale + 0.5);
+    vs[3] = (int)(r->h * scale + 0.5);
+    for (j = 0; j < 4; j++) {
+      out[at + 0] = (uint8_t)(vs[j] & 0xFF);
+      out[at + 1] = (uint8_t)((vs[j] >> 8) & 0xFF);
+      out[at + 2] = (uint8_t)((vs[j] >> 16) & 0xFF);
+      out[at + 3] = (uint8_t)((vs[j] >> 24) & 0xFF);
+      at += 4;
+    }
+    out[at + 0] = (uint8_t)(r->pid & 0xFF);
+    out[at + 1] = (uint8_t)((r->pid >> 8) & 0xFF);
+    out[at + 2] = (uint8_t)((r->pid >> 16) & 0xFF);
+    out[at + 3] = (uint8_t)((r->pid >> 24) & 0xFF);
+    at += 4;
+    out[at + 0] = (uint8_t)(tl & 0xFF);
+    out[at + 1] = (uint8_t)((tl >> 8) & 0xFF);
+    out[at + 2] = (uint8_t)((tl >> 16) & 0xFF);
+    out[at + 3] = (uint8_t)((tl >> 24) & 0xFF);
+    at += 4;
+    for (j = 0; j < tl; j++) {
+      out[at + j] = (uint8_t)r->title[j];
+    }
+    at += tl;
+  }
+  return out;
+}
+
+moonbit_bytes_t moonui_native_window_list(void) {
+  moonui_kwin_ensure();
+  moonui_kwin_n = 0;
+  moonui_kwin_done = 0;
+  moonui_kwin_enumerate();
+  {
+    gint64 deadline = g_get_monotonic_time() + 500 * 1000;
+    while (!moonui_kwin_done && g_get_monotonic_time() < deadline) {
+      g_main_context_iteration(NULL, FALSE);
+      g_usleep(2000);
+    }
+  }
+  return moonui_kwin_pack(0, NULL);
+}
+
+moonbit_bytes_t moonui_native_window_list_excluding_window(moonui_ptr which) {
+  GtkWidget *win = moonui_p66_win(which);
+  const char *title = NULL;
+  int exclude_own;
+  if (win != NULL && GTK_IS_WINDOW(win)) {
+    title = gtk_window_get_title(GTK_WINDOW(win));
+  }
+  /* 拿得到标题：只滤这一只覆盖窗；拿不到（句柄无效/没设标题）：退回
+   * "本进程全排除"。 */
+  exclude_own = title == NULL || title[0] == '\0';
+  moonui_kwin_ensure();
+  moonui_kwin_n = 0;
+  moonui_kwin_done = 0;
+  moonui_kwin_enumerate();
+  /* KWin 脚本是异步回传的（callDBus 落在我们的 session 连接上），在**当前
+   * 线程**泵主 context 等它收完——与 portal 抓屏同一条等待纪律，上限 500ms
+   * 防住 KWin 不在/脚本挂了的情形（非 KDE 桌面 loadScript 即失败，done
+   * 恒 0，这里就是 500ms 后照常返回空包）。 */
+  {
+    gint64 deadline = g_get_monotonic_time() + 500 * 1000;
+    while (!moonui_kwin_done && g_get_monotonic_time() < deadline) {
+      g_main_context_iteration(NULL, FALSE);
+      g_usleep(2000);
+    }
+  }
+  return moonui_kwin_pack(exclude_own, title);
+}

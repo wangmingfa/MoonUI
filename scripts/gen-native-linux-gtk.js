@@ -3526,13 +3526,10 @@ ABSENT.set("moonui_native_webview_target", `  return 0;`);
 ABSENT.set("moonui_native_webview_phase", `  return 0;`);
 ABSENT.set("moonui_native_webview_detail", `  return moonbit_make_bytes(0, 0);`);
 ABSENT.set("moonui_native_webview_load", `  return -2;`);
-/* 可见窗口枚举（`T436`）：Wayland 合成器不向客户端暴露全局窗口坐标，客户端
- * 无从枚举别的应用的窗口。空字节包是**诚实缺席**——调用方（悬停自动框选）
- * 拿到空数组就保持手动框选，不弹错。不做 X11 的 XQueryTree 假装 Wayland 能用
- * （同抓屏那条裁决：X11 明确不做）。 */
-ABSENT.set("moonui_native_window_list", `  return moonbit_make_bytes(0, 0);`);
-/* 同上，只排除某一只窗那版（`T471`）：同一条 Wayland 裁决，空包诚实缺席。 */
-ABSENT.set("moonui_native_window_list_excluding_window", `  return moonbit_make_bytes(0, 0);`);
+/* 可见窗口枚举（`T436`/`T471`）：Wayland 协议不允许客户端枚举其他窗口，但这不是
+ * 死路——KDE 的 KWin 在合成器进程里给了官方旁路（脚本 API + D-Bus 回传，
+ * Spectacle 的"光标下窗口"同一路数）。真实实现见 windows_gtk.inc 的
+ * 「KWin 窗口枚举」段：非 KDE 桌面上 loadScript 失败，行为退回空包缺席。 */
 /* 按点抓窗口内容（`T438`）：与上一条同一条裁决——Wayland 既不暴露窗口坐标、
  * 也不允许客户端读别的应用的内容（安全模型如此，不是没实现）。空包是诚实缺席，
  * 调用方回落到"屏幕抓屏的那块"。 */

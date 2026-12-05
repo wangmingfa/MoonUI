@@ -1690,7 +1690,8 @@ pub fn native_window_list() -> Array[WindowInfo] {
 /// 必须滤掉（它盖住一切，留着等于悬停永远命中自己）。
 ///
 /// 句柄无效时后端退回 `native_window_list` 那套"本进程全排除"，所以调用方
-/// 只管传覆盖窗句柄，不必先判有效性。Wayland 同 `native_window_list` 缺席。
+/// 只管传覆盖窗句柄，不必先判有效性。Linux/KWin 拿不到别家窗口的原生句柄，
+/// 改用"同 pid + 同标题"认这只窗；主设置窗、贴图窗标题不同，照常留在列表里。
 pub fn native_window_list_excluding_window(
   which : @moonui.NativeHandle,
 ) -> Array[WindowInfo] raise @moonui.UiError {
