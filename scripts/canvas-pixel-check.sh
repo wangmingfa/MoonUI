@@ -313,8 +313,13 @@ function bodyOf(fn) {
 const helper = bodyOf("moonui_p67_monitor_geometry");
 ck("monitor 帮手读了 gdk_monitor_get_geometry",
    helper.includes("gdk_monitor_get_geometry"), "帮手缺几何读数");
-ck("monitor 帮手读了 gdk_monitor_get_scale_factor",
-   helper.includes("gdk_monitor_get_scale_factor"), "帮手缺 scale 换算");
+// 帮手把缩放委托给 prelude 的 moonui_monitor_scale_frac（T440 起：优先
+// gdk_monitor_get_scale 的分数缩放，取不到才退 scale_factor）。两处任一对上
+// 都算读了 scale——旧断言只认字面量，助手重构成委托后一直误红。
+ck("monitor 帮手读了 scale 换算（直接读或经 moonui_monitor_scale_frac）",
+   helper.includes("gdk_monitor_get_scale_factor") ||
+       helper.includes("moonui_monitor_scale_frac"),
+   "帮手缺 scale 换算");
 for (const n of ["moonui_native_screen_work_area",
                  "moonui_native_window_screen_origin",
                  "moonui_native_window_screen_size"]) {
@@ -943,12 +948,12 @@ function bodyOf(fn) {
   return hit ? hit[1] : "";
 }
 
-/* ① 5 条如实读数在 REAL 表，且函数体不是裸桩。 */
+/* ① 4 条如实读数在 REAL 表，且函数体不是裸桩；tray_probe 自 T494 起迁到
+ * 手写实现 tray_gtk.inc，单独断言（不再要求出现在 REAL 表）。 */
 const HONEST = [
   ["moonui_native_widget_set_icon", "return 0;"],
   ["moonui_native_ls_name_dump", "moonbit_make_bytes(0, 0)"],
   ["moonui_native_window_icon_installed", "return 0;"],
-  ["moonui_native_tray_probe", "return 0;"],
   ["moonui_native_image_probe", "gdk_texture_get_width"],
 ];
 for (const [fn, needle] of HONEST) {
@@ -957,6 +962,14 @@ for (const [fn, needle] of HONEST) {
      "生成器没把它从自动桩里拿出来（或被注释掉了）");
   ck(fn + " 函数体有真读数", bodyOf(fn).includes(needle),
      "生成物里不是预期的显式读数");
+}
+{
+  const trayInc = fs.readFileSync(
+      path.join(ROOT, "backends/native-linux/tray_gtk.inc"), "utf8");
+  ck("tray_probe 迁到手写实现（tray_gtk.inc，T494）",
+     /moonui_native_tray_probe\s*\(/.test(trayInc) &&
+         !/REAL\.set\("moonui_native_tray_probe"/.test(gen),
+     "tray_probe 既不在 tray_gtk.inc，也还挂在 REAL 表口径上");
 }
 
 /* ② 显式缺席：生成器有、生成物体是契约里那一档。 */

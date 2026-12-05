@@ -14,7 +14,7 @@
   **永不复用、永不重排**。这文件是会进出的——做完一个月就删（上面第三条），一重排，README、提交信息、
   代码注释里所有"第几号"就集体指错。这坑刚撞过：2026-10-09 之前有条目按**行号**引用（"上面第 30 条"），
   两轮同步之后条目错位两行，那号谁也对不上，所以行号不算锚点，引用一律写永久号。
-  计数器：下一条新条目用 `T505`（2026-12-05 补记：`T495` Linux 自定义全局热键已落地；
+  计数器：下一条新条目用 `T507`（2026-12-05 补记：`T495` Linux 自定义全局热键已落地；
   2026-12-04 补记：`T478` moon-shot 水印旋转——
   三端补 `canvas_rotate` 原语（顺时针为正、受 save/restore 管，1 条新 ABI），
   设置页第 7 行进入水印页，预览与烧入共用同一份平铺布局；`T479` 水印颜色——
@@ -2403,6 +2403,25 @@
   单位与换算逐字对上；`canvas-pixel-check.sh` 新增静态断言；真头类型闸过；
   `moon clean && moon test backends/native-linux` 1/1 通过。
   **边界**：多屏刷新率不同时按窗口所在屏；该屏读数无效才回 0。
+- [x] `T505` **canvas-pixel 的两条静态断言跟上重构（2026-12-05 记 / 2026-12-05 完成）**。
+  跑 `canvas-pixel-check.sh` 时发现两处**预存**红（不修则 P6-8 之后的判据全被挡）：
+  ① `p67-static` 仍要求 `moonui_p67_monitor_geometry` 直接出现
+  `gdk_monitor_get_scale_factor`，而 `T440` 起已委托 `moonui_monitor_scale_frac`
+  （优先分数缩放、取不到才退 scale_factor）；断言改为两者任一即通过。
+  ② `p615-static` 的 HONEST 表仍把 `moonui_native_tray_probe` 算在 REAL 表，
+  而 `T494` 起已迁到手写 `tray_gtk.inc`；改为单独断言它在手写实现且不在 REAL。
+  **判据**：`bash scripts/canvas-pixel-check.sh` 的 p67/p68/p615 静态段全绿
+  （p68 含 T500~T504 新增的四条）；真窗段仍有 3 条红，见 `T506`。
+- [ ] `T506` **真实 XWayland 桌面上 canvas-pixel 真窗段 3 条红（2026-12-05 记）**。
+  本机（DISPLAY=:0 / XWayland）跑 `bash scripts/canvas-pixel-check.sh`：
+  `T359 浮层窗与焦点写口`（浮层映射了但没有尺寸）、`P8 真窗` 两条（上屏后窗口
+  分配 0x0 点 vs 期望 320×240，以及客户区 320×240 vs 期望 0x0）稳定红，pass=79
+  fail=3。**已证预存**：在 `9ce4976`（T496 之前）的临时 worktree 上补同一份断言
+  修正后，三条红与 pass=79 逐字相同，与 T496~T505 无关。CI 的
+  `linux-backend-link` 用 xvfb，`test-local.sh` 的 Linux 分支不跑这道闸，所以
+  一直没在真桌面暴露。待办：确认这是 XWayland 的分配时序差异（补 wait/重试，
+  或按 xvfb 口径限定），还是真实回归；定下来后把 Linux 分支也接进
+  `test-local.sh`。
 - [x] `T497` **Linux 窗口层级 / 摆位 / 读位（2026-12-05 记，当日完成）**。
   `windows_gtk.inc` 新增 KWin 控制脚本：`window_set_level` 写 `keepAbove`
   （2 级另写 `excludeFromCapture`，覆盖窗与录屏 HUD 不进抓图）；
