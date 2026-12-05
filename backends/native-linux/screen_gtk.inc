@@ -15,6 +15,10 @@
  */
 
 #include <cairo/cairo.h>
+#include <fcntl.h>
+#include <gio/gunixfdlist.h>
+#include <poll.h>
+#include <unistd.h>
 
 typedef struct MoonuiScreenCaptureState {
   int done;
@@ -54,6 +58,280 @@ static cairo_status_t moonui_screen_write_cb(void *closure,
                                              unsigned int length) {
   g_byte_array_append((GByteArray *)closure, data, length);
   return CAIRO_STATUS_SUCCESS;
+}
+
+/* surface → PNG 字节。`ok` 只在编码成功时置 1——调用方拿它决定要不要回落到
+ * portal（空包本身也可能是合法的 0 字节，不能靠长度判断）。 */
+static moonbit_bytes_t moonui_screen_surface_png_ok(cairo_surface_t *surf,
+                                                    int *ok) {
+  GByteArray *bytes;
+  moonbit_bytes_t out;
+  *ok = 0;
+  if (surf == NULL) return moonbit_make_bytes(0, 0);
+  bytes = g_byte_array_new();
+  if (cairo_surface_write_to_png_stream(surf, moonui_screen_write_cb, bytes) !=
+      CAIRO_STATUS_SUCCESS) {
+    g_byte_array_unref(bytes);
+    return moonbit_make_bytes(0, 0);
+  }
+  out = moonbit_make_bytes((int)bytes->len, 0);
+  if (bytes->len > 0) {
+    memcpy(out, bytes->data, (size_t)bytes->len);
+  }
+  g_byte_array_unref(bytes);
+  *ok = 1;
+  return out;
+}
+
+/* =========================================================================
+ * `T498` / `T499`：KWin ScreenShot2 抓图
+ *
+ * KWin 6 在合成器进程里导出 `org.kde.KWin.ScreenShot2`，绕过 portal 的整屏
+ * 截图：`CaptureWindow(handle, opts, pipe)` 只拍一只窗（handle 是 KWin 的
+ * `internalId` QUuid），`CaptureArea(x,y,w,h,opts,pipe)` 拍一块区域；两者都把
+ * 原始像素写进 pipe，元数据（width/height/stride/format/type）作为 D-Bus
+ * 返回值。实测（2026-12-05，Plasma 6.8.4 / 125%）：
+ *   - `CaptureArea` 的 x/y/w/h 是**逻辑坐标**；加 `native-resolution=true`
+ *     后输出按物理像素（100 逻辑 → 125 物理），`format` 实测为 16（RGBX8888）；
+ *   - `CaptureWindow` 输出 `format=18`（RGBA8888_Premultiplied），宽高即客户区
+ *     物理像素；
+ *   - `include-cursor` 选项对 CaptureArea 有效（默认不带指针）。
+ *
+ * 实现纪律：D-Bus 调用必须**异步**发起，当前线程边泵 main context 边从 pipe
+ * 非阻塞读——同步调用会在图大于 pipe 缓冲（64KB）时和 KWin 的写入互相等死。
+ * 元数据回来后按 stride×height 读满即停（KWin 写完不保证关 fd）。
+ * ========================================================================= */
+
+typedef struct MoonuiKWinShotState {
+  int done;
+  GVariant *reply;
+  GError *err;
+} MoonuiKWinShotState;
+static MoonuiKWinShotState moonui_kwin_shot_state;
+
+static void moonui_kwin_shot_on_reply(GObject *src, GAsyncResult *res,
+                                      gpointer user_data) {
+  MoonuiKWinShotState *st = (MoonuiKWinShotState *)user_data;
+  (void)src;
+  st->reply = g_dbus_connection_call_with_unix_fd_list_finish(
+      moonui_kwin_conn, NULL, res, &st->err);
+  st->done = 1;
+}
+
+static unsigned char moonui_kwin_pm8(unsigned int c, unsigned int a) {
+  return (unsigned char)((c * a + 127) / 255);
+}
+
+/* QImage 原始像素 → cairo ARGB32 surface（小端主机）。只认 KWin 实际会回的
+ * 几种格式：4 RGB32 / 5 ARGB32 / 6 ARGB32_Premultiplied / 16 RGBX8888 /
+ * 17 RGBA8888 / 18 RGBA8888_Premultiplied；别的格式回 NULL，让调用方回落。 */
+static cairo_surface_t *moonui_kwin_raw_surface(const unsigned char *raw,
+                                                size_t len, int w, int h,
+                                                int stride, int format) {
+  cairo_surface_t *surf;
+  unsigned char *dst;
+  int dst_stride;
+  int y;
+  int x;
+
+  if (raw == NULL || w <= 0 || h <= 0 || stride < w * 4 ||
+      len < (size_t)stride * (size_t)h) {
+    return NULL;
+  }
+  if (format != 4 && format != 5 && format != 6 && format != 16 &&
+      format != 17 && format != 18) {
+    return NULL;
+  }
+  surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+  if (cairo_surface_status(surf) != CAIRO_STATUS_SUCCESS) {
+    cairo_surface_destroy(surf);
+    return NULL;
+  }
+  cairo_surface_flush(surf);
+  dst = cairo_image_surface_get_data(surf);
+  dst_stride = cairo_image_surface_get_stride(surf);
+  for (y = 0; y < h; y++) {
+    const unsigned char *s = raw + (size_t)y * (size_t)stride;
+    unsigned char *d = dst + (size_t)y * (size_t)dst_stride;
+    for (x = 0; x < w; x++) {
+      unsigned char r, g, b, a;
+      if (format == 16 || format == 17 || format == 18) {
+        /* 字节序 R,G,B(,A) */
+        r = s[0];
+        g = s[1];
+        b = s[2];
+        a = format == 16 ? 255 : s[3];
+      } else {
+        /* 小端 0xAARRGGBB / 0xffRRGGBB 在内存里是 B,G,R(,A) */
+        b = s[0];
+        g = s[1];
+        r = s[2];
+        a = format == 4 ? 255 : s[3];
+      }
+      if (format == 17 || format == 5) {
+        /* 非预乘 → cairo 要预乘 */
+        d[0] = moonui_kwin_pm8(b, a);
+        d[1] = moonui_kwin_pm8(g, a);
+        d[2] = moonui_kwin_pm8(r, a);
+        d[3] = a;
+      } else {
+        d[0] = b;
+        d[1] = g;
+        d[2] = r;
+        d[3] = a;
+      }
+      s += 4;
+      d += 4;
+    }
+  }
+  cairo_surface_mark_dirty(surf);
+  return surf;
+}
+
+/* 调一次 ScreenShot2。mode：0 = CaptureArea，1 = CaptureWindow，2 =
+ * CaptureScreen。返回原生分辨率的 cairo surface；任何一步失败回 NULL。
+ *
+ * `T499` 真机取证（2026-12-05，Plasma 6.8.4 / KWin 6.8.4 / 125%）：CaptureArea
+ * 对非交互调用方返回**全黑**帧（DPMS off 时黑、开屏后白），同参数换
+ * CaptureScreen 就是真实桌面（与 spectacle 输出一致）；CaptureWindow 也正常。
+ * 所以录屏这条路用 CaptureScreen 抓整块屏、再在本地裁请求矩形。 */
+static cairo_surface_t *moonui_kwin_shoot(const char *arg, int ax, int ay,
+                                          int aw, int ah, int include_cursor,
+                                          int mode) {
+  GDBusConnection *conn;
+  GError *err = NULL;
+  int fds[2];
+  GUnixFDList *fdlist;
+  int idx;
+  GVariantBuilder opts;
+  GVariant *params;
+  GVariant *map;
+  GVariant *typev;
+  const char *type = NULL;
+  const char *method;
+  guint32 w = 0;
+  guint32 h = 0;
+  guint32 stride = 0;
+  guint32 format = 0;
+  unsigned char *raw = NULL;
+  size_t need;
+  size_t got = 0;
+  gint64 deadline;
+  cairo_surface_t *surf = NULL;
+
+  if (!moonui_kwin_enabled()) return NULL;
+  moonui_kwin_ensure();
+  conn = moonui_kwin_conn;
+  if (conn == NULL) return NULL;
+  if (pipe(fds) != 0) return NULL;
+  fdlist = g_unix_fd_list_new();
+  idx = g_unix_fd_list_append(fdlist, fds[1], &err);
+  /* 本进程持有的写端副本立刻关掉；GUnixFDList 自己 dup 了一份。 */
+  close(fds[1]);
+  if (idx < 0) {
+    if (err != NULL) g_error_free(err);
+    close(fds[0]);
+    g_object_unref(fdlist);
+    return NULL;
+  }
+  fcntl(fds[0], F_SETFL, O_NONBLOCK);
+  g_variant_builder_init(&opts, G_VARIANT_TYPE("a{sv}"));
+  g_variant_builder_add(&opts, "{sv}", "native-resolution",
+                        g_variant_new_boolean(TRUE));
+  g_variant_builder_add(&opts, "{sv}", "include-cursor",
+                        g_variant_new_boolean(include_cursor != 0));
+  if (mode == 1) {
+    method = "CaptureWindow";
+    params = g_variant_new("(sa{sv}h)", arg, &opts, (gint32)idx);
+  } else if (mode == 2) {
+    method = "CaptureScreen";
+    params = g_variant_new("(sa{sv}h)", arg, &opts, (gint32)idx);
+  } else {
+    method = "CaptureArea";
+    params = g_variant_new("(iiuua{sv}h)", ax, ay, (guint32)aw, (guint32)ah,
+                           &opts, (gint32)idx);
+  }
+  moonui_kwin_shot_state.done = 0;
+  moonui_kwin_shot_state.reply = NULL;
+  moonui_kwin_shot_state.err = NULL;
+  g_dbus_connection_call_with_unix_fd_list(
+      conn, "org.kde.KWin.ScreenShot2", "/org/kde/KWin/ScreenShot2",
+      "org.kde.KWin.ScreenShot2", method, params, G_VARIANT_TYPE("(a{sv})"),
+      G_DBUS_CALL_FLAGS_NONE, 3000, fdlist, NULL, moonui_kwin_shot_on_reply,
+      &moonui_kwin_shot_state);
+  deadline = g_get_monotonic_time() + 3 * G_USEC_PER_SEC;
+  while (!moonui_kwin_shot_state.done &&
+         g_get_monotonic_time() < deadline) {
+    g_main_context_iteration(NULL, FALSE);
+    g_usleep(1000);
+  }
+  g_object_unref(fdlist);
+  if (moonui_kwin_shot_state.reply == NULL) {
+    if (moonui_kwin_shot_state.err != NULL) {
+      g_error_free(moonui_kwin_shot_state.err);
+      moonui_kwin_shot_state.err = NULL;
+    }
+    close(fds[0]);
+    return NULL;
+  }
+  map = g_variant_get_child_value(moonui_kwin_shot_state.reply, 0);
+  typev = g_variant_lookup_value(map, "type", G_VARIANT_TYPE_STRING);
+  if (typev != NULL) type = g_variant_get_string(typev, NULL);
+  if (type == NULL || strcmp(type, "raw") != 0 ||
+      !g_variant_lookup(map, "width", "u", &w) ||
+      !g_variant_lookup(map, "height", "u", &h) ||
+      !g_variant_lookup(map, "stride", "u", &stride) ||
+      !g_variant_lookup(map, "format", "u", &format) || w == 0 || h == 0 ||
+      stride < w * 4) {
+    goto done;
+  }
+  need = (size_t)stride * (size_t)h;
+  raw = malloc(need);
+  if (raw == NULL) goto done;
+  while (got < need && g_get_monotonic_time() < deadline) {
+    struct pollfd pfd = {fds[0], POLLIN, 0};
+    if (poll(&pfd, 1, 50) > 0) {
+      ssize_t n = read(fds[0], raw + got, need - got);
+      if (n > 0) {
+        got += (size_t)n;
+      } else if (n == 0) {
+        break;
+      }
+    }
+    g_main_context_iteration(NULL, FALSE);
+  }
+  if (got >= need) {
+    surf = moonui_kwin_raw_surface(raw, got, (int)w, (int)h, (int)stride,
+                                   (int)format);
+  }
+done:
+  if (typev != NULL) g_variant_unref(typev);
+  if (map != NULL) g_variant_unref(map);
+  g_variant_unref(moonui_kwin_shot_state.reply);
+  moonui_kwin_shot_state.reply = NULL;
+  free(raw);
+  close(fds[0]);
+  return surf;
+}
+
+/* 按点抓最上层外部窗口（`T438` 契约，`T498` Linux 真实现）。两步：KWin 脚本
+ * 按点找窗拿 `internalId`，再让 ScreenShot2 的 CaptureWindow 只拍它——不吃遮挡，
+ * 与 mac 的 SCContentFilter(desktopIndependentWindow:) 同一效果。
+ * 找不到窗 / 非 KDE / 格式不认识 → 空包，调用方回落到屏幕裁剪。 */
+moonbit_bytes_t moonui_native_window_capture_at(int x, int y) {
+  char id[160];
+  cairo_surface_t *surf;
+  moonbit_bytes_t out;
+  int ok = 0;
+
+  if (!moonui_kwin_ctl_window_at(x, y, id, (int)sizeof(id))) {
+    return moonbit_make_bytes(0, 0);
+  }
+  surf = moonui_kwin_shoot(id, 0, 0, 0, 0, 0, 1);
+  if (surf == NULL) return moonbit_make_bytes(0, 0);
+  out = moonui_screen_surface_png_ok(surf, &ok);
+  cairo_surface_destroy(surf);
+  return ok ? out : moonbit_make_bytes(0, 0);
 }
 
 moonbit_bytes_t moonui_native_screen_capture(int x, int y, int w, int h) {

@@ -538,8 +538,9 @@ moonbit_bytes_t moonui_native_window_list_excluding_window(moonui_ptr which);
  * `CGWindowListCopyWindowInfo` 命中的 windowNumber 找对应 `SCWindow`）；
  * Windows 走 `PrintWindow(PW_RENDERFULLCONTENT)`，失败再退 `GetWindowDC` +
  * `BitBlt`（Win7 兼容，但被遮挡时拿到的是遮挡物——这时返回值仍非空，调用方
- * 无法区分，属已知边界）。Linux Wayland 诚实缺席（合成器不暴露窗口内容），
- * 返回空包。 */
+ * 无法区分，属已知边界）。Linux：KDE 上走 KWin 的 `ScreenShot2.CaptureWindow`
+ * （按点用 KWin 脚本命中的 `internalId` 作 handle，`T498`），不吃遮挡；
+ * 非 KDE 桌面仍返回空包（合成器不暴露别的应用的内容），调用方回落屏幕裁剪。 */
 moonbit_bytes_t moonui_native_window_capture_at(int x, int y);
 
 /* 这只窗口**当下所在那块屏**的工作区（去掉任务栏 / Dock），物理像素，分两条打包：

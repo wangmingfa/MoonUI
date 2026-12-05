@@ -3670,7 +3670,8 @@ ABSENT.set("moonui_native_webview_load", `  return -2;`);
 /* 按点抓窗口内容（`T438`）：与上一条同一条裁决——Wayland 既不暴露窗口坐标、
  * 也不允许客户端读别的应用的内容（安全模型如此，不是没实现）。空包是诚实缺席，
  * 调用方回落到"屏幕抓屏的那块"。 */
-ABSENT.set("moonui_native_window_capture_at", `  return moonbit_make_bytes(0, 0);`);
+/* `T498`：按点抓外部窗口内容改走 KWin ScreenShot2 CaptureWindow
+ * （windows_gtk.inc + screen_gtk.inc），不再是空桩。 */
 /* PNG 直解矩形（`T464` 录屏提速）：只有 macOS 实装（ImageIO 直解）；Linux 与
  * Windows 同缺席，调用方回落画布解码路径，结果一致只是慢一些。 */
 ABSENT.set("moonui_native_png_rgba_crop", `  return moonbit_make_bytes(0, 0);`);
